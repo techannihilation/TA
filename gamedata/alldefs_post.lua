@@ -170,6 +170,14 @@ local Armtrails = {
 
 -- process weapondef
 function WeaponDef_Post(wname, wd, name)
+	if wd.weapontype == "Shield" then
+		-- The shield gadget draws the shield surface and impact flash.
+		wd.shield = wd.shield or {}
+		wd.shield.visible = false
+		wd.shield.visiblehitframes = 0
+		wd.shield.visiblerepulse = false
+	end
+
 	if FixWeaponStats == true then
 		local lower = string.lower
 
