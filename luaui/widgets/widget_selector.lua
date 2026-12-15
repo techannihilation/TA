@@ -33,7 +33,10 @@ end
 -- relies on a gadget to implement "luarules reloadluaui"
 -- relies on custom stuff in widgetHandler to implement blankOutConfig and allowUserWidgets
 include("colors.h.lua")
-include("keysym.h.lua")
+local escapeKey = Spring.GetKeyCode("esc")
+local selectorKey = Spring.GetKeyCode("f11")
+local pageUpKey = Spring.GetKeyCode("pageup")
+local pageDownKey = Spring.GetKeyCode("pagedown")
 include("fonts.lua")
 local sizeMultiplier = 1
 local floor = math.floor
@@ -423,20 +426,20 @@ end
 -------------------------------------------------------------------------------
 function widget:KeyPress(key, mods, isRepeat)
 
-  if (show and key == KEYSYMS.ESCAPE) or ((key == KEYSYMS.F11) and not isRepeat and not (mods.alt or mods.ctrl or mods.meta or mods.shift)) then
+  if (show and key == escapeKey) or ((key == selectorKey) and not isRepeat and not (mods.alt or mods.ctrl or mods.meta or mods.shift)) then
     show = not show
     SyncCallIns()
 
     return true
   end
 
-  if show and key == KEYSYMS.PAGEUP then
+  if show and key == pageUpKey then
     ScrollUp(pageStep)
 
     return true
   end
 
-  if show and key == KEYSYMS.PAGEDOWN then
+  if show and key == pageDownKey then
     ScrollDown(pageStep)
 
     return true

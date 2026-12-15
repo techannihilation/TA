@@ -6,7 +6,8 @@ function gadget:GetInfo()
 		author    = 'Niobium',
 		date      = 'April 2012',
 		license   = 'GNU GPL, v2 or later',
-		layer     = 0,
+		-- Run after mo_noshare and Take Manager before sending any capped transfer.
+		layer     = 2,
 		enabled   = true
 	}
 end
@@ -21,6 +22,9 @@ end
 ----------------------------------------------------------------
 -- Callins
 ----------------------------------------------------------------
+local pendingShare
+local floatEpsilon = 2 ^ -23
+
 function gadget:AllowResourceTransfer(senderTeamId, receiverTeamId, resourceType, amount)
     
     -- Spring uses 'm' and 'e' instead of the full names that we need, so we need to convert the resourceType
@@ -39,10 +43,17 @@ function gadget:AllowResourceTransfer(senderTeamId, receiverTeamId, resourceType
     local rCur, rStor, rPull, rInc, rExp, rShare = Spring.GetTeamResources(receiverTeamId, resourceName)
     local maxShare = rStor * rShare - rCur
     
-    -- Is the sender trying to send more than the maximum? Block it, possibly sending a reduced amount instead
     if amount > maxShare then
+        -- Recoil 2025 checks the capped share synchronously. A float rounding
+        -- up must not start another transfer. Other gadgets still run their checks.
+        if pendingShare then
+            return pendingShare.from == senderTeamId and pendingShare.to == receiverTeamId
+                and pendingShare.kind == resourceName and amount <= maxShare * (1 + floatEpsilon)
+        end
         if maxShare > 0 then
+            pendingShare = {from = senderTeamId, to = receiverTeamId, kind = resourceName}
             Spring.ShareTeamResource(senderTeamId, receiverTeamId, resourceName, maxShare)
+            pendingShare = nil
         end
         return false
     end

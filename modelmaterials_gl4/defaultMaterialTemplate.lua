@@ -30,9 +30,6 @@ local shaderTemplate = {
 	},
 }
 
--- local SKIN_SUPPORT = Script.IsEngineMinVersion(105, 0, 1653) and "1" or "0" -- SKIN_SUPPORT is now always on since 1653
-local USEQUATERNIONS = (Engine.FeatureSupport.transformsInGL4 and "1") or "0"
-local SLERPQUATERIONS = nil-- "#define SLERPQUATERIONS 1" -- nil to disable slerping and just use lerp
 
 local defaultMaterialTemplate = {
 	--standardUniforms --locs, set by api_cus
@@ -60,8 +57,6 @@ local defaultMaterialTemplate = {
 
 		"#define TONEMAP(c) CustomTM(c)",
 		"#define SHIFT_RGBHSV",
-		"#define USEQUATERNIONS "..USEQUATERNIONS,
-		SLERPQUATERIONS,
 	},
 	deferredDefinitions = {
 		"#define RENDERING_MODE 1",
@@ -78,8 +73,6 @@ local defaultMaterialTemplate = {
 
 		"#define TONEMAP(c) CustomTM(c)",
 		"#define SHIFT_RGBHSV",
-		"#define USEQUATERNIONS "..USEQUATERNIONS,
-		SLERPQUATERIONS,
 	},
 	shadowDefinitions = {
 		"#define RENDERING_MODE 2",
@@ -95,8 +88,6 @@ local defaultMaterialTemplate = {
 	#endif
 #endif
 ]],
-		"#define USEQUATERNIONS "..USEQUATERNIONS,
-		SLERPQUATERIONS,
 	},
 	reflectionDefinitions = {
 		"#define RENDERING_MODE 0",
@@ -113,8 +104,6 @@ local defaultMaterialTemplate = {
 
 		"#define TONEMAP(c) CustomTM(c)",
 		"#define REFLECT_DISCARD",
-		"#define USEQUATERNIONS "..USEQUATERNIONS,
-		SLERPQUATERIONS,
 	},
 
 	shaderOptions = {

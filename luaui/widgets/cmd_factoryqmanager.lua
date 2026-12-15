@@ -1,4 +1,4 @@
-include("keysym.h.lua")
+local clearQueueKey = Spring.GetKeyCode("c")
 local versionNumber = 1.4
 
 function widget:GetInfo()
@@ -346,6 +346,11 @@ function loadQueue( unitId, unitDef, groupNo )
 	end
 end
 
+local groupKeys = {}
+for group = 0, 9 do
+	groupKeys[Spring.GetKeyCode(tostring(group))] = group
+end
+
 function widget:KeyPress(key, modifier, isRepeat)
 	local mode = nil
 	local selUnit, unitDef = getSingleFactory()
@@ -359,28 +364,15 @@ function widget:KeyPress(key, modifier, isRepeat)
 	elseif (modifier.meta) then
 		mode = 2 --read
 		
-		if (key == KEYSYMS.C) then
+		if (key == clearQueueKey) then
 			ClearFactoryQueues()
 		end
 	else
 		return false
 	end
   
-	--asert( mode ~= nil )
-	local gr = -2
-	if (key == KEYSYMS.N_0) then gr = 0 end
-	if (key == KEYSYMS.N_1) then gr = 1 end
-	if (key == KEYSYMS.N_2) then gr = 2 end 
-	if (key == KEYSYMS.N_3) then gr = 3 end
-	if (key == KEYSYMS.N_4) then gr = 4 end
-	if (key == KEYSYMS.N_5) then gr = 5 end
-	if (key == KEYSYMS.N_6) then gr = 6 end
-	if (key == KEYSYMS.N_7) then gr = 7 end
-	if (key == KEYSYMS.N_8) then gr = 8 end
-	if (key == KEYSYMS.N_9) then gr = 9 end
-		--if (key == KEYSYMS.BACKSLASH) then gr = -1 end
-
-	if (gr ~= -2) then 	
+	local gr = groupKeys[key]
+	if gr ~= nil then
 		if ( mode == 1 ) then				
 			saveQueue( selUnit, unitDef, gr )
 		elseif ( mode == 2 ) then

@@ -15,7 +15,7 @@ end
 ------------------------------------------------------------
 -- Config
 ------------------------------------------------------------
-local gridSize = 16 -- Resolution of metal map
+local gridSize = Game.metalMapSquareSize
 local buildGridSize = 8 -- Resolution of build positions
 
 ------------------------------------------------------------
@@ -26,7 +26,7 @@ local floor, ceil = math.floor, math.ceil
 local sqrt = math.sqrt
 local huge = math.huge
 
-local spGetGroundInfo = Spring.GetGroundInfo
+local spGetMetalAmount = Spring.GetMetalAmount
 local spGetGroundHeight = Spring.GetGroundHeight
 local spTestBuildOrder = Spring.TestBuildOrder
 
@@ -38,10 +38,8 @@ local buildmapSizeZ = Game.mapSizeZ - buildGridSize
 local buildmapStartX = buildGridSize
 local buildmapStartZ = buildGridSize
 
-local metalmapSizeX = Game.mapSizeX - 1.5 * gridSize
-local metalmapSizeZ = Game.mapSizeZ - 1.5 * gridSize
-local metalmapStartX = 1.5 * gridSize
-local metalmapStartZ = 1.5 * gridSize
+local metalWidth = Game.mapSizeX / gridSize
+local metalHeight = Game.mapSizeZ / gridSize
 
 ------------------------------------------------------------
 -- Callins
@@ -186,30 +184,30 @@ function GetSpots()
 		end
 	end
 	
-	-- Strip finding
+	-- Scan interior metal cells in row order. Only strip endpoints need world coordinates.
 	workingIdx = huge
-	for mz = metalmapStartX, metalmapSizeZ, gridSize do
-		
+	for cellZ = 1, metalHeight - 2 do
+		local mz = (cellZ + 0.5) * gridSize
 		aboveIdx = workingIdx
 		workingIdx = nStrips + 1
 		
 		local stripStart = nil
 		local stripWorth = 0
 		
-		for mx = metalmapStartZ, metalmapSizeX, gridSize do
-			local _, _, groundMetal = spGetGroundInfo(mx, mz)
+		for cellX = 1, metalWidth - 2 do
+			local groundMetal = spGetMetalAmount(cellX, cellZ)
 			if groundMetal > 0 then
-				stripStart = stripStart or mx
+				stripStart = stripStart or (cellX + 0.5) * gridSize
 				stripWorth = stripWorth + groundMetal
 			elseif stripStart then
-				DoStrip(stripStart, mx - gridSize, mz, stripWorth)
+				DoStrip(stripStart, (cellX - 0.5) * gridSize, mz, stripWorth)
 				stripStart = nil
 				stripWorth = 0
 			end
 		end
 		
 		if stripStart then
-			DoStrip(stripStart, metalmapSizeX, mz, stripWorth)
+			DoStrip(stripStart, (metalWidth - 1.5) * gridSize, mz, stripWorth)
 		end
 	end
 	

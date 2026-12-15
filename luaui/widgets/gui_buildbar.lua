@@ -538,6 +538,8 @@ function widget:Update(dt)
     -----------------------------------------------------------------------------------------
           --DrawButton(fac_rec,unitDefID,options, iconResize, true)
 
+      -- Upload the factory or production picture before recording its display list.
+      gl.TextureInfo('#' .. unitDefID)
       dlists[#dlists+1] = gl.CreateList(DrawButton,fac_rec,unitDefID,options, iconResize, true)
       if factoriesArea == nil then
         factoriesArea = {fac_rec[1],fac_rec[2],fac_rec[3],fac_rec[4]}

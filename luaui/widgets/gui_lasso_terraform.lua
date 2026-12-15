@@ -12,7 +12,15 @@ function widget:GetInfo()
 	}
 end
 
-include("keysym.h.lua")
+local escapeKey = Spring.GetKeyCode("esc")
+local spaceKey = Spring.GetKeyCode("space")
+local leftShiftKey = Spring.GetKeyCode("shift")
+local rightShiftKey = Spring.GetKeyCode("rshift")
+-- Recoil 2025.06.05 has no "rshift" key name.
+if not rightShiftKey or rightShiftKey <= 0 then
+    include("keysym.h.lua")
+    rightShiftKey = KEYSYMS.RSHIFT
+end
 
 --------------------------------------------------------------------------------
 -- Speedups
@@ -1761,14 +1769,14 @@ function widget:MouseRelease(mx, my, button)
 end
 
 function widget:KeyRelease(key)
-	if (key == KEYSYMS.LSHIFT or key == KEYSYMS.RSHIFT) and originalCommandGiven then
+	if (key == leftShiftKey or key == rightShiftKey) and originalCommandGiven then
 		completelyStopCommand()
 	end
 end
 
 function widget:KeyPress(key)
 	
-	if key == KEYSYMS.ESCAPE then
+	if key == escapeKey then
 		if setHeight or drawingRamp or drawingRectangle or smoothCircle.active
 				or extend.phase ~= "idle" then
 			completelyStopCommand()
@@ -1776,7 +1784,7 @@ function widget:KeyPress(key)
 		end
 	end
 
-	if key == KEYSYMS.SPACE and ( 
+	if key == spaceKey and (
 		(terraform_type == 1 and setHeight) or 
 		(terraform_type == 4 and drawingRamp)
 	) then

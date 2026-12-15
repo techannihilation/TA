@@ -15,20 +15,20 @@ end
 --------------------------------------------------------------------------------
 if not gadgetHandler:IsSyncedCode() then return end
 
-local enabled = tonumber(Spring.GetModOptions().mo_noshare) or 0
+local sharingDisabled = Spring.GetModOptions().mo_noshare
 
 local AreTeamsAllied = Spring.AreTeamsAllied
 local SendMessageToTeam = Spring.SendMessageToTeam
 local IsCheatingEnabled = Spring.IsCheatingEnabled
 
 function gadget:AllowResourceTransfer(oldTeam, newTeam, type, amount)
-  if enabled == 1 then
+  if sharingDisabled then
     SendMessageToTeam(oldTeam, "Resource sharing to allies and enemies has been disabled.")
 
     return false
   end
 
-  if AreTeamsAllied(newTeam, oldTeam) or IsCheatingEnabled() then 
+  if AreTeamsAllied(newTeam, oldTeam) or IsCheatingEnabled() then
     return true
   end
   SendMessageToTeam(oldTeam, "Resource sharing to enemies has been disabled.")
@@ -37,13 +37,14 @@ function gadget:AllowResourceTransfer(oldTeam, newTeam, type, amount)
 end
 
 function gadget:AllowUnitTransfer(unitID, unitDefID, oldTeam, newTeam, capture)
-    if enabled == 1 then
+  if capture then return true end
+  if sharingDisabled then
     SendMessageToTeam(oldTeam, "Unit sharing to allies and enemies has been disabled.")
 
     return false
   end
 
-  if AreTeamsAllied(newTeam, oldTeam) or capture or IsCheatingEnabled() then 
+  if AreTeamsAllied(newTeam, oldTeam) or IsCheatingEnabled() then
     return true
   end
   SendMessageToTeam(oldTeam, "Unit sharing to enemies has been disabled.")

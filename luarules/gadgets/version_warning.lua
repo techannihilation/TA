@@ -1,7 +1,7 @@
 function gadget:GetInfo()
   return {
     name      = "Version Warning",
-    desc      = "Prints a warning if engine version is too low/high",
+    desc      = "Reports a mismatch with the tested Recoil release",
     author    = "Bluestone",
     date      = "Horses",
     license   = "",
@@ -10,31 +10,14 @@ function gadget:GetInfo()
   }
 end
 
-if (gadgetHandler:IsSyncedCode()) then
-	return
-end
+if gadgetHandler:IsSyncedCode() then return false end
 
-local minEngineVersion = 105.1 -- major engine version as number
-local maxEngineVersion = 2025 -- don't forget to update it!
-
-local red = "\255\255\1\1"
+local currentVersion = "2026.11.10"
+local legacyVersion = "2025.06.05"
 
 function gadget:GameStart()
-    local n = string.find(Engine.version,".",1,true) or string.len(Engine.version) -- see http://stackoverflow.com/questions/15258313/finding-with-string-find, lua is so *** stupid
-    local reportedMajorVersion = string.sub(Engine.version,1,n+1)
-    if reportedMajorVersion and tonumber(reportedMajorVersion) then
-        if tonumber(reportedMajorVersion)<minEngineVersion then
-            Spring.Echo(red .. "WARNING: YOU ARE USING SPRING " .. Engine.version .. " WHICH IS TOO OLD FOR THIS GAME.")
-            Spring.Echo(red .. "PLEASE UPDATE YOUR ENGINE TO SPRING " .. tostring(minEngineVersion) .. " - " .. tostring(maxEngineVersion) .. ".")
-        elseif tonumber(reportedMajorVersion)>maxEngineVersion then
-            Spring.Echo(red .. "WARNING: YOU ARE USING SPRING " .. Engine.version .. " WHICH IS TOO RECENT FOR THIS GAME.")
-            Spring.Echo(red .. "PLEASE DOWNGRADE YOUR ENGINE TO SPRING " .. tostring(minEngineVersion) .. " - " .. tostring(maxEngineVersion) .. ".")
-        end
+    if Engine.version ~= currentVersion and Engine.version ~= legacyVersion then
+        Spring.Echo("\255\255\128\1Tech Annihilation was tested with Recoil " .. currentVersion .. " and " .. legacyVersion ..
+            ". You are running " .. Engine.version .. ".")
     end
 end
-
-
-
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------

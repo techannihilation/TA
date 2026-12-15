@@ -64,7 +64,7 @@ local spGetUnitHealth         = Spring.GetUnitHealth
 local spGetUnitExperience     = Spring.GetUnitExperience
 local spGetUnitNearestEnemy   = Spring.GetUnitNearestEnemy
 local spGetUnitsInCylinder    = Spring.GetUnitsInCylinder
-local spGetCommandQueue       = Spring.GetCommandQueue
+local spGetUnitCommands       = Spring.GetUnitCommands
 local spGetUnitCommandCount   = Spring.GetUnitCommandCount
 local spGetFullBuildQueue     = Spring.GetFullBuildQueue
 local spGiveOrderToUnit       = Spring.GiveOrderToUnit
@@ -1947,7 +1947,7 @@ local function ManageBuilder(ai, builderID, bDefID, teamID, allyTeamID, currentF
 	-- Factories pass their combat rally command to constructors too. Treat this
 	-- inherited FIGHT order as replaceable, otherwise builders march to the front.
 	if q and q > 0 then
-		local commands = spGetCommandQueue(builderID, 1)
+		local commands = spGetUnitCommands(builderID, 1)
 		if commands and commands[1] and commands[1].id == CMD_FIGHT then q = 0 end
 	end
 	if q and q > 1 and builderID ~= ai.commanderID then return end
@@ -2076,7 +2076,7 @@ local function ManageBuilder(ai, builderID, bDefID, teamID, allyTeamID, currentF
 	end
 
 	if q and q > 0 then
-		local command = spGetCommandQueue(builderID, 1)
+		local command = spGetUnitCommands(builderID, 1)
 		local id = command and command[1] and command[1].id
 		local task = ai.builderTasks and ai.builderTasks[builderID]
 		if id and id ~= CMD_GUARD and id ~= CMD_PATROL
@@ -2086,7 +2086,7 @@ local function ManageBuilder(ai, builderID, bDefID, teamID, allyTeamID, currentF
 
 	local orderOpt = (q and q > 0) and { "shift" } or {}
 	if q and q > 0 then
-		local topCmd = spGetCommandQueue(builderID, 1)
+		local topCmd = spGetUnitCommands(builderID, 1)
 		if topCmd and #topCmd > 0 and (topCmd[1].id == CMD_GUARD or topCmd[1].id == CMD_PATROL) then
 			orderOpt = {}
 		end

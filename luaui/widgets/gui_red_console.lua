@@ -1,5 +1,10 @@
 -- disable as clipLine is very slow on headless
-if Spring.GetConfigInt("Headless", 0) ~= 0 then return false end
+local isHeadless = Platform.isHeadless
+if isHeadless == nil then
+    -- Recoil 2025.06.05 exposes the build type through Engine.buildFlags.
+    isHeadless = Engine.buildFlags:find("Headless", 1, true) or Spring.GetConfigInt("Headless", 0) ~= 0
+end
+if isHeadless then return false end
 
 function widget:GetInfo()
 	return {

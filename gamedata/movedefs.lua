@@ -674,4 +674,14 @@ for moveName, moveData in pairs(moveDatas) do
     defs[#defs + 1] = moveData
 end
 
+-- Recoil builds one pathfinding layer per entry, taking jobs in array order.
+-- Start the most expensive footprints first so other workers can finish the
+-- smaller layers in parallel. Names break ties independently of Lua table order.
+table.sort(defs, function(a, b)
+    local areaA = a.footprintx * a.footprintz
+    local areaB = b.footprintx * b.footprintz
+    if areaA == areaB then return a.name < b.name end
+    return areaA > areaB
+end)
+
 return defs

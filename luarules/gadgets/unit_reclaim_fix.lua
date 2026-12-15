@@ -26,26 +26,29 @@ local GetUnitDefID = Spring.GetUnitDefID
 local GetFeatureResources = Spring.GetFeatureResources
 
 
-local unitList = {}
-for unitDefID, defs in pairs(UnitDefs) do
-    if defs.reclaimSpeed > 0 then
-        unitList[unitDefID] = defs.reclaimSpeed / 30
-    end
-end
-
+-- Discovery runs even when this gadget is disabled. Build the per-feature
+-- reclaim table only when the gadget is actually enabled.
 local featureList = {}
-for featureDefID, fdefs in pairs(FeatureDefs) do
-    local maxResource = math.max(fdefs.metal, fdefs.energy)
-    if (maxResource > 0) then
-        featureList[featureDefID] = {}
-        for unitDefID, reclaimSpeed in pairs(unitList) do
-            local oldformula = ((reclaimSpeed*0.70 + 10*0.30)*1.5  / fdefs.reclaimTime)
-            local newformula = (reclaimSpeed  / fdefs.reclaimTime)
-            featureList[featureDefID][unitDefID] = ((((maxResource * oldformula) * 1) - (maxResource * newformula)) / maxResource)
+function gadget:Initialize()
+    local unitList = {}
+    for unitDefID, defs in pairs(UnitDefs) do
+        if defs.reclaimSpeed > 0 then
+            unitList[unitDefID] = defs.reclaimSpeed / 30
+        end
+    end
+
+    for featureDefID, fdefs in pairs(FeatureDefs) do
+        local maxResource = math.max(fdefs.metal, fdefs.energy)
+        if (maxResource > 0) then
+            featureList[featureDefID] = {}
+            for unitDefID, reclaimSpeed in pairs(unitList) do
+                local oldformula = ((reclaimSpeed*0.70 + 10*0.30)*1.5  / fdefs.reclaimTime)
+                local newformula = (reclaimSpeed  / fdefs.reclaimTime)
+                featureList[featureDefID][unitDefID] = ((((maxResource * oldformula) * 1) - (maxResource * newformula)) / maxResource)
+            end
         end
     end
 end
-unitList = nil
 
 
 function gadget:AllowFeatureBuildStep(builderID, builderTeam, featureID, featureDefID, step)

@@ -111,10 +111,10 @@ function gadget:Initialize()
   Spring.AddUnitIcon("corlilith.user", "icons/corlilith.png", 6)
   Spring.AddUnitIcon("armolympus.user", "icons/armolympus.png", 4)
   Spring.AddUnitIcon("armexo.user", "icons/armexo.png", 5)
-  Spring.AddUnitIcon("talon_silver.user", "icons/talon_silver.png", 3)
+  Spring.AddUnitIcon("talon_cerberus.user", "icons/talon_cerberus.png", 6)
+  Spring.AddUnitIcon("talon_silver.user", "icons/talon_mcv.png", 3)
   Spring.AddUnitIcon("talon_grenat.user", "icons/talon_grenat.png", 4)
   Spring.AddUnitIcon("tllmcv.user", "icons/tllmcv.png", 4)
-  Spring.AddUnitIcon("tllsamael.user", "icons/tllsamael.png", 6)
   Spring.AddUnitIcon("tll_tyranosaurus.user", "icons/tll_tyranosaurus.png", 7)
   Spring.AddUnitIcon("tll_neobahomet.user", "icons/tll_neobahomet.png", 5)
   Spring.AddUnitIcon("tllcolossus.user", "icons/tllcolossus.png", 4)
@@ -263,8 +263,6 @@ function gadget:Initialize()
         Spring.SetUnitDefIcon(udid, "gok_satan.user")
       elseif ud.name == "talon_repentance" then
         Spring.SetUnitDefIcon(udid, "talon_repentance.user")
-      elseif ud.name == "tllsamael" then
-        Spring.SetUnitDefIcon(udid, "tllsamael.user")
       elseif (ud.name == "talon_silver") or (ud.name == "talon_silver1") then
         Spring.SetUnitDefIcon(udid, "talon_silver.user")
       elseif ud.name == "talon_grenat" then

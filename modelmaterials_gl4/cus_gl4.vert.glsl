@@ -6,38 +6,27 @@ layout (location = 2) in vec3 T;
 layout (location = 3) in vec3 B;
 layout (location = 4) in vec4 uv;
 layout (location = 5) in uvec3 bonesInfo; //boneIDs, boneWeights, boneIDsHigh
-#define pieceIndex (bonesInfo.x & 0x000000FFu)
+#define pieceIndex ((bonesInfo.x & 0xFFu) | ((bonesInfo.z & 0xFFu) << 8u))
 
 layout (location = 6) in uvec4 instData;
 
 // u32 matOffset
 // u32 uniOffset
-// u32 {teamIdx, drawFlag, unused, unused}
-// u32 unused
+// u32 low bits: team ID and draw flags (2025) or palette index (2026)
+// u32 bind pose offset
 
-#if USEQUATERNIONS == 0 
-	layout(std140, binding = 0) readonly buffer MatrixBuffer {
-		mat4 mat[];
-	}; 
-
-	uint GetUnpackedValue(uint packedValue, uint byteNum) {
-		return (packedValue >> (8u * byteNum)) & 0xFFu;
-	}
-#else
-	//__QUATERNIONDEFS__
-#endif
+//__QUATERNIONDEFS__
 
 struct SUniformsBuffer {
-	uint composite; //     u8 drawFlag; u8 unused1; u16 id;
-
-	uint unused2;
-	uint unused3;
+	uint composite1; // u8 drawFlag, u8 unused1, u16 id
+	uint composite2; // unused in 2025, low byte holds the team ID in 2026
 	uint unused4;
+	uint unused5;
 
 	float maxHealth;
 	float health;
-	float unused5;
 	float unused6;
+	float unused7;
 
 	vec4 drawPos;
 	vec4 speed;
@@ -50,7 +39,7 @@ layout(std140, binding=1) readonly buffer UniformsBuffer {
 
 // Unit Uniforms:
 #define UNITUNIFORMS uni[instData.y]
-#define UNITID (uni[instData.y].composite >> 16)
+#define UNITID (UNITUNIFORMS.composite1 >> 16)
 #define TREADOFFSET uni[instData.y].speed.w
 
 %%GLOBAL_NAMESPACE%%
@@ -277,71 +266,26 @@ void DoWindVertexMove(inout vec4 mVP) {
 
 
 
-// See: https://github.com/beyond-all-reason/spring/blob/d37412acca1ae14a602d0cf46243d0aedd132701/cont/base/springcontent/shaders/GLSL/ModelVertProgGL4.glsl#L135C1-L191C2
-// There are multiple switches:
-// Skinning or not (defined by USESKINNING)
-// Quaternions or not (defined by USEQUATERNIONS)
-// SLERPQUATERNIONS or not (defined by SLERPQUATERNIONS)
-// STATICMODEL or not (defined by STATICMODEL)
-
-// The only difference is that displacedPos is passed in, and we always assume staticModel = false
+// Recoil interpolates between two transforms per animated piece. Static pieces use the bind pose.
 void GetModelSpaceVertex(in vec3 displacedPos, out vec4 msPosition, out vec3 msNormal, in vec3 safeTangent, out vec3 msTangent, in vec3 safeBitangent, out vec3 msBitangent)
 {
-	#ifdef STATICMODEL
-		bool staticModel = true;// (matrixMode > 0);
-	#else
-		bool staticModel = false;// (matrixMode > 0);
-	#endif
-
+	uint bID0 = pieceIndex;
 	vec4 piecePos = vec4(displacedPos, 1.0);
-
-	vec4 weights = vec4(
-		float(GetUnpackedValue(bonesInfo.y, 0u)) / 255.0,0,0,0
-	);
-
-	uint bID0 = GetUnpackedValue(bonesInfo.x, 0u); //first boneID
-
-	#if USEQUATERNIONS == 0
-		mat4 b0BoneMat = mat[instData.x + bID0 + uint(!staticModel)];
-		mat3 b0NormMat = mat3(b0BoneMat);
-
-		weights[0] *= b0BoneMat[3][3];
-
-		msPosition = b0BoneMat * piecePos;
-		msNormal   = b0NormMat * normal;
-		msTangent  = b0NormMat * safeTangent;
-		msBitangent= b0NormMat * safeBitangent;
+	#ifdef STATICMODEL
+		Transform tx = GetStaticPieceModelTransform(instData.w, bID0);
 	#else
-		Transform tx;
-		if (staticModel) {
-			tx = transforms[instData.x + bID0];
-		} else {
-			// do interpolation
-			#ifdef SLERPQUATERNIONS
-				tx = SLerp(
-					transforms[instData.x + 2u * (1u + bID0) + 0u],
-					transforms[instData.x + 2u * (1u + bID0) + 1u],
-					timeInfo.w
-				);
-			#else
-				tx = Lerp(
-					transforms[instData.x + 2u * (1u + bID0) + 0u],
-					transforms[instData.x + 2u * (1u + bID0) + 1u],
-					timeInfo.w
-				);
-			#endif
-		}
-
-		weights[0] *= float(tx.trSc.w > 0.0);
-		msPosition = ApplyTransform(tx, piecePos);
-
-		msNormal    = RotateByQuaternion(tx.quat, normal);
-		msTangent   = RotateByQuaternion(tx.quat, safeTangent);
-		msBitangent = RotateByQuaternion(tx.quat, safeBitangent);
+		Transform tx = GetPieceModelTransform(instData.x, bID0);
 	#endif
-	// Without skinning, we can bail quite early here, as we dont need to check all the other bones and weights
-	#ifdef USESKINNING
-		if (staticModel || weights[0] == 1.0)
+
+	msPosition = ApplyTransform(tx, piecePos);
+	msNormal = RotateByQuaternion(tx.quat, normal);
+	msTangent = RotateByQuaternion(tx.quat, safeTangent);
+	msBitangent = RotateByQuaternion(tx.quat, safeBitangent);
+
+	#if defined(USESKINNING) && !defined(STATICMODEL)
+		vec4 weights;
+		weights.x = float(GetUnpackedValue(bonesInfo.y, 0u)) / 255.0 * float(tx.trSc.w > 0.0);
+		if (weights.x == 1.0)
 			return;
 		weights.yzw = vec3(
 			float(GetUnpackedValue(bonesInfo.y, 1u)) / 255.0,
@@ -349,89 +293,39 @@ void GetModelSpaceVertex(in vec3 displacedPos, out vec4 msPosition, out vec3 msN
 			float(GetUnpackedValue(bonesInfo.y, 3u)) / 255.0
 		);
 
-		float wSum = 0.0;
-
+		float wSum = weights[0];
 		msPosition *= weights[0];
 		msNormal   *= weights[0];
 		msTangent  *= weights[0];
 		msBitangent*= weights[0];
-		wSum       += weights[0];
 
-		// Old matrix path
-		#if USEQUATERNIONS == 0
+		Transform bposeTra = transforms[instData.w + bID0];
 
-			uint numPieces = GetUnpackedValue(instData.z, 3);
-			mat4 bposeMat    = mat[instData.w + bID0];
+		// Vertex[ModelSpace,BoneX] = PieceMat[BoneX] * InverseBindPosMat[BoneX] * BindPosMat[Bone0] * Vertex[Bone0]
+		for (uint bi = 1; bi < 3; ++bi) {
+			uint bID = GetUnpackedValue(bonesInfo.x, bi) + (GetUnpackedValue(bonesInfo.z, bi) << 8u);
 
-			// Vertex[ModelSpace,BoneX] = PieceMat[BoneX] * InverseBindPosMat[BoneX] * BindPosMat[Bone0] * Vertex[Bone0]
-			for (uint bi = 1; bi < 3; ++bi) {
-				uint bID = GetUnpackedValue(bonesInfo.x, bi);
+			if (bID == 0xFFFFu || weights[bi] == 0.0)
+				continue;
 
-				if (bID == 0xFFu || weights[bi] == 0.0)
-					continue;
+			Transform bposeInvTra = InvertTransformAffine(transforms[instData.w + bID]);
+			Transform boneTx = GetPieceModelTransform(instData.x, bID);
+			weights[bi] *= float(boneTx.trSc.w > 0.0);
 
-				mat4 bposeInvMat = mat[instData.w + numPieces + bID];
-				mat4 boneMat     = mat[instData.x +        1u + bID];
+			Transform skin = ApplyTransform(boneTx, ApplyTransform(bposeInvTra, bposeTra));
+			msPosition  += ApplyTransform(skin, piecePos) * weights[bi];
+			msNormal    += RotateByQuaternion(skin.quat, normal) * weights[bi];
+			msTangent   += RotateByQuaternion(skin.quat, safeTangent) * weights[bi];
+			msBitangent += RotateByQuaternion(skin.quat, safeBitangent) * weights[bi];
+			wSum        += weights[bi];
+		}
 
-				weights[bi] *= boneMat[3][3];
-
-				mat4 skinMat = boneMat * bposeInvMat * bposeMat;
-				mat3 normMat = mat3(skinMat);
-
-				msPosition += skinMat * piecePos * weights[bi];
-				msNormal   += normMat * normal   * weights[bi];
-				msTangent  += normMat * safeTangent   * weights[bi];
-				msBitangent+= normMat * safeBitangent   * weights[bi];
-				wSum       += weights[bi];
-			}
-		#else // New quaternion path
-			Transform bposeTra = transforms[instData.w + bID0];
-
-			// Vertex[ModelSpace,BoneX] = PieceMat[BoneX] * InverseBindPosMat[BoneX] * BindPosMat[Bone0] * Vertex[Bone0]
-			for (uint bi = 1; bi < 3; ++bi) {
-				uint bID = GetUnpackedValue(bonesInfo.x, bi) + (GetUnpackedValue(bonesInfo.z, bi) << 8u);
-
-				if (bID == 0xFFFFu || weights[bi] == 0.0)
-					continue;
-
-				Transform bposeInvTra = InvertTransformAffine(transforms[instData.w + bID]);
-
-				#ifndef SLERPQUATERNIONS
-					Transform boneTx = Lerp(
-						transforms[instData.x + 2u * (1u + bID) + 0u],
-						transforms[instData.x + 2u * (1u + bID) + 1u],
-						timeInfo.w
-					);
-				#else
-					Transform boneTx = SLerp(
-						transforms[instData.x + 2u * (1u + bID) + 0u],
-						transforms[instData.x + 2u * (1u + bID) + 1u],
-						timeInfo.w
-					);
-				#endif
-
-				weights[bi] *= float(boneTx.trSc.w > 0.0);
-
-				// emulate boneTx * bposeInvTra * bposeTra * piecePos
-				vec4 txPiecePos = ApplyTransform(ApplyTransform(boneTx, ApplyTransform(bposeInvTra, bposeTra)), piecePos);
-
-				tx.trSc = vec4(0, 0, 0, 1); //nullify the transform part
-
-				// emulate boneTx * bposeInvTra * bposeTra * normal
-				vec3 txPieceNormal = ApplyTransform(ApplyTransform(boneTx, ApplyTransform(bposeInvTra, bposeTra)), normal);
-				vec3 txPieceTangent = ApplyTransform(ApplyTransform(boneTx, ApplyTransform(bposeInvTra, bposeTra)), safeTangent);
-				vec3 txPieceBitangent = ApplyTransform(ApplyTransform(boneTx, ApplyTransform(bposeInvTra, bposeTra)), safeBitangent);
-
-				msPosition += txPiecePos    * weights[bi];
-				msNormal   += txPieceNormal * weights[bi];
-				msTangent  += txPieceTangent * weights[bi];
-				msBitangent+= txPieceBitangent * weights[bi];
-				wSum       += weights[bi];
-			}
-		#endif
-
-		msPosition /= wSum;
-		msNormal   /= wSum;
+		if (wSum > 0.0) {
+			msPosition  /= wSum;
+			msNormal    /= wSum;
+			msTangent   /= wSum;
+			msBitangent /= wSum;
+		}
 	#endif
 }
 
@@ -467,7 +361,6 @@ mat4 rotationMatrix(vec3 rot) {
 /***********************************************************************/
 // Vertex shader main()
 
-// #define GetPieceMatrix(staticModel) (mat[instData.x + pieceIndex + uint(!staticModel)]) // This is the non-quat way of getting it
 #line 12000
 void main(void)
 {
@@ -537,42 +430,18 @@ void main(void)
 	vec3 modelSpaceBitangent;
 	GetModelSpaceVertex(piecePos.xyz, modelPos, modelVertexNormal, safeT, modelSpaceTangent, safeB, modelSpaceBitangent);
 
-	#if USEQUATERNIONS == 1
-		Transform modelToWorldTX = Lerp(
-			transforms[instData.x + 0u],
-			transforms[instData.x + 1u],
-			timeInfo.w
-		);
-		vec4 worldPos = ApplyTransform(modelToWorldTX, modelPos);
+	Transform modelToWorldTX = GetModelWorldTransform(instData.x);
+	vec4 worldPos = ApplyTransform(modelToWorldTX, modelPos);
+	worldTangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceTangent);
+	worldBitangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceBitangent);
+	worldNormal = RotateByQuaternion(modelToWorldTX.quat, modelVertexNormal);
 
-		// Rotate normals with quaternions (this is incorrect, as modelvertexnormal is purely in modelspace, whereas T and B are in piece space!)
-		worldTangent   = RotateByQuaternion(modelToWorldTX.quat, modelSpaceTangent);
-		worldBitangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceBitangent);
-		worldNormal    = RotateByQuaternion(modelToWorldTX.quat, modelVertexNormal);
-	#else
-		// pieceMatrix looks up the model-space transform matrix for unit being drawn
-		mat4 pieceMatrix = mat[instData.x + pieceIndex + 1u];
-		// Then it places it in the world
-		mat4 worldMatrix = mat[instData.x];
-		vec4 worldPos = worldMatrix * modelPos;
-
-		// Calculate Normals:
-		// tangent --> world space transformation (for vectors)
-		mat4 worldPieceMatrix = worldMatrix * pieceMatrix; // for the below
-		mat3 normalMatrix = mat3(worldPieceMatrix);
-		worldTangent   = normalMatrix * modelSpaceTangent;
-		worldBitangent = normalMatrix * modelSpaceBitangent;
-		worldNormal    = normalMatrix * normal; 
-	#endif
-
-
-
-	//worldPos.x += 64; // for dem debuggins
 	pieceVertexPosOrig.w = modelPos.y / (max(1.0, UNITUNIFORMS.userDefined[2].w)); //11 is unit height
 
 	//gl_TexCoord[0] = gl_MultiTexCoord0;
-	uint teamIndex = (instData.z & 0x000000FFu); //leftmost ubyte is teamIndex
-	teamCol = teamColor[teamIndex];
+	// Recoil 2025 packs draw flags above the team byte. The extended palette uses 11 bits.
+	const uint colorMask = teamColor.length() > 255 ? 0x07FFu : 0xFFu;
+	teamCol = teamColor[instData.z & colorMask];
 
 	// Pack selectedness into teamCol.a
 	teamCol.a = UNITUNIFORMS.userDefined[1].z;

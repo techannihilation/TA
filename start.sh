@@ -26,7 +26,7 @@
 
 # Dependencies:
 #
-#    getopt, pcregrep, grep, git, 7z, curl, sed, realpath
+#    getopt, grep, git, 7z, curl, sed, realpath, sha256sum
 #
 #    No other external deps.
 #
@@ -35,6 +35,12 @@
 #    See: https://github.com/00fast00/overwatch-widget/blob/23a993fbac51fd96d3d39832784e12f79513ec3e/scripts/build.sh#L64
 
 ##### Config
+
+RECOIL_VERSION=2026.11.10
+declare -A RECOIL_LINUX_SHA256=(
+    [2026.11.10]=1057f69f54efb1da0f4c6b08fed778e8b7bee97af6ba9c1e9dd08990e9d0e478
+    [2025.06.05]=7a704de8f5b1dd518080a8efbfdd974cfb33816e257db67a3143f246e040832f
+)
 
 # springsettings.cfg contents
 RECOIL_SETTINGS=${RECOIL_SETTINGS:-"AllowDeferredMapRendering = 1
@@ -199,6 +205,7 @@ minimalsetup=1;
 }
 gametype=__GAME__;
 ishost=1;
+onlylocal=1;
 mapname=__MAP__;
 myplayername=UnnamedPlayer;
 }
@@ -355,29 +362,8 @@ recoil_print_errors() {
     fi
 }
 
-#
-# Detect version if it's empty
-#
 recoil_version() {
-    __require_cmd curl
-
-    local version="$1"
-
-    if [ -n "${version}" ]; then
-        printf "%s" "${version}"
-        return 0
-    fi
-
-    local repo="beyond-all-reason/RecoilEngine"
-
-    version=$(curl --fail --show-error --silent "https://api.github.com/repos/${repo}/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
-    if [ -z "$version" ]; then
-        __log_error "Failed to detect latest release for ${repo}"
-        return 1
-    fi
-
-    printf "%s" "${version}"
-    return 0
+    printf "%s" "${1:-$RECOIL_VERSION}"
 }
 
 #
@@ -400,8 +386,16 @@ recoil_download_engine() {
 
         __log "Downloading Recoil ${version}: ${url}"
         curl --fail --show-error --silent --location "${url}" -o recoil.7z
+        if [[ -n "${RECOIL_LINUX_SHA256[$version]:-}" ]]; then
+            __require_cmd sha256sum
+            printf '%s  recoil.7z\n' "${RECOIL_LINUX_SHA256[$version]}" | sha256sum --check --status || {
+                __log_error "Recoil ${version} archive failed SHA-256 verification"
+                return 1
+            }
+        fi
 
         7z x -r -y recoil.7z 1>/dev/null 2>&1
+        chmod +x spring spring-headless pr-downloader
         rm -f recoil.7z
 
         popd 1>/dev/null || return 1
@@ -441,7 +435,7 @@ recoil_download_game() {
             if PRD_HTTP_SEARCH_URL="${RECOIL_PRD_HTTP_SEARCH_URL}" \
                 PRD_RAPID_USE_STREAMER="${RECOIL_PRD_RAPID_USE_STREAMER}" \
                 PRD_RAPID_REPO_MASTER="${RECOIL_PRD_RAPID_REPO_MASTER}" \
-                ${pr_downloader} --filesystem-writepath "${work_dir}" --download-game "${repo}"; then
+                "${pr_downloader}" --filesystem-writepath "${work_dir}" --download-game "${repo}"; then
                 return 0
             fi
 
@@ -489,7 +483,7 @@ recoil_download_map() {
             if PRD_HTTP_SEARCH_URL="${RECOIL_PRD_HTTP_SEARCH_URL}" \
                 PRD_RAPID_USE_STREAMER="${RECOIL_PRD_RAPID_USE_STREAMER}" \
                 PRD_RAPID_REPO_MASTER="${RECOIL_PRD_RAPID_REPO_MASTER}" \
-                ${pr_downloader} --filesystem-writepath "${work_dir}" --download-map "${url}"; then
+                "${pr_downloader}" --filesystem-writepath "${work_dir}" --download-map "${url}"; then
                 return 0
             fi
 
@@ -587,7 +581,7 @@ recoil_write_settings() {
 }
 
 recoil_run() {
-    local mode="$1" # full|headless|direct
+    local mode="$1" # full|headless|run
     local work_dir="$2"
     local version="$3"
     local args="$4"
@@ -622,7 +616,7 @@ recoil_run() {
 
 # Some rules from: https://github.com/techannihilation/TA/blob/c932d28c9589f0ddb4efa4694dd25a684a6dc317/.github/workflows/validate-game.yml
 recoil_check_error() {
-    __require_cmd pcregrep grep
+    __require_cmd grep
 
     local logfile="$1"
 
@@ -630,7 +624,7 @@ recoil_check_error() {
 
     local matches
 
-    matches=$(pcregrep -o1 '(Error in .*\(\): \[string \".*\"\]:\d+:.*)' "${logfile}" || true)
+    matches=$(grep -Eo 'Error in .*\(\): \[string ".*"\]:[0-9]+:.*' "${logfile}" || true)
 
     if [ -n "${matches}" ]; then
         has_check_error=true
@@ -647,9 +641,9 @@ recoil_check_error() {
         recoil_add_error "Game failed to load, no message: \"finished loading and is now ingame\""
     fi
 
-    if grep -q "Internal Lua error: Call failure" "${logfile}"; then
+    if grep -Eq "Internal Lua error: Call failure|LuaRules is not loaded" "${logfile}"; then
         has_check_error=true
-        recoil_add_error "Found a lua gadget with error in it, found: \"Internal Lua error: Call failure\""
+        recoil_add_error "Lua execution failed or LuaRules did not load"
     fi
 
     if grep -q 'Error: Failed to load:' "${logfile}"; then
@@ -668,77 +662,54 @@ recoil_check_error() {
 #
 # direct execution
 #
-_version="2025-11-14"
+_version="2026-12-15"
 _help="__cmd__ is a helper to setup a test environment for mods/widgets and test them with spring/spring-headless.
 
-Usage: __cmd__ <full|headless|direct> <directory> [--recoil-version] [--repo] [--git-branch] [--game] [--map-url] [--map] [-q|--quiet] [-h|--help]
+Usage: __cmd__ <full|headless|run> <directory> [--recoil-version] [--repo] [--git-branch] [--game] [--map-url] [--map] [-q|--quiet] [-h|--help]
 
 Modes:
 
     - full           : Interactive recoil with an injected widget (\"spring\")
-    - headless       : None-interactive recoil (\"spring-headless\")
-    - direct         : Interactive w/o the widget (\"spring\")
+    - headless       : Non-interactive recoil (\"spring-headless\")
+    - run            : Interactive w/o the widget (\"spring\")
 
 Options:
-    --recoil-version : Recoil Release (default: latest github release)
-    --repo           : git repo or rapid tag (default: __DEFAULT_GAME_REPO__)
+    --recoil-version : Recoil release (default: ${RECOIL_VERSION})
+    --repo           : git repo or rapid tag (default: this checkout)
     --git-branch     : The branch (default: __DEFAULT_GAME_BRANCH__)
     --game           : The game/mod (default: __DEFAULT_GAME__)
     --map-url        : Map download URL (default: __DEFAULT_MAP_URL__)
     --map            : Map to use (default: __DEFAULT_MAP__)
     -n, --no-inject  : Do not inject a widget
-    -q, --quiet      : Quiet mode, print's only on error, print's the output of recoil on error as well
-    -v, --version    : Print's the version
-    -h, --help       : Print's the help
+    -q, --quiet      : Print output only on error
+    -v, --version    : Print the launcher version
+    -h, --help       : Print this help
 
-Funtionality:
+Use a separate directory outside this checkout for each game source.
+The launcher caches the engine and map there and writes springsettings.cfg.
+By default it links this checkout for the duration of the run. With --repo,
+it downloads the game using Git or pr-downloader.
 
-    - downloads (if not there):
-        - recoil (latest version auto-detected if wanted)
-        - game/mod (using git first if fails it tries pr-downloader/rapid)
-        - A map
-    - customizes the game with a widget to enable any other widget and quit the game after x seconds
-        - This is disabled for pr-downloader games, it can't modify those packages atm.
-        - This is disabled for \"direct\" games, you wanna test/play not quit.
-        - Also disabled with \"--no-inject\"
-    - writes a custom springsettings.cfg
-    - run\'s spring or spring-headless
-    - checks the output for common errors (grep + pcregrep)
-    - removes the custom widget
-    - print\'s the output on error in quiet mode and always else
+Full and headless modes use a temporary widget to quit after ${RECOIL_QUIT_AT}
+seconds of game time. This is disabled for Rapid downloads and --no-inject.
 
 Examples:
 
     # Run the game with script defaults
-    $ __cmd__ run games/techa
+    $ __cmd__ run ../techa-run
 
     # Run headless in silent mode (only output on error with complete log)
-    $ __cmd__ -q headless games/techa
+    $ __cmd__ -q headless ../techa-run
 
-    # Run headless with a local git repo and latest stable recoil
-    $ __cmd__ headless games/techa-local --repo=../some-path-to-ta-git-checkout
+    # Run headless with a local git repo and the pinned engine
+    $ __cmd__ headless ../techa-run-local --repo=../some-path-to-ta-git-checkout
 
-    # Run a rc version of recoil
-    $ __cmd__ headless games/techa --recoil-version=2025.06.09
-
-    # Run a rc version of recoil with techa git
-    $ __cmd__ run games/techa --recoil-version=2025.06.09 --repo=https://github.com/techannihilation/lobby.git
+    # Test the earlier supported release
+    $ __cmd__ headless ../techa-run --recoil-version=2025.06.05
 "
 
-_cleanup() {
-    local lf="$1"
-    rm -f "${lf}"
-}
-
-_cleanup_widget() {
-    local wd="$1"
-    local lf="$2"
-    recoil_remove_widget "$wd" "luaui/Widgets/__inject.lua"
-    rm -f "${lf}"
-}
-
 __main() {
-    __require_cmd getopt pcregrep grep git 7z curl sed realpath
+    __require_cmd getopt grep git 7z curl sed realpath
 
     # https://labex.io/tutorials/shell-bash-getopt-391993
     local OPTS
@@ -756,11 +727,11 @@ __main() {
     local quiet=false
     local no_inject=false
     local rversion=""
-    local repo="techa:test"
+    local repo=""
     local branch="master"
     local script_game="Tech Annihilation \$VERSION"
-    local script_map="Techno Lands Final 26.0"
-    local map_url="http://www.hakora.xyz/files/springrts/maps/techno_lands_final_26.0.sd7"
+    local script_map="Techno Lands Final 17.0"
+    local map_url="https://www.hakora.xyz/files/springrts/maps/techno_lands_final_17.0.sd7"
 
     ## Process the options
     while true; do
@@ -844,7 +815,6 @@ __main() {
         # shellcheck disable=SC2034
         local -A subs=(
             ["__cmd__"]="${0}"
-            ["__DEFAULT_GAME_REPO__"]="${repo}"
             ["__DEFAULT_GAME_BRANCH__"]="${branch}"
             ["__DEFAULT_GAME__"]="${script_game}"
             ["__DEFAULT_MAP_URL__"]="${map_url}"
@@ -871,27 +841,41 @@ __main() {
     fi
 
     # Prepare
-    rversion=$(recoil_version "${rversion}")
-
     set -e
+    rversion=$(recoil_version "${rversion}")
+    local checkout
+    checkout=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+    if [[ -z "${repo}" && "${work_dir}/" == "${checkout}/"* ]]; then
+        __log_error "Use a work directory outside the game checkout to avoid a recursive archive"
+        return 1
+    fi
+
+    local logfile
+    logfile="$(mktemp --tmpdir "recoillog.XXXXXXXXXX")"
+    _temporary_files=("${logfile}")
+    trap 'rm -f -- "${_temporary_files[@]}"' EXIT
+    trap 'exit 143' TERM
+
     recoil_download_engine "${work_dir}" "${rversion}"
-    recoil_download_game "${work_dir}" "${repo}" "${branch}" "${rversion}"
+    if [ -z "${repo}" ]; then
+        __log "Using local game: ${checkout}"
+        mkdir -p "${work_dir}/packages"
+        ln -sT "${checkout}" "${work_dir}/packages/game.sdd"
+        _temporary_files+=("${work_dir}/packages/game.sdd")
+    else
+        recoil_download_game "${work_dir}" "${repo}" "${branch}" "${rversion}"
+    fi
     recoil_download_map "${work_dir}" "${map_url}" "${rversion}"
     recoil_write_script "${work_dir}" "${script_game}" "${script_map}"
     recoil_write_settings "${work_dir}"
 
-    # Make temporary logfile
-    local logfile
-    logfile="$(mktemp --tmpdir "recoillog.XXXXXXXXXX")"
-
+    # Load the test widget from the isolated user directory, leaving the checkout untouched.
+    local widget_file=""
     if [ "${no_inject}" != true ] && [ -d "${work_dir}/packages/game.sdd" ]; then
-        # shellcheck disable=SC2064
-        trap "_cleanup_widget \"${work_dir}\" \"${logfile}\"" EXIT
-
-        recoil_write_widget "${work_dir}" "luaui/Widgets/__inject.lua" "${_inject_widget}"
-    else
-        # shellcheck disable=SC2064
-        trap "_cleanup \"${logfile}\"" EXIT
+        mkdir -p "${work_dir}/LuaUI/Widgets"
+        widget_file=$(mktemp "${work_dir}/LuaUI/Widgets/__inject.XXXXXXXXXX.lua")
+        _temporary_files+=("${widget_file}")
+        printf '%s' "${_inject_widget}" >"${widget_file}"
     fi
     set +e
 
@@ -909,15 +893,14 @@ __main() {
         rc=$?
     fi
 
-    # TODO(Fast): Not sure why recoil always exits 139
-    if [ $rc -eq 139 ]; then
-        rc=0
-    fi
-
-    # Check output
-    if [ $rc -ne 0 ]; then
+    # Recoil can return success even when loading LuaRules failed.
+    if [ "$rc" -eq 0 ]; then
         recoil_check_error "${logfile}"
         rc=$?
+        if [[ -n "${widget_file}" ]] && ! grep -q 'Test Quit -> Quit' "${logfile}"; then
+            recoil_add_error "Game exited before the test widget finished"
+            rc=1
+        fi
     fi
 
     if [ $rc -ne 0 ] || [ "${quiet}" == false ]; then
