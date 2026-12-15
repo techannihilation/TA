@@ -1,6 +1,6 @@
 -- Run from the repository root with lua5.1 tests/loading/run.lua.
 local function loadIn(path, env)
-    setfenv(assert(loadfile(path)), setmetatable(env, {__index = _G}))()
+    return setfenv(assert(loadfile(path)), setmetatable(env, {__index = _G}))()
 end
 
 -- QTPFS workers take the most expensive footprints first, with stable ties.
@@ -15,6 +15,40 @@ for i, def in ipairs(defs) do
         assert(a > b or (a == b and prev.name < def.name), "movement layer order")
     end
 end
+
+-- Only the 2026 startup atlas can supply textures for zoomed-out icons.
+-- Keep runtime registration on 2025 so its built-in radar dot stays intact.
+local function checkIcons(version)
+    local legacy = version == "2025.06.05"
+    local env = {
+        Engine = {version = version}, VFS = {Include = dofile},
+        gadget = {}, gadgetHandler = {IsSyncedCode = function() return false end},
+        UnitDefs = {{name = "armcom"}, {name = "armwin"}},
+        UnitDefNames = setmetatable({}, {__index = function(_, name) return {id = name} end}),
+    }
+    local icons = loadIn("gamedata/icontypes.lua", env)
+    assert((next(icons) == nil) == legacy, "wrong startup icons for " .. version)
+    local assigned = {}
+    env.Spring = {
+        AddUnitIcon = function(name, bitmap, size)
+            assert(legacy, "runtime registration bypasses the 2026 icon atlas")
+            icons[name] = {bitmap = bitmap, size = size}
+        end,
+        SetUnitDefIcon = function(id, name)
+            assert(icons[name], "unregistered icon " .. name)
+            assigned[id] = name
+        end,
+    }
+    loadIn("luarules/gadgets/unit_customicons.lua", env)
+    env.gadget:Initialize()
+    assert(assigned[1] == "armcom.user" and assigned[2] == "e.user")
+    assert(assigned.armfav == "tiny-sphere.user" and icons["blank.user"].size == 0)
+    for _, icon in pairs(icons) do
+        assert(io.open(icon.bitmap, "rb")):close()
+    end
+end
+checkIcons("2025.06.05")
+checkIcons("2026.11.10")
 
 -- Discovery of an inactive gadget must not need the unit or feature tables.
 local updated
