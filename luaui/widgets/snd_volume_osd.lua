@@ -19,11 +19,10 @@ function widget:GetInfo()
   }
 end
 
-include('keysym.h.lua')
-local pluskey								= KEYSYMS.PLUS 
-local minuskey								= KEYSYMS.MINUS 
-local pluskey2								= KEYSYMS.KP_PLUS 
-local minuskey2								= KEYSYMS.KP_MINUS 
+local pluskey = Spring.GetKeyCode("+")
+local minuskey = Spring.GetKeyCode("-")
+local pluskey2 = Spring.GetKeyCode("numpad+")
+local minuskey2 = Spring.GetKeyCode("numpad-")
 
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------

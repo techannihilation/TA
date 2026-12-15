@@ -27,15 +27,8 @@ local GAMESIDE_METALMAP = "LuaRules/Configs/MetalSpots/" .. (Game.mapName or "")
 local DEFAULT_MEX_INCOME = 2
 local MINIMUN_MEX_INCOME = 0.2
 
-local gridSize = 16 -- Resolution of metal map
+local gridSize = Game.metalMapSquareSize
 local buildGridSize = 8 -- Resolution of build positions
-
-local METAL_MAP_SQUARE_SIZE = 16
-local MEX_RADIUS = Game.extractorRadius
-local MAP_SIZE_X = Game.mapSizeX
-local MAP_SIZE_X_SCALED = MAP_SIZE_X / METAL_MAP_SQUARE_SIZE
-local MAP_SIZE_Z = Game.mapSizeZ
-local MAP_SIZE_Z_SCALED = MAP_SIZE_Z / METAL_MAP_SQUARE_SIZE
 
 local gameConfig = VFS.FileExists(GAMESIDE_METALMAP) and VFS.Include(GAMESIDE_METALMAP) or false
 local mapConfig = VFS.FileExists(MAPSIDE_METALMAP) and VFS.Include(MAPSIDE_METALMAP) or false
@@ -48,7 +41,7 @@ local floor, ceil = math.floor, math.ceil
 local sqrt = math.sqrt
 local huge = math.huge
 
-local spGetGroundInfo = Spring.GetGroundInfo
+local spGetMetalAmount = Spring.GetMetalAmount
 local spGetGroundHeight = Spring.GetGroundHeight
 local spTestBuildOrder = Spring.TestBuildOrder
 
@@ -60,10 +53,8 @@ local buildmapSizeZ = Game.mapSizeZ - buildGridSize
 local buildmapStartX = buildGridSize
 local buildmapStartZ = buildGridSize
 
-local metalmapSizeX = Game.mapSizeX - 1.5 * gridSize
-local metalmapSizeZ = Game.mapSizeZ - 1.5 * gridSize
-local metalmapStartX = 1.5 * gridSize
-local metalmapStartZ = 1.5 * gridSize
+local metalWidth = Game.mapSizeX / gridSize
+local metalHeight = Game.mapSizeZ / gridSize
 
 ------------------------------------------------------------
 -- Variables
@@ -133,39 +124,37 @@ end
 function IntegrateMetal(x, z, radius)
 	local centerX, centerZ
 	
-	radius = radius or MEX_RADIUS
+	radius = radius or extractorRadius
 	
 	if (mexDefInfo.oddX) then
-		centerX = (floor( x / METAL_MAP_SQUARE_SIZE) + 0.5) * METAL_MAP_SQUARE_SIZE
+		centerX = (floor( x / gridSize) + 0.5) * gridSize
 	else
-		centerX = floor( x / METAL_MAP_SQUARE_SIZE + 0.5) * METAL_MAP_SQUARE_SIZE
+		centerX = floor( x / gridSize + 0.5) * gridSize
 	end
 	
 	if (mexDefInfo.oddZ) then
-		centerZ = (floor( z / METAL_MAP_SQUARE_SIZE) + 0.5) * METAL_MAP_SQUARE_SIZE
+		centerZ = (floor( z / gridSize) + 0.5) * gridSize
 	else
-		centerZ = floor( z / METAL_MAP_SQUARE_SIZE + 0.5) * METAL_MAP_SQUARE_SIZE
+		centerZ = floor( z / gridSize + 0.5) * gridSize
 	end
 	
-	local startX = floor((centerX - radius) / METAL_MAP_SQUARE_SIZE)
-	local startZ = floor((centerZ - radius) / METAL_MAP_SQUARE_SIZE)
-	local endX = floor((centerX + radius) / METAL_MAP_SQUARE_SIZE)
-	local endZ = floor((centerZ + radius) / METAL_MAP_SQUARE_SIZE)
+	local startX = floor((centerX - radius) / gridSize)
+	local startZ = floor((centerZ - radius) / gridSize)
+	local endX = floor((centerX + radius) / gridSize)
+	local endZ = floor((centerZ + radius) / gridSize)
 	startX, startZ = max(startX, 0), max(startZ, 0)
-	endX, endZ = min(endX, MAP_SIZE_X_SCALED - 1), min(endZ, MAP_SIZE_Z_SCALED - 1)
+	endX, endZ = min(endX, metalWidth - 1), min(endZ, metalHeight - 1)
 	
 	local mult = mexDefInfo.extraction
 	local result = 0
 	
 	for i = startX, endX do
+		local dx = (i + 0.5) * gridSize - centerX
+		local dxSquared = dx * dx
 		for j = startZ, endZ do
-			local cx, cz = (i + 0.5) * METAL_MAP_SQUARE_SIZE, (j + 0.5) * METAL_MAP_SQUARE_SIZE
-			local dx, dz = cx - centerX, cz - centerZ
-			local dist = sqrt(dx * dx + dz * dz)
-			
-			if (dist < radius) then
-				local _, _, metal = spGetGroundInfo(cx, cz)
-				result = result + metal
+			local dz = (j + 0.5) * gridSize - centerZ
+			if sqrt(dxSquared + dz * dz) < radius then
+				result = result + spGetMetalAmount(i, j)
 			end
 		end
 	end
@@ -303,30 +292,30 @@ function GetSpots()
 		end
 	end
 	
-	-- Strip finding
+	-- Scan interior metal cells in row order. Only strip endpoints need world coordinates.
 	workingIdx = huge
-	for mz = metalmapStartX, metalmapSizeZ, gridSize do
-		
+	for cellZ = 1, metalHeight - 2 do
+		local mz = (cellZ + 0.5) * gridSize
 		aboveIdx = workingIdx
 		workingIdx = nStrips + 1
 		
 		local stripStart = nil
 		local stripWorth = 0
 		
-		for mx = metalmapStartZ, metalmapSizeX, gridSize do
-			local _, _, groundMetal = spGetGroundInfo(mx, mz)
+		for cellX = 1, metalWidth - 2 do
+			local groundMetal = spGetMetalAmount(cellX, cellZ)
 			if groundMetal > 0 then
-				stripStart = stripStart or mx
+				stripStart = stripStart or (cellX + 0.5) * gridSize
 				stripWorth = stripWorth + groundMetal
 			elseif stripStart then
-				DoStrip(stripStart, mx - gridSize, mz, stripWorth)
+				DoStrip(stripStart, (cellX - 0.5) * gridSize, mz, stripWorth)
 				stripStart = nil
 				stripWorth = 0
 			end
 		end
 		
 		if stripStart then
-			DoStrip(stripStart, metalmapSizeX, mz, stripWorth)
+			DoStrip(stripStart, (metalWidth - 1.5) * gridSize, mz, stripWorth)
 		end
 	end
 	

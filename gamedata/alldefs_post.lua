@@ -170,6 +170,11 @@ local Armtrails = {
 
 -- process weapondef
 function WeaponDef_Post(wname, wd, name)
+	-- Keep TechA's smoke ribbon spacing in simulation frames.
+	if wd.smoketrail then
+		wd.smokeperiod = wd.smokeperiod or 8
+	end
+
 	if wd.weapontype == "Shield" then
 		-- The shield gadget draws the shield surface and impact flash.
 		wd.shield = wd.shield or {}

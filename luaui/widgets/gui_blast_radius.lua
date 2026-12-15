@@ -1,4 +1,4 @@
-include("keysym.h.lua")
+local blastKey = Spring.GetKeyCode("x")
 local versionNumber = "1.2"
 
 function widget:GetInfo()
@@ -79,7 +79,7 @@ function widget:DrawWorld()
 	DrawBuildMenuBlastRange()
 	
 	--hardcoded: meta + X
-	local keyPressed = spGetKeyState( KEYSYMS.X )
+	local keyPressed = spGetKeyState( blastKey )
 	local alt,ctrl,meta,shift = spGetModKeyState()
 		
 	if (meta and keyPressed) then
@@ -136,7 +136,7 @@ function DrawBuildMenuBlastRange()
 	--printDebug("Cmds: idx: " .. idx .. " cmd_id: " .. cmd_id .. " cmd_type: " .. cmd_type .. " cmd_name: " .. cmd_name )
 	
 	--check if META is pressed
-	--local keyPressed = spGetKeyState(KEYSYMS.X )
+	--local keyPressed = spGetKeyState(blastKey )
 	local alt,ctrl,meta,shift = spGetModKeyState()
 		
 	if ( not meta ) then --and keyPressed) then

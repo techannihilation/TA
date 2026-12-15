@@ -11,8 +11,7 @@ function gadget:GetInfo()
 	}
 end
 
-if gadgetHandler:IsSyncedCode() then
-	local itsXmas = GG.itsXmas
+if gadgetHandler:IsSyncedCode() or not Platform.glHaveGL4 then
 	return false
 end
 
@@ -559,10 +558,7 @@ local luaShaderDir = "LuaUI/Widgets/Include/"
 local LuaShader = VFS.Include(luaShaderDir .. "LuaShader.lua")
 local engineUniformBufferDefs = LuaShader.GetEngineUniformBufferDefs()
 
-local QUATERNIONDEFS = ""
-if Engine.FeatureSupport.transformsInGL4 then 
-	QUATERNIONDEFS = LuaShader.GetQuaternionDefs()
-end
+local QUATERNIONDEFS = LuaShader.GetQuaternionDefs()
 
 local defaultMaterialTemplate
 local unitsNormalMapTemplate
@@ -729,7 +725,7 @@ local function CompileLuaShader(shader, definitions, plugIns, addName)
 	end
 
 	for i, program in ipairs({"vertex", "fragment", "geometry"}) do
-		if shader[program] and QUATERNIONDEFS then 
+		if shader[program] then
 			shader[program] = shader[program]:gsub("//__QUATERNIONDEFS__",  QUATERNIONDEFS)
 		end
 	end
@@ -787,240 +783,112 @@ end
 local textureKeytoSet = {} -- table of {TextureKey : {textureTable}}
 
 local blankNormalMap = "unittextures/blank_normal.dds"
--- local noisetex3dcube = "LuaUI/images/noisetextures/noise64_cube_3.dds"
 
-local fastObjectDefIDtoTextureKey = {} -- table of  {unitDefID : TextureKey, -featureDefID : TextureKey }
-local fastTextureKeyCache = {}         -- a table of concatenated texture names to increasing integers
-local numfastTextureKeyCache = 0
-
---- Hashes a table of textures to a unique integer
--- @param textures a table of {bindposition:texture}
--- @return a unique hash for binning
-local function GenFastTextureKey(objectDefID, objectDef, normaltexpath, texturetable) -- return integer
-	if objectDef.model == nil or objectDef.model.textures == nil then
-		return 0
-	end
-
-	local tex1 = string.lower(objectDef.model.textures.tex1 or "")
-	local tex2 = string.lower(objectDef.model.textures.tex2 or "")
-	normaltexpath = string.lower(normaltexpath or "")
-	local strkey = tex1 .. tex2 .. normaltexpath
-	for i = 3, 20 do -- from 3 since 0-1-2 are tex12 and normals, and this guarantees order of the table
-		if texturetable[i] then
-			strkey = strkey .. texturetable[i]
-		end
-	end
-
-	if fastTextureKeyCache[strkey] then -- already exists
-		fastObjectDefIDtoTextureKey[objectDefID] = fastTextureKeyCache[strkey]
-	else
-		numfastTextureKeyCache = numfastTextureKeyCache + 1
-		fastTextureKeyCache[strkey] = numfastTextureKeyCache
-		fastObjectDefIDtoTextureKey[objectDefID] = numfastTextureKeyCache
-		--Spring.Echo("GenFastTextureKey", strkey, fastTextureKeyCache[strkey])
-	end
-	return fastTextureKeyCache[strkey]
-end
-
-local existingfilecache = {} -- this speeds up the VFS calls
-
-local function GetNormal(unitDef, featureDef)
-	local normalMap = blankNormalMap
-
-	if unitDef and unitDef.customParams and unitDef.customParams.normaltex and
-		(existingfilecache[unitDef.customParams.normaltex] or VFS.FileExists(unitDef.customParams.normaltex)) then
-		existingfilecache[unitDef.customParams.normaltex] = true
-		return unitDef.customParams.normaltex
-	end
-
-	if featureDef then
-		local tex1 = featureDef.model.textures.tex1 or "DOESNTEXIST.PNG"
-		local tex2 = featureDef.model.textures.tex2 or "DOESNTEXIST.PNG"
-
-		if featureDef.customParams and featureDef.customParams.normaltex and
-			(existingfilecache[featureDef.customParams.normaltex] or VFS.FileExists(featureDef.customParams.normaltex)) then
-			existingfilecache[featureDef.customParams.normaltex] = true
-			return featureDef.customParams.normaltex
-		end
-
-		local unittexttures = "unittextures/"
-		if (existingfilecache[unittexttures .. tex1] or VFS.FileExists(unittexttures .. tex1)) and
-			(existingfilecache[unittexttures .. tex2] or VFS.FileExists(unittexttures .. tex2)) then
-			existingfilecache[unittexttures .. tex1] = true
-			existingfilecache[unittexttures .. tex2] = true
-			normalMap = unittexttures .. tex1:gsub("%.", "_normals.")
-			-- Spring.Echo(normalMap)
-			if (existingfilecache[normalMap] or VFS.FileExists(normalMap)) then
-				existingfilecache[normalMap] = true
-				return normalMap
-			end
-			normalMap = unittexttures .. tex1:gsub("%.", "_normal.")
-			-- Spring.Echo(normalMap)
-			if (existingfilecache[normalMap] or VFS.FileExists(normalMap)) then
-				existingfilecache[normalMap] = true
-				return normalMap
-			end
-		end
-	end
-	return blankNormalMap
-end
+local fastObjectDefIDtoTextureKey = {} -- positive unitDefID or negative featureDefID to texture key
 
 local function initBinsAndTextures()
-	--if true then return end
-	Spring.Echo("[CUS GL4] Init Unit bins")
-	for unitDefID, unitDef in pairs(UnitDefs) do
-		if unitDef.model then
-			local normalTex = GetNormal(unitDef, nil)
-			local textureTable = {
-				--%-102:0 = featureDef 102 s3o tex1
-				[0] = string.format("%%%s:%i", unitDefID, 0),
-				[1] = string.format("%%%s:%i", unitDefID, 1),
-				[2] = normalTex,
-				[3] = normalTex,
-				[4] = normalTex,
-				[5] = normalTex,
+	-- All factions reuse textures across many definitions. Cache missing optional
+	-- textures too, but only for this initialization so reloads see new files.
+	local exists = {}
+	local function fileExists(path)
+		if exists[path] == nil then
+			exists[path] = VFS.FileExists(path)
+		end
+		return exists[path]
+	end
+
+	local function getNormal(params, featureTextures)
+		if params.normaltex and fileExists(params.normaltex) then
+			return params.normaltex
+		end
+		if featureTextures and featureTextures.tex1 and featureTextures.tex2 then
+			local tex1 = "unittextures/" .. featureTextures.tex1
+			if fileExists(tex1) and fileExists("unittextures/" .. featureTextures.tex2) then
+				local normal = tex1:gsub("%.", "_normals.")
+				if fileExists(normal) then return normal end
+				normal = tex1:gsub("%.", "_normal.")
+				if fileExists(normal) then return normal end
+			end
+		end
+		return blankNormalMap
+	end
+
+	local function getWreckTexture(path, override, normal)
+		local wreck
+		if override then
+			wreck = "unittextures/" .. override
+		else
+			local base = path:match("(.+)%..+$")
+			if not base then return normal end
+			wreck = base .. "_wreck.dds"
+		end
+		return fileExists(wreck) and wreck or normal
+	end
+
+	-- Build one binding table per distinct material. The engine's %ID:N
+	-- references can use the first definition sharing the model texture pair.
+	local brdf, env = GG:GetBrdfTexture(), GG:GetEnvTexture()
+	local keys = {}
+	local function registerTextures(id, textures, normal, wreck1, wreck2, wreckNormal)
+		local info = id > 0 and "$info:los" or "$info"
+		local key = table.concat({
+			(textures.tex1 or ""):lower(), (textures.tex2 or ""):lower(), normal:lower(),
+			wreck1 or "", wreck2 or "", wreckNormal or "", info,
+		}, "\0")
+		local index = keys[key]
+		if not index then
+			index = #textureKeytoSet + 1
+			keys[key] = index
+			textureKeytoSet[index] = {
+				[0] = "%" .. id .. ":0",
+				[1] = "%" .. id .. ":1",
+				[2] = normal,
+				[3] = wreck1,
+				[4] = wreck2,
+				[5] = wreckNormal,
 				[6] = "$shadow",
 				[7] = "$reflection",
-				[8] = "$info:los",
-				[9] = GG:GetBrdfTexture(),
-				[10] = GG:GetEnvTexture(),
+				[8] = info,
+				[9] = brdf,
+				[10] = env,
 			}
+		end
+		fastObjectDefIDtoTextureKey[id] = index
+	end
 
-			local unittexttures = "unittextures/"
-
-			--
-			-- tex1_wreck.dds
-			--
-			local tex1 = unittexttures .. unitDef.model.textures.tex1
-			if not existingfilecache[tex1] and VFS.FileExists(tex1) then
-				existingfilecache[tex1] = true
-			end
-
-			local tex1NoExt = tex1:match("(.+)%..+$")
-			if not tex1NoExt then
-				tex1NoExt = "NOTEXISTING"
-			end
-			local tex = ""
-			if unitDef.customParams and unitDef.customParams.wrecktex1 then
-				tex = unittexttures .. unitDef.customParams.wrecktex1
-			else
-				tex = tex1NoExt .. "_wreck.dds"
-			end
-			if tex ~= "" then
-				if existingfilecache[tex] then
-					textureTable[3] = tex
-				elseif VFS.FileExists(tex) then
-					textureTable[3] = tex
-					existingfilecache[tex] = true
-				end
-			end
-
-			--
-			-- tex2_wreck.dds
-			--
-			local tex2 = unittexttures .. unitDef.model.textures.tex2
-			if not existingfilecache[tex2] and VFS.FileExists(tex1) then
-				existingfilecache[tex2] = true
-			end
-
-			local tex2NoExt = tex2:match("(.+)%..+$")
-			if not tex2NoExt then
-				tex2NoExt = "NOTEXISTING"
-			end
-			local tex = ""
-			if unitDef.customParams and unitDef.customParams.wrecktex2 then
-				tex = unittexttures .. unitDef.customParams.wrecktex2
-			else
-				tex = tex2NoExt .. "_wreck.dds"
-			end
-			if tex ~= "" then
-				if existingfilecache[tex] then
-					textureTable[4] = tex
-				elseif VFS.FileExists(tex) then
-					textureTable[4] = tex
-					existingfilecache[tex] = true
-				end
-			end
-
-			--
-			-- normal_wreck.dds
-			--
-			local normalTexWreck = normalTex:match("(.+)%..+$") .. "_wreck.dds"
-			if existingfilecache[normalTexWreck] then
-				textureTable[5] = normalTexWreck
-			elseif VFS.FileExists(normalTexWreck) then
-				textureTable[5] = normalTexWreck
-				existingfilecache[normalTexWreck] = true
-			end
-
-			local faction = "arm"
-			if unitDef.customParams and unitDef.customParams.faction then
-				faction = string.lower(unitDef.customParams.faction)
-			end
-
-			if textureTable[3] ~= normalTex and textureTable[4] ~= normalTex and textureTable[5] ~= normalTex then
-				local obj_uniform_bin = string.format("%s_unit_health", faction)
-				if uniformBins[obj_uniform_bin] then
-					objectDefToUniformBin[unitDefID] = obj_uniform_bin
-				else
-					objectDefToUniformBin[unitDefID] = "arm_unit_health"
-				end
-			else
-				local obj_uniform_bin = string.format("%s_unit", faction)
-				if uniformBins[obj_uniform_bin] then
-					objectDefToUniformBin[unitDefID] = obj_uniform_bin
-				else
-					objectDefToUniformBin[unitDefID] = "arm_unit"
-				end
-			end
-
-			local texKeyFast = GenFastTextureKey(unitDefID, unitDef, normalTex, textureTable)
-			if textureKeytoSet[texKeyFast] == nil then
-				textureKeytoSet[texKeyFast] = textureTable
-			end
+	textureKeytoSet = {}
+	Spring.Echo("[CUS GL4] Init Unit bins")
+	for unitDefID, unitDef in pairs(UnitDefs) do
+		-- Recoil allocates fresh model and customParams tables on every read.
+		local model = unitDef.model
+		if model then
+			local textures, params = model.textures, unitDef.customParams
+			local normal = getNormal(params)
+			local wreck1 = getWreckTexture("unittextures/" .. textures.tex1, params.wrecktex1, normal)
+			local wreck2 = getWreckTexture("unittextures/" .. textures.tex2, params.wrecktex2, normal)
+			local wreckNormal = getWreckTexture(normal, nil, normal)
+			local hasWreck = wreck1 ~= normal and wreck2 ~= normal and wreckNormal ~= normal
+			local suffix = hasWreck and "_unit_health" or "_unit"
+			local bin = (params.faction or "arm"):lower() .. suffix
+			objectDefToUniformBin[unitDefID] = uniformBins[bin] and bin or "arm" .. suffix
+			registerTextures(unitDefID, textures, normal, wreck1, wreck2, wreckNormal)
 		end
 	end
 
 	Spring.Echo("[CUS GL4] Init Feature bins")
 	for featureDefID, featureDef in pairs(FeatureDefs) do
-		if featureDef.model then -- this is kind of a hack to work around specific modelless features metalspots found on Otago 1.4
-			local normalTex = GetNormal(nil, featureDef)
-			local textureTable = {
-				[0] = string.format("%%-%s:%i", featureDefID, 0),
-				[1] = string.format("%%-%s:%i", featureDefID, 1),
-				[2] = normalTex,
-				[3] = false,
-				[4] = false,
-				[5] = false,
-				[6] = "$shadow",
-				[7] = "$reflection",
-				[8] = "$info",
-				[9] = GG:GetBrdfTexture(),
-				[10] = GG:GetEnvTexture(),
-			}
-
-			objectDefToUniformBin[-featureDefID] = 'feature'
-			featuresDefsWithAlpha[-featureDefID] = true
-
-			local texKeyFast = GenFastTextureKey(-1 * featureDefID, featureDef, normalTex, textureTable)
-			if textureKeytoSet[texKeyFast] == nil then
-				textureKeytoSet[texKeyFast] = textureTable
-			end
+		local model = featureDef.model
+		if model then
+			local normal = getNormal(featureDef.customParams, model.textures)
+			local id = -featureDefID
+			objectDefToUniformBin[id] = "feature"
+			featuresDefsWithAlpha[id] = true
+			registerTextures(id, model.textures, normal, false, false, false)
 		end
 	end
 end
 
-local preloadedTextures = false
-local function PreloadTextures()
-	Spring.Echo("[CUS GL4] Cache Textures")
-
-	for tex, _ in ipairs(existingfilecache) do
-		Spring.Echo("[CUS GL4] Caching Texture: " .. tex)
-		gl.Texture(0, tex)
-	end
-	gl.Texture(0, false)
-	preloadedTextures = true
-end
+local firstOpaqueDraw = true
 
 local function GetObjectDefName(objectID)
 	if objectID == nil then
@@ -1617,11 +1485,6 @@ end
 local function initGL4()
 	if initiated then return end
 
-	if Platform.glHaveGL4 ~= true then
-		Spring.Echo("[CUS GL4] No GL4 support for this gpu as indicated by Platform.glHaveGL4, disabling.")
-		return
-	end
-
 	shaders[0] = {}
 	for k = 1, #drawBinKeys do
 		local flag = drawBinKeys[k]
@@ -2091,7 +1954,10 @@ end
 
 function gadget:DrawOpaqueUnitsLua(deferredPass, drawReflection, drawRefraction)
 	if unitDrawBins == nil then return end
-	if preloadedTextures == false then PreloadTextures() end
+	if firstOpaqueDraw then
+		Spring.Echo("[CUS GL4] First opaque draw")
+		firstOpaqueDraw = false
+	end
 	local drawPass = drawPassBitsToNumber(true, deferredPass, drawReflection, drawRefraction)
 	local batches, units = ExecuteDrawPass(drawPass)
 end

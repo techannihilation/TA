@@ -90,7 +90,7 @@ function M.Create(metadata,teams,metalSpots,geoSpots)
 				local queueByBuilder={}
 				for key,plan in pairs(other.layout.plans) do
 					local q=queueByBuilder[plan.builder]
-					if not q then q=S.GetCommandQueue(plan.builder,-1) or {};queueByBuilder[plan.builder]=q end
+					if not q then q=S.GetUnitCommands(plan.builder,-1) or {};queueByBuilder[plan.builder]=q end
 					local active=false
 					for _,cmd in ipairs(q) do
 						local p=cmd.params

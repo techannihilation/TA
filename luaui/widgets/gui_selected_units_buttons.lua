@@ -70,13 +70,16 @@ local bgcorner = ":n:LuaUI/Images/bgcorner.png"
 local highlightImg = ":n:LuaUI/Images/button-highlight.dds"
 local oldUnitpicsDir = LUAUI_DIRNAME.."Images/oldunitpics/"
 
-local OtaIconExist = {}
-
-for i=1,#UnitDefs do
-  if VFS.FileExists(oldUnitpicsDir..UnitDefs[i].name..'.png') then
-    OtaIconExist[i] = oldUnitpicsDir..UnitDefs[i].name..'.png'
-    --Spring.Echo("Icon Path ",oldUnitpicsDir..UnitDefs[i].name..'.png')
+local otaIcons = {}
+local function iconTexture(id)
+  if WG['OtaIcons'] then
+    if otaIcons[id] == nil then
+      local path = oldUnitpicsDir .. UnitDefs[id].name .. '.png'
+      otaIcons[id] = VFS.FileExists(path) and path or false
+    end
+    if otaIcons[id] then return otaIcons[id] end
   end
+  return '#' .. id
 end
 
 local iconsPerRow = 16    -- not functional yet, I doubt I will put this in
@@ -86,11 +89,10 @@ local middlemouseColor = {1, 1, 1, 0.16}
 local rightmouseColor = {1, 0.4, 0.4, 0.2}
 
 local unitTypes = 0
-local countsTable = {}
 local activePress = false
 local mouseIcon = -1
 local currentDef = nil
-local prevUnitCount = spGetSelectedUnitsCounts()
+local unitCounts = {}
 
 local iconSizeX = 64
 local iconSizeY = 64
@@ -112,12 +114,24 @@ local playSounds = true
 local leftclick = 'LuaUI/Sounds/buildbar_add.wav'
 local middleclick = 'LuaUI/Sounds/buildbar_click.wav'
 local rightclick = 'LuaUI/Sounds/buildbar_rem.wav'
-local otaunitpics = nil
 
 local guishaderDisabled = true
 local unitDefIDs = {}  -- List for storing unitDefIDs in order
-if spGetSelectedUnitsCount() > 0 then
-  local checkSelectedUnits = true
+local checkSelectedUnits = spGetSelectedUnitsCount() > 0
+local sec = 0
+
+-- Loading a new build picture while recording a display list can leave it white.
+-- Resolve just the pictures this selection needs before recording the list.
+local function rebuildPicList()
+  if picList then gl.DeleteList(picList) end
+  unitCounts, unitTypes = spGetSelectedUnitsCounts()
+  unitDefIDs = {}
+  for id in pairs(unitCounts) do
+    unitDefIDs[#unitDefIDs + 1] = id
+    gl.TextureInfo(iconTexture(id))
+  end
+  table.sort(unitDefIDs)
+  picList = gl.CreateList(DrawPicList)
 end
 
 -------------------------------------------------------------------------------
@@ -153,36 +167,16 @@ function widget:ViewResize(viewSizeX, viewSizeY)
   fontSize = usedIconSizeY * 0.28
   iconMargin = usedIconSizeX / 25
   
-  if picList then
-    unitCounts = spGetSelectedUnitsCounts()
-    gl.DeleteList(picList)
-    picList = gl.CreateList(DrawPicList)
-  end
-end
-
-function cacheUnitIcons()
-  if cached == nil then
-    gl.Color(1,1,1,0.001)
-    for id, unit in pairs(UnitDefs) do
-      gl.Texture('#' .. id)
-      gl.TexRect(-1,-1,0,0)
-      gl.Texture(false)
-    end
-    gl.Color(1,1,1,1)
-    cached = true
-  end
+  if picList then rebuildPicList() end
 end
 
 local prevMouseIcon
 local hoverClock = nil
 function widget:DrawScreen()
-  cacheUnitIcons()    -- else white icon bug happens
   if picList then
     if (spIsGUIHidden()) then return end
     if mouseIcon ~= prevMouseIcon then
-      unitCounts = spGetSelectedUnitsCounts()
-      gl.DeleteList(picList)
-      picList = gl.CreateList(DrawPicList)
+      rebuildPicList()
       prevMouseIcon = mouseIcon
     end
     gl.CallList(picList)
@@ -212,72 +206,36 @@ function widget:DrawScreen()
 end
 
 function widget:CommandsChanged()
-  if spGetSelectedUnitsCount() > 0 then
-    checkSelectedUnits = true
-  elseif picList then
+  checkSelectedUnits = spGetSelectedUnitsCount() > 0
+  if not checkSelectedUnits and picList then
     gl.DeleteList(picList)
     picList = nil
-    checkSelectedUnits = nil
-  end
-  if not picList and not guishaderDisabled then
-    updateGuishader()
-  end
-  sec = 0
-end
-
-function widget:UnitDestroyed(unitID, unitDefID, teamID, attackerID, attackerDefID, attackerTeamID)
-  if unitCounts ~= nil and unitCounts[unitDefID] ~= nil then
-    if unitCounts[unitDefID] > 1 then
-      unitCounts[unitDefID] = unitCounts[unitDefID] - 1
-    else
-      unitCounts[unitDefID] = nil
-    end
-    checkSelectedUnits = true
-    skipGetUnitCounts = true
+    unitTypes = 0
+    unitCounts = {}
+    if not guishaderDisabled then updateGuishader() end
   end
 end
 
-local sec = 0
+function widget:UnitDestroyed(unitID, unitDefID)
+  if unitCounts[unitDefID] then checkSelectedUnits = true end
+end
+
 function widget:Update(dt)
   sec = sec + dt
-  if (checkSelectedUnits and sec > 0.09) then
+  if checkSelectedUnits and sec > 0.09 then
     sec = 0
-    if not skipGetUnitCounts then
-      unitCounts = spGetSelectedUnitsCounts()
-      local equal = true
-      if unitCounts.n ~= prevUnitCount.n then
-        equal = false
-      else
-        for udid, count in pairs(unitCounts) do
-          if not prevUnitCount[udid] or prevUnitCount[udid] ~= count then
-            equal = false
-            break
-          end
-        end
-      end
-      skipGetUnitCounts = nil
+    checkSelectedUnits = false
+    if spGetSelectedUnitsCount() > 0 then
+      rebuildPicList()
+      updateGuishader()
     else
-      equal = false
+      self:CommandsChanged()
     end
-    if not equal and spGetSelectedUnitsCount() > 0 then
-      updateDlist = true
-    end
-  end
-  if updateDlist then
-    sec = 0
-    checkSelectedUnits = nil
-    updateDlist = nil
-    if picList then
-      gl.DeleteList(picList)
-    end
-    picList = gl.CreateList(DrawPicList)
-    updateGuishader()
   end
 end
 
 function widget:Initialize()
   widget:ViewResize(vsx, vsy)
-  otaunitpics = WG['OtaIcons']
 end
 
 function widget:Shutdown()
@@ -289,23 +247,7 @@ function widget:Shutdown()
 end
 
 function DrawPicList()
-  prevUnitCount = unitCounts
-  unitCounts, unitDefsCount = spGetSelectedUnitsCounts()
-
-  unitTypes = unitDefsCount;
-  if (unitTypes <= 0) then
-    countsTable = {}
-    activePress = false
-    currentDef  = nil
-    return
-  end
-  
-  -- Build and sort the unitDefIDs list
-  unitDefIDs = {}
-  for udid, _ in pairs(unitCounts) do
-    table.insert(unitDefIDs, udid)
-  end
-  table.sort(unitDefIDs)  -- Sort the IDs
+  if unitTypes <= 0 then return end
 
   local xmid = vsx * 0.5
   local width = math.floor(usedIconSizeX * unitTypes)
@@ -362,13 +304,8 @@ function DrawUnitDefTexture(unitDefID, iconPos, count, row)
   local xmid = (xmin + xmax) * 0.5
   local ymid = (ymin + ymax) * 0.5
 
-  local ud = UnitDefs[unitDefID]
   glColor(color)
-  if WG['OtaIcons'] and OtaIconExist[unitDefID] then
-    gl.Texture(OtaIconExist[unitDefID])
-  else
-    gl.Texture('#' .. unitDefID)
-  end
+  glTexture(iconTexture(unitDefID))
   glTexRect(math.floor(xmin + iconMargin), math.floor(ymin + iconMargin + ypad2), math.ceil(xmax - iconMargin), math.ceil(ymax - iconMargin + ypad2))
   glTexture(false)
   

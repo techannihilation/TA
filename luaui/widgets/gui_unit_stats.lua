@@ -12,7 +12,6 @@ function widget:GetInfo()
   }
 end
 
-include("keysym.h.lua")
 ----v1.7 by Doo changes
 -- Reverted "Added beamtime to oRld value to properly count dps of BeamLaser weapons" because reload starts at the beginning of the beamtime
 -- Reduced the "minimal" reloadTime to properly calculate dps for low reloadtime weapons
@@ -257,7 +256,7 @@ local spGetUnitWeaponState = Spring.GetUnitWeaponState
 local uDefs = UnitDefs
 local wDefs = WeaponDefs
 
-local triggerKey = KEYSYMS.SPACE
+local triggerKey = Spring.GetKeyCode("space")
 
 local myTeamID = Spring.GetMyTeamID
 local spGetTeamRulesParam = Spring.GetTeamRulesParam

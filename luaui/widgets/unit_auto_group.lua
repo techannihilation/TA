@@ -12,7 +12,7 @@ function widget:GetInfo()
   }
 end
 
-include("keysym.h.lua")
+local clearGroupKey = Spring.GetKeyCode("backquote")
 
 ---- CHANGELOG -----
 -- versus666,		v3.03	(17dec2011)	: 	Back to alt BACKQUOTE to remove selected units from group
@@ -243,20 +243,15 @@ function widget:UnitIdle(unitID, unitDefID, unitTeam)
 	end
 end
 
+local groupKeys = {}
+for group = 0, 9 do
+	groupKeys[Spring.GetKeyCode(tostring(group))] = group
+end
+
 function widget:KeyPress(key, modifier, isRepeat)
 	if ( modifier.alt and not modifier.meta ) then
-		local gr
-		if (key == KEYSYMS.N_0) then gr = 0 end
-		if (key == KEYSYMS.N_1) then gr = 1 end
-		if (key == KEYSYMS.N_2) then gr = 2 end 
-		if (key == KEYSYMS.N_3) then gr = 3 end
-		if (key == KEYSYMS.N_4) then gr = 4 end
-		if (key == KEYSYMS.N_5) then gr = 5 end
-		if (key == KEYSYMS.N_6) then gr = 6 end
-		if (key == KEYSYMS.N_7) then gr = 7 end
-		if (key == KEYSYMS.N_8) then gr = 8 end
-		if (key == KEYSYMS.N_9) then gr = 9 end
- 		if (key == KEYSYMS.BACKQUOTE) then gr = -1 end
+		local gr = groupKeys[key]
+		if (key == clearGroupKey) then gr = -1 end
 		if (gr ~= nil) then
 				if (gr == -1) then gr = nil end
 				selUnitDefIDs = {}
@@ -316,7 +311,7 @@ function widget:KeyPress(key, modifier, isRepeat)
 			end
 			
 	elseif (modifier.ctrl and not modifier.meta) then	
-		if (key == KEYSYMS.BACKQUOTE) then
+		if (key == clearGroupKey) then
 			local mx,my = GetMouseState()
 			local _,pos = TraceScreenRay(mx,my,true)     
 			local mindist = math.huge
@@ -335,13 +330,6 @@ function widget:KeyPress(key, modifier, isRepeat)
 				SelectUnitArray({muid})
 			end
 		end
-		 --[[
-		if (key == KEYSYMS.Q) then
-		  for _, uid in ipairs(GetSelectedUnits()) do  
-			SetUnitGroup(uid,-1)
-		  end
-		end
-		--]]
 	end
 	return false
 end

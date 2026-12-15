@@ -10,7 +10,10 @@ function gadget:GetInfo()
 	}
 end
 
-if (not gadgetHandler:IsSyncedCode()) then --unsynced gadget
+if not gadgetHandler:IsSyncedCode() then
+	-- Only the GL4 model renderer consumes these lookup textures.
+	if not Platform.glHaveGL4 then return false end
+
 	GG.GetBrdfTexture = nil
 	GG.GetEnvTexture = nil
 
@@ -21,11 +24,6 @@ if (not gadgetHandler:IsSyncedCode()) then --unsynced gadget
 
 	if gl.CreateFBO == nil then
 		Spring.Echo("ERROR: PBR enabler: gl.CreateFBO is nil")
-		return
-	end
-
-	local headless = Spring.GetConfigInt("Headless", 0) > 0
-	if headless then
 		return
 	end
 

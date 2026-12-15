@@ -195,6 +195,7 @@ else
 	local TransferUnit = Spring.TransferUnit
 	local GetPlayerList = Spring.GetPlayerList
 	local ShareTeamResource = Spring.ShareTeamResource
+	local engineChecksShares = Engine.version == "2025.06.05"
 	local GetTeamResources = Spring.GetTeamResources
 	local GetPlayerInfo = Spring.GetPlayerInfo
 	local GetTeamList = Spring.GetTeamList
@@ -205,7 +206,6 @@ else
 	local GetTeamUnits = Spring.GetTeamUnits
 	local SetTeamShareLevel = Spring.SetTeamShareLevel
 	local GetTeamInfo = Spring.GetTeamInfo
-	local GetTeamList = Spring.GetTeamList
 	local SendMessageToPlayer = Spring.SendMessageToPlayer
 	local SendMessageToAllyTeam = Spring.SendMessageToAllyTeam
 	local Echo = Spring.Echo
@@ -214,9 +214,6 @@ else
 	local resourceList = {"metal","energy"}
 	local gaiaTeamID = Spring.GetGaiaTeamID()
 	local gameSpeed = Game.gameSpeed
-
-	local min = math.min
-	local max = math.max
 
 	local function CheckPlayerState(playerID)
 		local newval = playerInfoTable[playerID]
@@ -234,21 +231,24 @@ else
 	local function UpdatePlayerInfos()
 		local TeamToRemainingPlayers = {}
 		local aiOwners = {}
-		for _,teamID in ipairs(GetTeamList()) do --initialize team count
+		local teamIDs = GetTeamList()
+		for _,teamID in ipairs(teamIDs) do --initialize team count
+			-- Both releases return no value when the team has no Lua AI.
+			local luaAI = GetTeamLuaAI(teamID)
 			local _, _, _, isAI = GetTeamInfo(teamID)
-			if isAI then
-				--store who hosts that engine ai, team will be controlled if player is present
-				local aiHost = select(3,GetAIInfo(teamID))
-				local hostedAis = aiOwners[aiHost] or {}
-				hostedAis[#hostedAis+1] = teamID
-				aiOwners[aiHost] = hostedAis
-			end
-			--is luaai or is gaia
-			if GetTeamLuaAI(teamID) ~= "" or teamID == gaiaTeamID then
-				--luaai and gaia are always controlled
+			if teamID == gaiaTeamID or (luaAI and luaAI ~= "") then
 				TeamToRemainingPlayers[teamID] = 1
 			else
 				TeamToRemainingPlayers[teamID] = 0
+			end
+			if isAI and TeamToRemainingPlayers[teamID] == 0 then
+				--store who hosts that engine ai, team will be controlled if player is present
+				local aiHost = select(3,GetAIInfo(teamID))
+				if aiHost then
+					local hostedAis = aiOwners[aiHost] or {}
+					hostedAis[#hostedAis+1] = teamID
+					aiOwners[aiHost] = hostedAis
+				end
 			end
 		end
 		for _,playerID in ipairs(GetPlayerList()) do -- update player infos
@@ -275,12 +275,12 @@ else
 			playerInfoTable[playerID] = playerInfoTableEntry
 
 			--mark hosted ais as controlled
-			local hostedAis = aiOwners[aiHost]
+			local hostedAis = aiOwners[playerID]
 			if hostedAis then
 				--a player only needs to be connected and low enough ping to host an ai
 				if playerInfoTableEntry.connected  and playerInfoTableEntry.pingOK then
 					for _,aiTeamID in ipairs(hostedAis) do
-						TeamToRemainingPlayers[teamID] = TeamToRemainingPlayers[teamID] +1
+						TeamToRemainingPlayers[aiTeamID] = TeamToRemainingPlayers[aiTeamID] + 1
 					end
 				end
 			end
@@ -290,9 +290,9 @@ else
 			end
 		end
 
-		for teamID,teamCount in ipairs(TeamToRemainingPlayers) do
-			-- set to a public readable value that there's nobody controlling the team
-			SetTeamRulesParam(teamID, "numActivePlayers", teamCount )
+		-- Iterate the team list so team zero also gets an activity count.
+		for _,teamID in ipairs(teamIDs) do
+			SetTeamRulesParam(teamID, "numActivePlayers", TeamToRemainingPlayers[teamID])
 		end
 	end
 
@@ -374,12 +374,13 @@ else
 				for _,unitID in ipairs(GetTeamUnits(teamID)) do
 					TransferUnit(unitID,takerID)
 				end
-				--send all resources en-block to the taker
+				-- Only Recoil 2025 calls AllowResourceTransfer inside ShareTeamResource.
 				for _,resourceName in ipairs(resourceList) do
-					local shareAmount = GetTeamResources( teamID, resourceName)
-					local current,storage,_,_,_,shareSlider = GetTeamResources(takerID,resourceName)
-					shareAmount = min(shareAmount,shareSlider*storage-current)
-					ShareTeamResource( teamID, takerID, resourceName, shareAmount )
+					local shareAmount = GetTeamResources(teamID, resourceName)
+					if shareAmount > 0 and (engineChecksShares or
+							_G.AllowResourceTransfer(teamID, takerID, resourceName, shareAmount)) then
+						ShareTeamResource(teamID, takerID, resourceName, shareAmount)
+					end
 				end
 			end
 		end

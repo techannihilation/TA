@@ -19,7 +19,7 @@ function pwl() -- ???  (print widget list)
 end
 
 
-include("keysym.h.lua")
+local escapeKey = Spring.GetKeyCode("esc")
 include("utils.lua")
 include("system.lua")
 include("callins.lua")
@@ -294,23 +294,21 @@ end
 --------------------------------------------------------------------------------
 
 function widgetHandler:LoadConfigData()
+  -- The first run uses widget defaults until SaveConfigData creates the file.
+  if not VFS.FileExists(CONFIG_FILENAME, VFS.RAW_ONLY) then return end
   local chunk, err = loadfile(CONFIG_FILENAME)
-  if (chunk == nil) or (chunk() == nil) or (err) then
-    if err then
-      Spring.Log(section, LOG.ERROR, err)
-    end
+  if not chunk then
+    Spring.Log(section, LOG.ERROR, err)
     return
   end
-  local tmp = {math = {huge = math.huge}}
-  setfenv(chunk, tmp)
-  self.orderList = chunk().order
-  self.configData = chunk().data
-  if (not self.orderList) then
-    self.orderList = {} -- safety
+  setfenv(chunk, {math = {huge = math.huge}})
+  local ok, config = pcall(chunk)
+  if not ok or type(config) ~= "table" then
+    Spring.Log(section, LOG.ERROR, ok and "Invalid widget configuration" or config)
+    return
   end
-  if (not self.configData) then
-    self.configData = {} -- safety
-  end
+  self.orderList = config.order or {}
+  self.configData = config.data or {}
 end
 
 
@@ -1615,7 +1613,7 @@ function widgetHandler:KeyRelease(key, mods, label, unicode)
     local mo = self.mouseOwner
     if (mo and mo.TweakKeyRelease) then
       mo:TweakKeyRelease(key, mods, label, unicode)
-    elseif (key == KEYSYMS.ESCAPE) then
+    elseif (key == escapeKey) then
       Spring.Log(section, LOG.INFO, "LuaUI TweakMode: OFF")
       self.tweakMode = false
     end

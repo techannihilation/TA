@@ -79,7 +79,7 @@ function M.Create(api)
 		state.pendingConverterDrain=state.pendingConverterDrain+state.unusedConverterCapacity
 		ai.builderTasks = ai.builderTasks or {}
 		for id,task in pairs(ai.builderTasks) do
-			local queue=S.GetCommandQueue(id,1)
+			local queue=S.GetUnitCommands(id,1)
 			local current=queue and queue[1]
 			local upgrading=task.upgrading and current and current.id==CMD.RECLAIM
 			if not S.ValidUnitID(id) or not current or (task.defID and current.id~=-task.defID and not upgrading) then
@@ -149,7 +149,7 @@ function M.Create(api)
 		local commander=builder==ai.commanderID
 		local ranked=Economy.Rank(def.buildOptions or {},metadata,state)
 		local task=ai.builderTasks[builder]
-		local commands=S.GetCommandQueue(builder,1)
+		local commands=S.GetUnitCommands(builder,1)
 		local current=commands and commands[1]
 		-- Builders can leave guard/assist duties immediately when demand changes.
 		-- Active construction/reclaim and deliberate travel retain their orders.
@@ -261,7 +261,7 @@ function M.Create(api)
 				for _, uid in ipairs(nearbyUnits) do
 					if uid ~= builder and S.ValidUnitID(uid) then
 						local uTeam = S.GetUnitTeam(uid)
-						if uTeam == teamID or (uTeam and S.AreTeamsAllied and S.AreTeamsAllied(teamID, uTeam)) then
+						if uTeam and S.AreTeamsAllied(team, uTeam) then
 							local hp, maxhp = S.GetUnitHealth(uid)
 							if hp and maxhp and maxhp > 0 and hp < maxhp * 0.88 then
 								local ux, _, uz = S.GetUnitPosition(uid)
