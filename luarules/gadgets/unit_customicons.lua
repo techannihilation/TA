@@ -8,15 +8,8 @@
 --  Licensed under the terms of the GNU GPL, v2 or later.
 --
 --------------------------------------------------------------------------------
--- This gadget checks through the attributes of each unitdef and assigns an appropriate icon for use in the minimap & zoomed out mode.
---
--- The reason that this is a gadget (it could also be a widget) and not part of weapondefs_post.lua/iconTypes.lua is the following:
--- the default valuesfor UnitDefs attributes that are not specified in our unitdefs lua files are only loaded into UnitDefs AFTER
--- unitdefs_post.lua and iconTypes.lua have been processed. For example, at the time of unitdefs_post, for most units ud.speed is
--- nil and not a number, so we can't e.g. compare it to zero. Also, it's more modularized as a widget/gadget.
--- [We could set the default values up in unitdefs_post to match engine defaults but thats just too hacky.]
---
--- Bluestone 27/04/2013
+-- Assign minimap and strategic icons after Recoil has filled in UnitDefs
+-- defaults such as speed.
 --------------------------------------------------------------------------------
 function gadget:GetInfo()
   return {
@@ -34,120 +27,14 @@ end
 --------------------------------------------------------------------------------
 if gadgetHandler:IsSyncedCode() then return false end
 --------------------------------------------------------------------------------
-local wasLuaModUIEnabled = 0
-
---------------------------------------------------------------------------------
 function gadget:Initialize()
-  Spring.AddUnitIcon("armcom.user", "icons/armcom.png", 2)
-  Spring.AddUnitIcon("corcom.user", "icons/corcom.png", 2)
-  Spring.AddUnitIcon("tllcom.user", "icons/tllcom.png", 2)
-  Spring.AddUnitIcon("talon_com.user", "icons/talon_com.png", 2)
-  Spring.AddUnitIcon("gok_com.user", "icons/gok_com.png", 2)
-  Spring.AddUnitIcon("rumad_king.user", "icons/rumad_king.png", 2)
-  Spring.AddUnitIcon("rumad_com.user", "icons/rumad_com.png", 2)
-  Spring.AddUnitIcon("cross.user", "icons/cross.png")
-  Spring.AddUnitIcon("diamond.user", "icons/diamond.png", 1.1)
-  Spring.AddUnitIcon("diamond4.user", "icons/diamond.png", 4)
-  Spring.AddUnitIcon("e.user", "icons/e.png")
-  Spring.AddUnitIcon("e1.user", "icons/e.png", 1.2)
-  Spring.AddUnitIcon("e2.user", "icons/e.png", 1.5)
-  Spring.AddUnitIcon("e3.user", "icons/e.png", 1.8)
-  Spring.AddUnitIcon("e4.user", "icons/e.png", 2.3)
-  Spring.AddUnitIcon("e5.user", "icons/e.png", 3)
-  Spring.AddUnitIcon("e6.user", "icons/e.png", 4)
-  Spring.AddUnitIcon("hemi-down.user", "icons/hemi-down.png", 1.3)
-  Spring.AddUnitIcon("hemi-up.user", "icons/hemi-up.png", 1.8)
-  Spring.AddUnitIcon("hemi.user", "icons/hemi.png")
-  Spring.AddUnitIcon("hourglass-side.user", "icons/hourglass-side.png")
-  Spring.AddUnitIcon("hourglass.user", "icons/hourglass.png")
-  Spring.AddUnitIcon("krogoth.user", "icons/krogoth.tga", 3)
-  Spring.AddUnitIcon("s_krogoth.user", "icons/krogoth.tga", 4.5)
-  Spring.AddUnitIcon("m-down.user", "icons/m-down.png")
-  Spring.AddUnitIcon("m-up.user", "icons/m-up.png")
-  Spring.AddUnitIcon("m.user", "icons/m.png")
-  Spring.AddUnitIcon("nuke.user", "icons/nuke.png", 1.25)
-  Spring.AddUnitIcon("slash.user", "icons/slash.png")
-  Spring.AddUnitIcon("sphere.user", "icons/sphere.png", 1.1)
-  Spring.AddUnitIcon("sphere1point5.user", "icons/sphere.png", 1.2)
-  Spring.AddUnitIcon("sphere2.user", "icons/sphere.png", 1.35)
-  Spring.AddUnitIcon("sphere2point5.user", "icons/sphere.png", 1.50)
-  Spring.AddUnitIcon("sphere3.user", "icons/sphere.png", 1.7)
-  Spring.AddUnitIcon("sphere3poing5.user", "icons/sphere.png", 1.85)
-  Spring.AddUnitIcon("square.user", "icons/square.png")
-  Spring.AddUnitIcon("square_+.user", "icons/square_+.png", 0.7)
-  Spring.AddUnitIcon("square_+1.user", "icons/square_+.png", 0.8)
-  Spring.AddUnitIcon("square_+2.user", "icons/square_+.png", 0.9)
-  Spring.AddUnitIcon("square_+3.user", "icons/square_+.png", 1)
-  Spring.AddUnitIcon("square_x.user", "icons/square_x.png")
-  Spring.AddUnitIcon("square_x_factory.user", "icons/square_x.png", 1.5)
-  Spring.AddUnitIcon("star-dark.user", "icons/star-dark.png")
-  Spring.AddUnitIcon("star.user", "icons/star.png")
-  Spring.AddUnitIcon("tri-down.user", "icons/tri-down.png", 1.3)
-  Spring.AddUnitIcon("tri-up.user", "icons/tri-up.png", 1.4)
-  Spring.AddUnitIcon("tri-up_fighter.user", "icons/tri-up.png", 0.9)
-  Spring.AddUnitIcon("tri-up_fighter1.user", "icons/tri-up.png", 1.2)
-  Spring.AddUnitIcon("triangle-down.user", "icons/triangle-down.png")
-  Spring.AddUnitIcon("triangle-up.user", "icons/triangle-up.png")
-  Spring.AddUnitIcon("x.user", "icons/x.png")
-  Spring.AddUnitIcon("rc.user", "icons/rc.png", 1.4)
-  Spring.AddUnitIcon("rc1.user", "icons/rc.png", 2)
-  Spring.AddUnitIcon("t5ships.user", "icons/t5ships.png", 5)
-  Spring.AddUnitIcon("t5bigships.user", "icons/t5ships.png", 6.5)
-  Spring.AddUnitIcon("t6ships.user", "icons/t5ships.png", 8)
-  Spring.AddUnitIcon("bships.user", "icons/bship.png", 2.5)
-  Spring.AddUnitIcon("bsships.user", "icons/bship.png", 3.6)
-  Spring.AddUnitIcon("flagship.user", "icons/bship.png", 5)
-  Spring.AddUnitIcon("tiny-sphere.user", "icons/sphere.png", 0.65)
-  Spring.AddUnitIcon("blank.user", "icons/sphere.png", 0.0)
-  Spring.AddUnitIcon("mech.user", "icons/mech.tga", 3.60)
-  Spring.AddUnitIcon("med_mech.user", "icons/mech.tga", 3.0)
-  Spring.AddUnitIcon("small_mech.user", "icons/mech.tga", 2.5)
-  Spring.AddUnitIcon("corpokie.user", "icons/corpokie.png", 3)
-  Spring.AddUnitIcon("cormonkeylord.user", "icons/cormonkeylord.png", 4)
-  Spring.AddUnitIcon("cormkl.user", "icons/cormkl.png", 5)
-  Spring.AddUnitIcon("tllalbertosaurus.user", "icons/tllalbertosaurus.png", 5)
-  Spring.AddUnitIcon("gok_azaroth.user", "icons/gok_azaroth.png", 5)
-  Spring.AddUnitIcon("armmygalo.user", "icons/armmygalo.png", 5)
-  Spring.AddUnitIcon("corlilith.user", "icons/corlilith.png", 6)
-  Spring.AddUnitIcon("armolympus.user", "icons/armolympus.png", 4)
-  Spring.AddUnitIcon("armexo.user", "icons/armexo.png", 5)
-  Spring.AddUnitIcon("talon_cerberus.user", "icons/talon_cerberus.png", 6)
-  Spring.AddUnitIcon("talon_silver.user", "icons/talon_mcv.png", 3)
-  Spring.AddUnitIcon("talon_grenat.user", "icons/talon_grenat.png", 4)
-  Spring.AddUnitIcon("tllmcv.user", "icons/tllmcv.png", 4)
-  Spring.AddUnitIcon("tll_tyranosaurus.user", "icons/tll_tyranosaurus.png", 7)
-  Spring.AddUnitIcon("tll_neobahomet.user", "icons/tll_neobahomet.png", 5)
-  Spring.AddUnitIcon("tllcolossus.user", "icons/tllcolossus.png", 4)
-  Spring.AddUnitIcon("tllsaurus.user", "icons/tllsaurus.png", 5)
-  Spring.AddUnitIcon("talon_mythril.user", "icons/talon_mythril.png", 5)
-  Spring.AddUnitIcon("armkrypto.user", "icons/armkrypto.png", 3)
-  Spring.AddUnitIcon("talon_annubis.user", "icons/talon_annubis.png", 4)
-  Spring.AddUnitIcon("armpraet.user", "icons/armpraet.png", 3)
-  Spring.AddUnitIcon("talon_scorpion.user", "icons/talon_scorpion.png", 3)
-  Spring.AddUnitIcon("corgorg.user", "icons/corgorg.png", 3)
-  Spring.AddUnitIcon("armorco.user", "icons/armorco.png", 3)
-  Spring.AddUnitIcon("liche.user", "icons/liche.png", 2.5)
-  Spring.AddUnitIcon("satellite.user", "icons/satellite.png", 3)
-  Spring.AddUnitIcon("corraven1.user", "icons/corraven1.png", 4)
-  Spring.AddUnitIcon("armmcv1.user", "icons/armmcv1.png", 4)
-  Spring.AddUnitIcon("corhflag.user", "icons/corhflag.png", 4)
-  Spring.AddUnitIcon("gok_cut1.user", "icons/gok_cut1.png", 3)
-  Spring.AddUnitIcon("coradamantoise.user", "icons/coradamantoise.png", 4.5)
-  Spring.AddUnitIcon("corskrog.user", "icons/corskrog.png", 5)
-  Spring.AddUnitIcon("gok_darkarchonte.user", "icons/gok_darkarchonte.png", 5)
-  Spring.AddUnitIcon("gok_kadesh.user", "icons/gok_kadesh.png", 4)
-  Spring.AddUnitIcon("gok_slanesh.user", "icons/gok_slanesh.png", 5)
-  Spring.AddUnitIcon("talon_repentance.user", "icons/talon_repentance.png", 5)
-  Spring.AddUnitIcon("gok_satan.user", "icons/gok_satan.png", 3)
-  Spring.AddUnitIcon("rumad_mongol.user", "icons/rumad_mongol.png", 3)
-  Spring.AddUnitIcon("rumad_hellion.user", "icons/rumad_hellion.png", 4)
-  Spring.AddUnitIcon("rumad_oasis.user", "icons/rumad_oasis.png", 3)
-  Spring.AddUnitIcon("rumad_mcv1.user", "icons/rumad_mcv1.png", 4)
-  Spring.AddUnitIcon("rumad_mcv2.user", "icons/rumad_mcv2.png", 6)
-  Spring.AddUnitIcon("gok_darkdeus.user", "icons/gok_darkdeus.png", 15)
+  -- Recoil 2026 already loaded these through gamedata/icontypes.lua.
+  if Engine.version == "2025.06.05" then
+    for name, icon in pairs(VFS.Include("gamedata/unit_icons.lua")) do
+      Spring.AddUnitIcon(name, icon.bitmap, icon.size or 1)
+    end
+  end
 
-
-  -- Setup the unitdef icons
   for udid, ud in pairs(UnitDefs) do
     if ud ~= nil then
       if ud.origIconType == nil then
