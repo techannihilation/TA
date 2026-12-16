@@ -123,6 +123,14 @@ widget:Initialize()
 widget:DrawScreen()
 assert(next(warmed) == nil, "unnecessary startup pictures")
 selection = {42, 3, 42}
+-- Headless Recoil returns 0 without running the display-list callback.
+local createList = gl.CreateList
+gl.CreateList = function() return 0 end
+widget:SelectionChanged()
+widget:Update(0.1)
+assert(not widget:IsAbove(720, 10), "no hit target without a display list")
+widget:DrawScreen()
+gl.CreateList = createList
 widget:SelectionChanged()
 widget:Update(0.1)
 assert(pictures == 2 and table.concat(drawn, ",") == "#3,#42", "one button per selected type")
