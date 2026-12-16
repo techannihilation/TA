@@ -73,7 +73,9 @@ local function rebuildPicList()
   end
   unitTypes = #unitDefIDs
   table.sort(unitDefIDs)
-  picList = gl.CreateList(DrawPicList)
+  -- Headless Recoil returns 0 without calling DrawPicList to set the hit bounds.
+  local list = gl.CreateList(DrawPicList)
+  picList = list ~= 0 and list or nil
 end
 
 -------------------------------------------------------------------------------
