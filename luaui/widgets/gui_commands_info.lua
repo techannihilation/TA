@@ -2,33 +2,31 @@
 function widget:GetInfo()
 return {
 	name    = "Commands info",
-	desc    = "Leftmouse: scroll down,  Rightmouse: scroll up,  ctrl/shift/alt combi: speedup)",
+	desc    = "Browse available commands",
 	author  = "Floris",
 	date    = "August 2015",
 	license = "Dental flush",
-	layer   = -1,
+	layer   = -99990,
 	enabled = false,
 }
 end
 
---local show = true
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local show = false
+local loadedFontSize, font = 32
 
-local loadedFontSize = 32
-local font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 16,2)
 
-local closeButtonTex = ":n:"..LUAUI_DIRNAME.."Images/close.dds"
-
-local changelogFile = VFS.LoadFile("commandlist.txt")
+local sourceFile = "commandlist.txt"
 
 local bgMargin = 6
 
-local closeButtonSize = 30
+local changelogList
 local screenHeight = 520-bgMargin-bgMargin
 local screenWidth = 1050-bgMargin-bgMargin
 
 local textareaMinLines = 10		-- wont scroll down more, will show at least this amount of lines 
 
-local customScale = 1
+local headerHeight = 42
 
 local startLine = 1
 
@@ -37,19 +35,6 @@ local screenX = (vsx*0.5) - (screenWidth/2)
 local screenY = (vsy*0.5) + (screenHeight/2)
   
 local spIsGUIHidden = Spring.IsGUIHidden
-local showHelp = false
-
-local glColor = gl.Color
-local glLineWidth = gl.LineWidth
-local glPolygonMode = gl.PolygonMode
-local glRect = gl.Rect
-local glText = gl.Text
-local glShape = gl.Shape
-local glGetTextWidth = gl.GetTextWidth
-local glGetTextHeight = gl.GetTextHeight
-
-local bgColorMultiplier = 0
-
 local glCreateList = gl.CreateList
 local glCallList = gl.CallList
 local glDeleteList = gl.DeleteList
@@ -59,12 +44,7 @@ local glPushMatrix = gl.PushMatrix
 local glTranslate = gl.Translate
 local glScale = gl.Scale
 
-local GL_FILL = GL.FILL
-local GL_FRONT_AND_BACK = GL.FRONT_AND_BACK
-local GL_LINE_STRIP = GL.LINE_STRIP
-
 local widgetScale = 1
-local vsx, vsy = Spring.GetViewGeometry()
 
 local changelogLines = {}
 local totalChangelogLines = 0
@@ -73,9 +53,9 @@ function widget:ViewResize()
   vsx,vsy = Spring.GetViewGeometry()
   screenX = (vsx*0.5) - (screenWidth/2)
   screenY = (vsy*0.5) + (screenHeight/2)
-  widgetScale = (0.75 + (vsx*vsy / 7500000)) * customScale
+  widgetScale = math.min(0.9*ui.Scale(vsx, vsy), vsx/1100, vsy/600)
   if changelogList then gl.DeleteList(changelogList) end
-  changelogList = gl.CreateList(DrawWindow)
+  changelogList = nil
 end
 
 local myTeamID = Spring.GetMyTeamID()
@@ -85,157 +65,32 @@ function widget:GameStart()
     gameStarted = true
 end
 
--- button
-local textSize		= 0.75
-local textMargin	= 0.25
-local lineWidth		= 0.0625
-
-local posX = 0.05
-local posY = 0
-local showOnceMore = false		-- used because of GUI shader delay
-local buttonGL
-local startPosX = posX
-
-local function DrawRectRound(px,py,sx,sy,cs, tl,tr,br,bl)
-	gl.TexCoord(0.8,0.8)
-	gl.Vertex(px+cs, py, 0)
-	gl.Vertex(sx-cs, py, 0)
-	gl.Vertex(sx-cs, sy, 0)
-	gl.Vertex(px+cs, sy, 0)
-	
-	gl.Vertex(px, py+cs, 0)
-	gl.Vertex(px+cs, py+cs, 0)
-	gl.Vertex(px+cs, sy-cs, 0)
-	gl.Vertex(px, sy-cs, 0)
-	
-	gl.Vertex(sx, py+cs, 0)
-	gl.Vertex(sx-cs, py+cs, 0)
-	gl.Vertex(sx-cs, sy-cs, 0)
-	gl.Vertex(sx, sy-cs, 0)
-	
-	local offset = 0.05		-- texture offset, because else gaps could show
-	
-	-- bottom left
-	if ((py <= 0 or px <= 0)  or (bl ~= nil and bl == 0)) and bl ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(px, py, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(px+cs, py, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(px+cs, py+cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(px, py+cs, 0)
-	-- bottom right
-	if ((py <= 0 or sx >= vsx) or (br ~= nil and br == 0)) and br ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(sx, py, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(sx-cs, py, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(sx-cs, py+cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(sx, py+cs, 0)
-	-- top left
-	if ((sy >= vsy or px <= 0) or (tl ~= nil and tl == 0)) and tl ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(px, sy, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(px+cs, sy, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(px+cs, sy-cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(px, sy-cs, 0)
-	-- top right
-	if ((sy >= vsy or sx >= vsx)  or (tr ~= nil and tr == 0)) and tr ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(sx, sy, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(sx-cs, sy, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(sx-cs, sy-cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(sx, sy-cs, 0)
+-- Preserve the standalone launcher when the top bar is disabled.
+local function launcherAt(x, y)
+	return not WG.topbar and x >= vsx*0.05 and x <= vsx*0.05+85*widgetScale
+		and y >= 0 and y <= 21*widgetScale
 end
-function RectRound(px,py,sx,sy,cs, tl,tr,br,bl)		-- (coordinates work differently than the RectRound func in other widgets)
-	--gl.Texture(bgcorner)
-	gl.BeginEnd(GL.QUADS, DrawRectRound, px,py,sx,sy,cs, tl,tr,br,bl)
-	--gl.Texture(false)
-end
-
-function DrawButton()
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL)
-	RectRound(0,0,4.5,1.05,0.25, 2,2,0,0)
-	local vertices = {
-		{v = {0, 1, 0}},
-		{v = {0, 0, 0}},
-		{v = {1, 0, 0}},
-	}
-	glShape(GL_LINE_STRIP, vertices)
-    glText("Commands", textMargin, textMargin, textSize, "no")
-end
-
-
-local versionOffsetX = 0
-local versionOffsetY = 14
-local versionFontSize = 16
-
-local versionQuickLinks = {}
-
 
 function DrawTextarea(x,y,width,height,scrollbar)
-	local scrollbarOffsetTop 		= 18	-- note: wont add the offset to the bottom, only to top
-	local scrollbarOffsetBottom 	= 12	-- note: wont add the offset to the top, only to bottom
-	local scrollbarMargin    		= 10
-	local scrollbarWidth     		= 8
-	local scrollbarPosWidth  		= 4
-	local scrollbarPosMinHeight 	= 8
-	local scrollbarBackgroundColor	= {0,0,0,0.24	}
-	local scrollbarBarColor			= {1,1,1,0.08}
-	
-	local fontSizeTitle				= 17		-- is version number
-	local fontSizeDate				= 13
-	local fontSizeLine				= 15
-	
-	local fontColorTitle			= {1,1,1,1}
-	local fontColorDate				= {0.66,0.88,0.66,1}
-	local fontColorLine				= {0.8,0.77,0.74,1}
-	local fontColorCommand			= {0.9,0.6,0.2,1}
-	
-	local textRightOffset = scrollbar and scrollbarMargin+scrollbarWidth+scrollbarWidth or 0
+	local fontSizeTitle = 17
+	local fontSizeLine = 15 * 0.8
+	local fontColorLine = ui.text
+	local fontColorCommand = ui.accent
+	local textRightOffset = 26
 	local maxLines = math.floor((height-5)/fontSizeLine)
-	
-	-- textarea scrollbar
-	if scrollbar then
-		if (totalChangelogLines > maxLines or startLine > 1) then	-- only show scroll above X lines
-			local scrollbarTop       = y-scrollbarOffsetTop-scrollbarMargin-(scrollbarWidth-scrollbarPosWidth)
-			local scrollbarBottom    = y-scrollbarOffsetBottom-height+scrollbarMargin+(scrollbarWidth-scrollbarPosWidth)
-			local scrollbarPosHeight = math.max(((height-scrollbarMargin-scrollbarMargin) / totalChangelogLines) * ((height-scrollbarMargin-scrollbarMargin) / 25), scrollbarPosMinHeight)
-			local scrollbarPos       = scrollbarTop + (scrollbarBottom - scrollbarTop) * ((startLine-1) / totalChangelogLines)
-			scrollbarPos             = scrollbarPos + ((startLine-1) / totalChangelogLines) * scrollbarPosHeight	-- correct position taking position bar height into account
-
-			-- background
-			gl.Color(scrollbarBackgroundColor)
-			RectRound(
-				x+width-scrollbarMargin-scrollbarWidth,
-				scrollbarBottom-(scrollbarWidth-scrollbarPosWidth),
-				x+width-scrollbarMargin,
-				scrollbarTop+(scrollbarWidth-scrollbarPosWidth),
-				scrollbarWidth/2
-			)
-			-- bar
-			gl.Color(scrollbarBarColor)
-			RectRound(
-				x+width-scrollbarMargin-scrollbarWidth + (scrollbarWidth - scrollbarPosWidth),
-				scrollbarPos,
-				x+width-scrollbarMargin-(scrollbarWidth - scrollbarPosWidth),
-				scrollbarPos - (scrollbarPosHeight),
-				scrollbarPosWidth/2
-			)
-		end
+	local numLines
+	if scrollbar and totalChangelogLines > maxLines then
+		local track = height-12
+		local bar = math.max(12, track * maxLines / totalChangelogLines)
+		local yTop = y-6 - (track-bar)*(startLine-1)/math.max(1,totalChangelogLines-textareaMinLines-1)
+		gl.Color(0.04, 0.06, 0.07, 1)
+		gl.Rect(x+width-14, y-height+6, x+width-8, y-6)
+		gl.Color(ui.accent)
+		gl.Rect(x+width-14, yTop-bar, x+width-8, yTop)
 	end
-	
+
 	-- draw textarea
-	if changelogFile then
+	if totalChangelogLines > 0 then
 		font:Begin()
 		local lineKey = startLine
 		local j = 1
@@ -248,9 +103,8 @@ function DrawTextarea(x,y,width,height,scrollbar)
 			end
 			
 			local line = changelogLines[lineKey]
-			if string.find(line, '^/([a-zA-Z0-9]*)') then
-				local cmd = string.match(line, '^/([%+a-zA-Z0-9_-]*)')
-				local descr = string.sub(line, string.len(string.match(line, '^/[a-zA-Z0-9_-]*[ \t]*')))
+			local cmd, descr = line:match("^(/%S+)%s*(.*)$")
+			if cmd then
 				descr, numLines = font:WrapText(descr, (width - 250 - textRightOffset)*(loadedFontSize/fontSizeLine))
 				if (fontSizeTitle)*(j+numLines-1) > height then 
 					break;
@@ -266,7 +120,7 @@ function DrawTextarea(x,y,width,height,scrollbar)
 				-- line
 				font:SetTextColor(fontColorLine)
 				line = "  " .. line
-				line, numLines = font:WrapText(line, (width)*(loadedFontSize/fontSizeLine))
+				line, numLines = font:WrapText(line, (width-textRightOffset)*(loadedFontSize/fontSizeLine))
 				if (fontSizeTitle)*(j+numLines-1) > height then 
 					break;
 				end
@@ -283,229 +137,130 @@ end
 
 
 function DrawWindow()
-    local vsx,vsy = Spring.GetViewGeometry()
-    local x = screenX --rightwards
-    local y = screenY --upwards
-	
-	-- background
-    gl.Color(0,0,0,0.8)
-	RectRound(x-bgMargin,y-screenHeight-bgMargin,x+screenWidth+bgMargin,y+bgMargin,8, 0,1,1,1)
-	-- content area
-	gl.Color(0.33,0.33,0.33,0.15)
-	RectRound(x,y-screenHeight,x+screenWidth,y,6)
-	
-	-- close button
-    gl.Color(1,1,1,1)
-	gl.Texture(closeButtonTex)
-	gl.TexRect(screenX+screenWidth-closeButtonSize,screenY,screenX+screenWidth,screenY-closeButtonSize)
-	gl.Texture(false)
-	
-	-- title
-    local title = "Commmands"
-	local titleFontSize = 18
-    gl.Color(0,0,0,0.8)
-    titleRect = {x-bgMargin, y+bgMargin, x+(glGetTextWidth(title)*titleFontSize)+27-bgMargin, y+37}
-	RectRound(titleRect[1], titleRect[2], titleRect[3], titleRect[4], 8, 1,1,0,0)
-	font:Begin()
-	font:SetTextColor(1,1,1,1)
-	font:SetOutlineColor(0,0,0,0.4)
-	font:Print(title, x-bgMargin+(titleFontSize*0.75), y+bgMargin+8, titleFontSize, "on")
-	font:End()
-	
-	-- textarea
-	DrawTextarea(x, y-10, screenWidth, screenHeight-24, 1)
+	local x, y = screenX, screenY
+	ui.Dialog(x-bgMargin, y-screenHeight-bgMargin, x+screenWidth+bgMargin, y+bgMargin, "Commands")
+	DrawTextarea(x, y-headerHeight-6, screenWidth, screenHeight-headerHeight-14, true)
+	gl.Color(1,1,1,1)
 end
 
+-- Parse the reference only when first opened.
+local function loadText()
+	local data = (VFS.LoadFile(sourceFile) or ""):gsub("^\239\187\191", "")
+	for line in (data .. "\n"):gmatch("(.-)\r?\n") do
+		totalChangelogLines = totalChangelogLines + 1
+		changelogLines[totalChangelogLines] = line
+	end
+end
 
-function widget:DrawScreen()
-    if spIsGUIHidden() then return end
-    if amNewbie and not gameStarted then return end
-    
-    -- draw the button
-    if not buttonGL then
-        buttonGL = gl.CreateList(DrawButton)
-    end
-    
-    glLineWidth(lineWidth)
-	
-    glPushMatrix()
-        glTranslate(posX*vsx, posY*vsy, 0)
-        glScale(17*widgetScale, 17*widgetScale, 1)
-		glColor(0, 0, 0, (0.3*bgColorMultiplier))
-        glCallList(buttonGL)
-    glPopMatrix()
-
-    glColor(1, 1, 1, 1)
-    glLineWidth(1)
-    
-    -- draw the help
-    if not changelogList then
-        changelogList = gl.CreateList(DrawWindow)
-    end
-    
-    if show or showOnceMore then
-    
-		-- draw the changelog panel
-		glPushMatrix()
-			glTranslate(-(vsx * (widgetScale-1))/2, -(vsy * (widgetScale-1))/2, 0)
-			glScale(widgetScale, widgetScale, 1)
-			glCallList(changelogList)
-		glPopMatrix()
-		if (WG['guishader_api'] ~= nil) then
-			local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-			local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-			local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-			local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-			WG['guishader_api'].InsertRect(rectX1, rectY2, rectX2, rectY1, 'commandslist')
+local function toggle(state)
+	if state == nil then state = not show end
+	if state == show then return end
+	show = state
+	if show then
+		if not font then
+			loadText()
+			font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 16, 2)
 		end
-		showOnceMore = false
-		
-    else
-		if (WG['guishader_api'] ~= nil) then
-			WG['guishader_api'].RemoveRect('commandslist')
+		widgetHandler:UpdateCallIn("DrawScreen")
+		widgetHandler:UpdateCallIn("IsAbove")
+		widgetHandler:UpdateCallIn("GetTooltip")
+	else
+		if WG.topbar then
+			widgetHandler:RemoveCallIn("DrawScreen")
+			widgetHandler:RemoveCallIn("IsAbove")
+			widgetHandler:RemoveCallIn("GetTooltip")
 		end
 	end
 end
 
-function IsOnRect(x, y, BLcornerX, BLcornerY,TRcornerX,TRcornerY)
-	
-	-- check if the mouse is in a rectangle
-	return x >= BLcornerX and x <= TRcornerX
-	                      and y >= BLcornerY
-	                      and y <= TRcornerY
+function widget:DrawScreen()
+	if spIsGUIHidden() then return end
+	if amNewbie and not gameStarted then return end
+	if not show and not WG.topbar then
+		ui.Button(vsx*0.05, 0, vsx*0.05+85*widgetScale, 21*widgetScale)
+		gl.Color(ui.accent)
+		ui.Text("Commands", vsx*0.05+42.5*widgetScale, 10.5*widgetScale, 13*widgetScale, "cv")
+		gl.Color(1,1,1,1)
+	end
+	if not show then return end
+	if not changelogList then changelogList = glCreateList(DrawWindow) end
+	glPushMatrix()
+		glTranslate(-(vsx * (widgetScale-1))/2, -(vsy * (widgetScale-1))/2, 0)
+		glScale(widgetScale, widgetScale, 1)
+		glCallList(changelogList)
+	glPopMatrix()
+end
+
+function widget:KeyPress(key)
+	if show and key == 27 then
+		toggle(false)
+		return true
+	end
 end
 
 function widget:IsAbove(x, y)
-	-- on window
-	if show then
-		local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		return IsOnRect(x, y, rectX1, rectY2, rectX2, rectY1)
-	else
-		return false
-	end
+	if not show then return launcherAt(x, y) end
+	return show and not spIsGUIHidden() and math.abs(x-vsx/2) <= (screenWidth/2+bgMargin)*widgetScale
+		and math.abs(y-vsy/2) <= (screenHeight/2+bgMargin)*widgetScale
 end
 
 function widget:GetTooltip(mx, my)
 	if show and widget:IsAbove(mx,my) then
-		return string.format(
-			"\255\255\255\1Left mouse\255\255\255\255 on textarea to scroll down.\n"..
-			"\255\255\255\1Right mouse\255\255\255\255 on textarea  to scroll up.\n\n"..
-			"Add CTRL or SHIFT to scroll faster, or combine CTRL+SHIFT (+ALT).")
+		return "Use the mouse wheel to scroll. Right-click to close."
 	end
+end
+
+local function scrollTo(line)
+	line = math.max(1, math.min(math.floor(line), totalChangelogLines-textareaMinLines))
+	if line == startLine then return end
+	startLine = line
+	if changelogList then glDeleteList(changelogList) end
+	changelogList = nil
 end
 
 function widget:MouseWheel(up, value)
-	
-	if show then	
-		local addLines = value*-5 -- direction is retarded
-		
-		startLine = startLine + addLines
-		if startLine < 1 then startLine = 1 end
-		if startLine > totalChangelogLines - textareaMinLines then startLine = totalChangelogLines - textareaMinLines end
-		
-		if changelogList then
-			glDeleteList(changelogList)
-		end
-		
-		changelogList = gl.CreateList(DrawWindow)
-		return true
-	else
-		return false
-	end
+	if not show or spIsGUIHidden() then return false end
+	scrollTo(startLine - value*3)
+	return true
 end
 
 function widget:MousePress(x, y, button)
-	return mouseEvent(x, y, button, false)
+	if amNewbie and not gameStarted then return false end
+	if not show then return not spIsGUIHidden() and launcherAt(x, y) end
+	return show and not spIsGUIHidden()
 end
 
 function widget:MouseRelease(x, y, button)
-	return mouseEvent(x, y, button, true)
-end
-
-function mouseEvent(x, y, button, release)
-	if spIsGUIHidden() then return false end
-    if amNewbie and not gameStarted then return end
-    
-    if show then 
-			-- on window
-			local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-			local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-			local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-			local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-			if IsOnRect(x, y, rectX1, rectY2, rectX2, rectY1) then
-			
-				-- on close button
-				local brectX1 = rectX2 - ((closeButtonSize+bgMargin+bgMargin) * widgetScale)
-				local brectY2 = rectY1 - ((closeButtonSize+bgMargin+bgMargin) * widgetScale)
-				if IsOnRect(x, y, brectX1, brectY2, rectX2, rectY1) then
-					if release then
-						showOnceMore = true		-- show once more because the guishader lags behind, though this will not fully fix it
-						show = not show
-					end
-					return true
-				end
-				
-				if button == 1 or button == 3 then
-					if button == 3 and release then
-						show = not show
-					end
-					return true
-				end
-			elseif titleRect == nil or not IsOnRect(x, y, (titleRect[1] * widgetScale) - ((vsx * (widgetScale-1))/2), (titleRect[2] * widgetScale) - ((vsy * (widgetScale-1))/2), (titleRect[3] * widgetScale) - ((vsx * (widgetScale-1))/2), (titleRect[4] * widgetScale) - ((vsy * (widgetScale-1))/2)) then
-				if release then
-					showOnceMore = true		-- show once more because the guishader lags behind, though this will not fully fix it
-					show = not show
-				end
-				return true
-			end
-	    else
-			tx = (x - posX*vsx)/(17*widgetScale)
-			ty = (y - posY*vsy)/(17*widgetScale)
-			if tx < 0 or tx > 4.5 or ty < 0 or ty > 1.05 then return false end
-			if release then
-				showOnceMore = show		-- show once more because the guishader lags behind, though this will not fully fix it
-				show = not show
-			end
-			return true
-    end
-end
-
-function lines(str)
-  local t = {}
-  local function helper(line) table.insert(t, line) return "" end
-  helper((str:gsub("(.-)\r?\n", helper)))
-  return t
+	if not show then
+		if launcherAt(x, y) then toggle(true) end
+		return -1
+	end
+	local right = vsx/2 + (screenWidth/2 + bgMargin)*widgetScale
+	local top = vsy/2 + (screenHeight/2 + bgMargin)*widgetScale
+	if not self:IsAbove(x, y) or (x >= right - headerHeight*widgetScale and y >= top - headerHeight*widgetScale) then
+		toggle(false)
+	elseif button == 3 then
+		toggle(false)
+	end
+	return -1
 end
 
 function widget:Initialize()
-	if changelogFile then
-		-- somehow there are a few characters added at the start that we need to remove
-		--changelogFile = string.sub(changelogFile, 4)
-		
-		-- store changelog into array
-		changelogLines = lines(changelogFile)
-		
-		local versionKey = 0
-		for i, line in ipairs(changelogLines) do
-			totalChangelogLines = i
-		end
-		
-	else
-		Spring.Echo("Commands info: couldn't load the commandslist file")
+	if not VFS.FileExists(sourceFile) then
 		widgetHandler:RemoveWidget(self)
+		return
 	end
+	if WG.topbar then
+		widgetHandler:RemoveCallIn("DrawScreen")
+		widgetHandler:RemoveCallIn("IsAbove")
+		widgetHandler:RemoveCallIn("GetTooltip")
+	end
+	widget:ViewResize()
+	WG.commands = {toggle = toggle}
 end
 
 function widget:Shutdown()
-    if buttonGL then
-        glDeleteList(buttonGL)
-        buttonGL = nil
-    end
-    if changelogList then
-        glDeleteList(changelogList)
-        changelogList = nil
-    end
+	WG.commands = nil
+	if changelogList then glDeleteList(changelogList) end
+	if font then gl.DeleteFont(font) end
 end

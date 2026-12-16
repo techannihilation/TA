@@ -15,8 +15,9 @@ end
 -----------------------------------------------------
 -- Config
 -----------------------------------------------------
-local borderWidth = 2
-local iconSize = 40
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local borderWidth = 2 * ui.iconFrame
+local iconSize = 42 - borderWidth
 local maxColumns = 4
 local maxRows = 2
 local fontSize = 16
@@ -24,6 +25,7 @@ local fontSize = 16
 -----------------------------------------------------
 -- Globals
 -----------------------------------------------------
+local unitIcon = ui.Icon
 local isFactory = {}
 local GaiaTeamID  = Spring.GetGaiaTeamID() 		-- set to -1 to include Gaia units
 
@@ -47,8 +49,6 @@ local spGetUnitHealth = Spring.GetUnitHealth
 local spGetUnitStates = Spring.GetUnitStates
 
 local glColor			= gl.Color
-local glTexture			= gl.Texture
-local glTexRect			= gl.TexRect
 local glText			= gl.Text
 local glRect			= gl.Rect
 
@@ -113,10 +113,10 @@ function widget:DrawScreen()
 					local cells = {}
 					
 					if (buildProg < 1.0) then
-						cells[1] = { texture = "#" .. uDefID, text = floor(buildProg * 100) .. "%" }
+						cells[1] = { texture = unitIcon(uDefID), text = floor(buildProg * 100) .. "%" }
 					else
 						if (#uCmds == 0) then
-							cells[1] = { texture = "#" .. uDefID, text = "IDLE" }
+							cells[1] = { texture = unitIcon(uDefID), text = "IDLE" }
 						end
 					end
 					
@@ -133,7 +133,7 @@ function widget:DrawScreen()
 								uCount = uCount + 1
 							else
 								if (prevID > 0) then
-									cells[#cells + 1] = { texture = "#" .. prevID, text = (uCount ~= 0) and uCount + 1 }
+									cells[#cells + 1] = { texture = unitIcon(prevID), text = (uCount ~= 0) and uCount + 1 }
 								end
 								uCount = 0
 							end
@@ -142,7 +142,7 @@ function widget:DrawScreen()
 						end
 						
 						if (prevID > 0) then
-							cells[#cells + 1] = { texture = "#" .. prevID, text = (uCount ~= 0) and uCount + 1 }
+							cells[#cells + 1] = { texture = unitIcon(prevID), text = (uCount ~= 0) and uCount + 1 }
 						end
 					end
 					
@@ -163,9 +163,7 @@ function widget:DrawScreen()
 							glRect(cx, cy, cx + iconSize + 2 * borderWidth, cy - iconSize - 2 * borderWidth)
 							
 							glColor(1.0, 1.0, 1.0, 1.0)
-							glTexture(cell.texture)
-							glTexRect(cx + borderWidth, cy - iconSize - borderWidth, cx + iconSize + borderWidth, cy - borderWidth)
-							glTexture(false)
+							ui.IconRect(cell.texture, cx + borderWidth, cy - iconSize - borderWidth, cx + iconSize + borderWidth, cy - borderWidth)
 							
 							if (cell.text) then
 								

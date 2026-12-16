@@ -62,7 +62,8 @@ local CONVERT_TABLE = {
 -- Panel
 local iconWidth = 55
 local iconHeight = 52
-local iconPadding = 0.2
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local iconPadding = 0.2 * ui.iconFrame
 local borderSize = 0
 local maxCols = 5
 local fontSize = 17
@@ -82,7 +83,7 @@ local clickColor = {0.66, 1, 0, 0.25}
 local bgcorner = LUAUI_DIRNAME .. "Images/bgcorner.png"
 local buttonhighlight = ":n:" .. LUAUI_DIRNAME .. "Images/button-highlight.dds"
 local buttonpushed = ":n:" .. LUAUI_DIRNAME .. "Images/button-pushed.dds"
-local oldUnitpicsDir = LUAUI_DIRNAME .. "Images/oldunitpics/"
+local unitIcon = ui.Icon
 local customScale = 0.95
 
 -- Colors
@@ -111,8 +112,6 @@ local GL_SRC_ALPHA = GL.SRC_ALPHA
 local glBlending = gl.Blending
 
 
--- to check if OTA icon exist, defs table
-local OtaIconExist = {}
 local isMex = {}
 local isBuildableQueue = {}
 
@@ -437,10 +436,6 @@ function InitializeFaction(sDefID)
 
 	for b = 0, #sBuilds - 1 do
 		cellRows[1 + math.floor(b / numCols)][1 + b % numCols] = sBuilds[b + 1]
-
-		if VFS.FileExists(oldUnitpicsDir .. UnitDefs[sBuilds[b + 1]].name .. ".png") then
-			OtaIconExist[sBuilds[b + 1]] = oldUnitpicsDir .. UnitDefs[sBuilds[b + 1]].name .. ".png"
-		end
 	end
 
 	-- delete any pre-existing displaylist
@@ -564,14 +559,7 @@ function widget:DrawScreen()
 			--gl.Rect(-borderSize, -borderSize, iconWidth + borderSize, iconHeight + borderSize)
 			gl.Color(1, 1, 1, 1)
 
-			if WG["OtaIcons"] and OtaIconExist[cellRow[c]] then
-				gl.Texture(OtaIconExist[cellRow[c]])
-			else
-				gl.Texture("#" .. cellRow[c]) -- Screen.vsx,Screen.vsy
-			end
-
-			DrawRect(iconPadding, iconPadding, (iconWidth - iconPadding), (iconHeight - iconPadding))
-			gl.Texture(false)
+			ui.IconRect(unitIcon(cellRow[c]), iconPadding, iconPadding, iconWidth - iconPadding, iconHeight - iconPadding)
 			gl.Translate((iconWidth + borderSize), 0, 0)
 		end
 

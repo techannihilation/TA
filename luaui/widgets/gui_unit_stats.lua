@@ -61,17 +61,8 @@ local yOffset = -((32 - (fontSize*0.9))*widgetScale)
 
 
 local DAMAGE_PERIOD ,weaponInfo = VFS.Include('LuaRules/Configs/area_damage_defs.lua', nil, VFS.RAW_FIRST)
-local oldUnitpicsDir = LUAUI_DIRNAME.."Images/oldunitpics/"
-
-local OtaIconExist = {}
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local onlytarget = {}
-
-for i=1,#UnitDefs do
-  if VFS.FileExists(oldUnitpicsDir..UnitDefs[i].name..'.png') then
-    OtaIconExist[i] = oldUnitpicsDir..UnitDefs[i].name..'.png'
-    --Spring.Echo("Icon Path ",oldUnitpicsDir..UnitDefs[i].name..'.png')
-  end
-end
 
 local pos = nil
 local dummyUnitID = nil
@@ -229,9 +220,7 @@ local char = string.char
 
 local glColor = gl.Color
 local glText = gl.Text
-local glTexture = gl.Texture
 local glRect = gl.Rect
-local glTexRect = gl.TexRect
 
 local spGetMyTeamID = Spring.GetMyTeamID
 local spGetTeamResources = Spring.GetTeamResources
@@ -892,13 +881,7 @@ function widget:DrawScreen()
 
     -- icon
     glColor(1,1,1,1)
-    if WG['OtaIcons'] and OtaIconExist[uDefID] then
-      gl.Texture(OtaIconExist[uDefID])
-    else
-      glTexture('#' .. uDefID)
-    end
-    glTexRect(cX, cYstart+cornersize-iconHalfSize, cX+iconHalfSize+iconHalfSize, cYstart+cornersize+iconHalfSize)
-    glTexture(false)
+    ui.IconRect(ui.Icon(uDefID), cX, cYstart+cornersize-iconHalfSize, cX+2*iconHalfSize, cYstart+cornersize+iconHalfSize)
 
     -- title text
     glColor(1,1,1,1)

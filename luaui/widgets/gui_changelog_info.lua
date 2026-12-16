@@ -2,30 +2,29 @@
 function widget:GetInfo()
 return {
 	name    = "Changelog Info",
-	desc    = "Leftmouse: scroll down,  Rightmouse: scroll up,  ctrl/shift/alt combi: speedup)",
+	desc    = "Browse game changes",
 	author  = "Floris",
 	date    = "August 2015",
-	layer   = 2,
+	layer   = -99990,
 	enabled = true,
 }
 end
 
---local show = true
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local show = false
+local loadedFontSize, font = 32
 
-local loadedFontSize = 32
-local font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 16,2)
-
-local changelogFile = VFS.LoadFile("changelog.txt")
+local sourceFile = "changelog.txt"
 
 local bgMargin = 6
 
-local closeButtonSize = 30
+local changelogList
 local screenHeight = 520-bgMargin-bgMargin
 local screenWidth = 1050-bgMargin-bgMargin
 
 local textareaMinLines = 10		-- wont scroll down more, will show at least this amount of lines 
 
-local customScale = 1
+local headerHeight = 42
 
 local startLine = 1
 
@@ -34,19 +33,6 @@ local screenX = (vsx*0.5) - (screenWidth/2)
 local screenY = (vsy*0.5) + (screenHeight/2)
   
 local spIsGUIHidden = Spring.IsGUIHidden
-local showHelp = false
-
-local glColor = gl.Color
-local glLineWidth = gl.LineWidth
-local glPolygonMode = gl.PolygonMode
-local glRect = gl.Rect
-local glText = gl.Text
-local glShape = gl.Shape
-local glGetTextWidth = gl.GetTextWidth
-local glGetTextHeight = gl.GetTextHeight
-
-local bgColorMultiplier = 0
-
 local glCreateList = gl.CreateList
 local glCallList = gl.CallList
 local glDeleteList = gl.DeleteList
@@ -56,215 +42,80 @@ local glPushMatrix = gl.PushMatrix
 local glTranslate = gl.Translate
 local glScale = gl.Scale
 
-local GL_FILL = GL.FILL
-local GL_FRONT_AND_BACK = GL.FRONT_AND_BACK
-local GL_LINE_STRIP = GL.LINE_STRIP
-
 local widgetScale = 1
-local vsx, vsy = Spring.GetViewGeometry()
 
 local versions = {}
 local changelogLines = {}
 local totalChangelogLines = 0
 
-local function DisableCallIns()
-	widgetHandler:RemoveCallIn("DrawScreen")
-	widgetHandler:RemoveCallIn("IsAbove")
-end
-
-local function UpdateCallIns()
-	widgetHandler:UpdateCallIn("DrawScreen")
-	widgetHandler:UpdateCallIn("IsAbove")
-end
-
 function widget:ViewResize()
   vsx,vsy = Spring.GetViewGeometry()
   screenX = (vsx*0.5) - (screenWidth/2)
   screenY = (vsy*0.5) + (screenHeight/2)
-  widgetScale = (0.75 + (vsx*vsy / 7500000)) * customScale
+  widgetScale = math.min(0.9*ui.Scale(vsx, vsy), vsx/1100, vsy/600)
   if changelogList then gl.DeleteList(changelogList) end
-  changelogList = gl.CreateList(DrawWindow)
+  changelogList = nil
 end
-
-local myTeamID = Spring.GetMyTeamID()
-
-local showOnceMore = false		-- used because of GUI shader delay
-
-local function DrawRectRound(px,py,sx,sy,cs, tl,tr,br,bl)
-	gl.TexCoord(0.8,0.8)
-	gl.Vertex(px+cs, py, 0)
-	gl.Vertex(sx-cs, py, 0)
-	gl.Vertex(sx-cs, sy, 0)
-	gl.Vertex(px+cs, sy, 0)
-	
-	gl.Vertex(px, py+cs, 0)
-	gl.Vertex(px+cs, py+cs, 0)
-	gl.Vertex(px+cs, sy-cs, 0)
-	gl.Vertex(px, sy-cs, 0)
-	
-	gl.Vertex(sx, py+cs, 0)
-	gl.Vertex(sx-cs, py+cs, 0)
-	gl.Vertex(sx-cs, sy-cs, 0)
-	gl.Vertex(sx, sy-cs, 0)
-	
-	local offset = 0.07		-- texture offset, because else gaps could show
-	
-	-- bottom left
-	if ((py <= 0 or px <= 0)  or (bl ~= nil and bl == 0)) and bl ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(px, py, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(px+cs, py, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(px+cs, py+cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(px, py+cs, 0)
-	-- bottom right
-	if ((py <= 0 or sx >= vsx) or (br ~= nil and br == 0)) and br ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(sx, py, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(sx-cs, py, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(sx-cs, py+cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(sx, py+cs, 0)
-	-- top left
-	if ((sy >= vsy or px <= 0) or (tl ~= nil and tl == 0)) and tl ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(px, sy, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(px+cs, sy, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(px+cs, sy-cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(px, sy-cs, 0)
-	-- top right
-	if ((sy >= vsy or sx >= vsx)  or (tr ~= nil and tr == 0)) and tr ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(sx, sy, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(sx-cs, sy, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(sx-cs, sy-cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(sx, sy-cs, 0)
-end
-function RectRound(px,py,sx,sy,cs, tl,tr,br,bl)		-- (coordinates work differently than the RectRound func in other widgets)
-	gl.BeginEnd(GL.QUADS, DrawRectRound, px,py,sx,sy,cs, tl,tr,br,bl)
-end
-
-
-local versionOffsetX = 0
-local versionOffsetY = 14
-local versionFontSize = 16
 
 local versionQuickLinks = {}
 
+local function versionNumber(line)
+	return line:match("^%s*%d+%.%d+%s*[-/=]>%s*(%d+%.%d+)")
+end
 
-function DrawSidebar(x,y,width,height)
-	local fontSize		= versionFontSize
-	local fontOffsetY	= versionOffsetY
-	local fontOffsetX	= versionOffsetX
-	
-	-- background
-	gl.Color(0.7,0.5,0.15,0.21)
-	RectRound(x,y-height,x+width,y,2.5*widgetScale)
-	
-	-- version links
+local function DrawSidebar(x, y, width, height)
+	gl.Color(0.13, 0.16, 0.18, 1)
+	gl.Rect(x, y-height, x+width, y)
 	versionQuickLinks = {}
-	if changelogFile then
-		font:Begin()
-		font:SetOutlineColor(0.25,0.2,0,0.3)
-		font:SetTextColor(0.92,0.72,0.15,1)
-		local lineKey = 1
-		local yOffset = 24
-		local j = 0
-		while j < 22 do	
-			if ((fontSize+fontOffsetY)*j)+4 > height-yOffset then
-				break;
-			end
-			if versions[lineKey] == nil then
-				break;
-			end
-			local line = changelogLines[versions[lineKey]]
-			
-			-- version button title
-			line = " " .. string.match(line, '( %d*%d.?%d+)')
-			local textY = y-((fontSize+fontOffsetY)*j)-20
-			font:Print(line, x+9+fontOffsetX, textY, fontSize, "on")
-			
-			versionQuickLinks[j] = {
-				x,
-				textY-(versionFontSize*0.66),
-				x+70,
-				textY+(versionFontSize*1.21)
-			}
-			
-			j = j + 1
-			lineKey = lineKey + 1
+	local current, capacity = 1, math.floor(height/30)
+	while versions[current+1] and startLine >= versions[current+1] do current = current+1 end
+	local first = math.max(1, math.min(current - math.floor(capacity/2), #versions-capacity+1))
+	for i = first, math.min(#versions, first+capacity-1) do
+		local line = versions[i]
+		local top = y - (i-first)*30
+		versionQuickLinks[i-first+1] = {x, top-30, x+width, top, line=line}
+		local active = i == current
+		if active then
+			gl.Color(ui.accent)
+			gl.Rect(x, top-30, x+2, top)
+			gl.Color(1, 1, 1, 0.07)
+			gl.Rect(x+2, top-30, x+width, top)
 		end
-		font:End()
+		gl.Color(active and ui.accent or ui.muted)
+		ui.Text(versionNumber(changelogLines[line]), x+width/2, top-15, 16, "cv")
 	end
 end
 
+local function versionAt(x, y)
+	x = vsx/2 + (x-vsx/2)/widgetScale
+	y = vsy/2 + (y-vsy/2)/widgetScale
+	for _, box in ipairs(versionQuickLinks) do
+		if x >= box[1] and x <= box[3] and y >= box[2] and y < box[4] then return box end
+	end
+end
 
 function DrawTextarea(x,y,width,height,scrollbar)
-	local scrollbarOffsetTop 		= 18	-- note: wont add the offset to the bottom, only to top
-	local scrollbarOffsetBottom 	= 12	-- note: wont add the offset to the top, only to bottom
-	local scrollbarMargin    		= 10
-	local scrollbarWidth     		= 8
-	local scrollbarPosWidth  		= 4
-	local scrollbarPosMinHeight 	= 8
-	local scrollbarBackgroundColor	= {0,0,0,0.24}
-	local scrollbarBarColor			= {1,1,1,0.08}
-	
-	local fontSizeTitle				= 17		-- is version number
-	local fontSizeDate				= 13
-	local fontSizeLine				= 15
-	local lineSeparator				= 2
-	
-	local fontColorTitle			= {1,1,1,1}
-	local fontColorDate				= {0.66,0.88,0.66,1}
-	local fontColorLine				= {0.8,0.77,0.74,1}
-	local fontColorLineBullet		= {0.9,0.6,0.2,1}
-	
-	local textRightOffset = scrollbar and scrollbarMargin+scrollbarWidth+scrollbarWidth or 0
+	local fontSizeTitle = 17
+	local fontSizeDate = 13 * 0.8
+	local fontSizeLine = 15 * 0.8
+	local lineSeparator = 2
+	local fontColorTitle, fontColorDate, fontColorLine = ui.accent, ui.green, ui.text
+	local fontColorLineBullet = ui.accent
+	local textRightOffset = 26
 	local maxLines = math.floor((height-5)/fontSizeLine)
-	
-	-- textarea scrollbar
-	if scrollbar then
-		if (totalChangelogLines > maxLines or startLine > 1) then	-- only show scroll above X lines
-			local scrollbarTop       = y-scrollbarOffsetTop-scrollbarMargin-(scrollbarWidth-scrollbarPosWidth)
-			local scrollbarBottom    = y-scrollbarOffsetBottom-height+scrollbarMargin+(scrollbarWidth-scrollbarPosWidth)
-			local scrollbarPosHeight = math.max(((height-scrollbarMargin-scrollbarMargin) / totalChangelogLines) * ((height-scrollbarMargin-scrollbarMargin) / 25), scrollbarPosMinHeight)
-			if scrollbarPosHeight > scrollbarTop-scrollbarBottom then scrollbarPosHeight = scrollbarTop-scrollbarBottom end
-			local scrollbarPos       = scrollbarTop + (scrollbarBottom - scrollbarTop) * ((startLine-1) / totalChangelogLines)
-			scrollbarPos             = scrollbarPos + ((startLine-1) / totalChangelogLines) * scrollbarPosHeight	-- correct position taking position bar height into account
-
-			-- background
-			gl.Color(scrollbarBackgroundColor)
-			RectRound(
-				x+width-scrollbarMargin-scrollbarWidth,
-				scrollbarBottom-(scrollbarWidth-scrollbarPosWidth),
-				x+width-scrollbarMargin,
-				scrollbarTop+(scrollbarWidth-scrollbarPosWidth),
-				scrollbarWidth/2
-			)
-			-- bar
-			gl.Color(scrollbarBarColor)
-			RectRound(
-				x+width-scrollbarMargin-scrollbarWidth + (scrollbarWidth - scrollbarPosWidth),
-				scrollbarPos,
-				x+width-scrollbarMargin-(scrollbarWidth - scrollbarPosWidth),
-				scrollbarPos - (scrollbarPosHeight),
-				scrollbarPosWidth/2
-			)
-		end
+	local numLines
+	if scrollbar and totalChangelogLines > maxLines then
+		local track = height-12
+		local bar = math.max(12, track * maxLines / totalChangelogLines)
+		local yTop = y-6 - (track-bar)*(startLine-1)/math.max(1,totalChangelogLines-textareaMinLines-1)
+		gl.Color(0.04, 0.06, 0.07, 1)
+		gl.Rect(x+width-14, y-height+6, x+width-8, y-6)
+		gl.Color(ui.accent)
+		gl.Rect(x+width-14, yTop-bar, x+width-8, yTop)
 	end
-	
+
 	-- draw textarea
-	if changelogFile then
+	if totalChangelogLines > 0 then
 		font:Begin()
 		local lineKey = startLine
 		local j = 1
@@ -277,28 +128,21 @@ function DrawTextarea(x,y,width,height,scrollbar)
 			end
 			
 			local line = changelogLines[lineKey]
-			if string.find(line, '^([0-9][0-9][/][0-9][0-9][/][0-9][0-9])') or string.find(line, '^([0-9][/][0-9][0-9][/][0-9][0-9])') then
+			if line:match("^%d%d%d%d%-%d%d%-%d%d") or line:match("^%d%d?/%d%d/%d%d") then
 				-- date line
 				line = "  " .. line
 				font:SetTextColor(fontColorDate)
 				font:Print(line, x, y-(lineSeparator+fontSizeTitle)*j, fontSizeDate, "n")
-			elseif string.find(line, '^(%d*%d.?%d+)') then
-				-- version line
-				local versionStrip = string.match(line, '( %d*%d.?%d+)')
-				if versionStrip ~= nil then
-					line = " " .. versionStrip
- 				else
-					line = " " .. line
-				end
+			elseif versionNumber(line) then
 				font:SetTextColor(fontColorTitle)
-				font:Print(line, x-9, y-(lineSeparator+fontSizeTitle)*j, fontSizeTitle, "n")
+				font:Print(line, x-9, y-(lineSeparator+fontSizeTitle)*j, fontSizeTitle * 0.8, "n")
 				
 			else
 				font:SetTextColor(fontColorLine)
-				if string.find(line, '^(-)') then
+				if line:match("^[-*]") then
 					-- bulletpointed line
 					local firstLetterPos = 2
-					if string.find(line, '^(- )') then
+					if line:match("^[-*] ") then
 						firstLetterPos = 3
 					end
 					line = string.upper(string.sub(line, firstLetterPos, firstLetterPos))..string.sub(line, firstLetterPos+1)
@@ -306,12 +150,14 @@ function DrawTextarea(x,y,width,height,scrollbar)
 					if (lineSeparator+fontSizeTitle)*(j+numLines-1) > height then
 						break;
 					end
+					font:SetTextColor(fontColorLineBullet)
 					font:Print("   - ", x, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "n")
+					font:SetTextColor(fontColorLine)
 					font:Print(line, x+26, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "n")
 				else
 					-- line
 					line = "  " .. line
-					line, numLines = font:WrapText(line, (width)*(loadedFontSize/fontSizeLine))
+					line, numLines = font:WrapText(line, (width-textRightOffset)*(loadedFontSize/fontSizeLine))
 					if (lineSeparator+fontSizeTitle)*(j+numLines-1) > height then
 						break;
 					end
@@ -329,364 +175,121 @@ end
 
 
 function DrawWindow()
-    local vsx,vsy = Spring.GetViewGeometry()
-    local x = screenX --rightwards
-    local y = screenY --upwards
-	
-	-- background
-	RectRound(x-bgMargin,y-screenHeight-bgMargin,x+screenWidth+bgMargin,y+bgMargin,8, 0,1,1,1)
-	-- content area
-	gl.Color(0.33,0.33,0.33,0.15)
-	RectRound(x,y-screenHeight,x+screenWidth,y,6)
-	
-	-- close button
-	local size = closeButtonSize*0.7
-	local width = size*0.055
-  gl.Color(1,1,1,1)
-	gl.PushMatrix()
-		gl.Translate(screenX+screenWidth-(closeButtonSize/2),screenY-(closeButtonSize/2),0)
-  	gl.Rotate(-45,0,0,1)
-  	gl.Rect(-width,size/2,width,-size/2)
-  	gl.Rotate(90,0,0,1)
-  	gl.Rect(-width,size/2,width,-size/2)
-	gl.PopMatrix()
-	
-	-- title
-    local title = "Changelog"
-	local titleFontSize = 18
-    gl.Color(0,0,0,0.8)
-    titleRect = {x-bgMargin, y+bgMargin, x+(glGetTextWidth(title)*titleFontSize)+27-bgMargin, y+37}
-	RectRound(titleRect[1], titleRect[2], titleRect[3], titleRect[4], 8, 1,1,0,0)
-	font:Begin()
-	font:SetTextColor(1,1,1,1)
-	font:SetOutlineColor(0,0,0,0.4)
-	font:Print(title, x-bgMargin+(titleFontSize*0.75), y+bgMargin+8, titleFontSize, "on")
-	font:End()
-	
-	-- version links
-	DrawSidebar(x, y, 70, screenHeight)
-	
-	-- textarea
-	DrawTextarea(x+90, y-10, screenWidth-90, screenHeight-24, 1)
+	local x, y = screenX, screenY
+	ui.Dialog(x-bgMargin, y-screenHeight-bgMargin, x+screenWidth+bgMargin, y+bgMargin, "Changes")
+	DrawSidebar(x, y-headerHeight, 70, screenHeight-headerHeight)
+	DrawTextarea(x+90, y-headerHeight-6, screenWidth-90, screenHeight-headerHeight-14, true)
+	gl.Color(1,1,1,1)
+end
+
+-- Parse the reference only when first opened.
+local function loadText()
+	local data = (VFS.LoadFile(sourceFile) or ""):gsub("^\239\187\191", "")
+	for line in (data .. "\n"):gmatch("(.-)\r?\n") do
+		totalChangelogLines = totalChangelogLines + 1
+		changelogLines[totalChangelogLines] = line
+		if versionNumber(line) then versions[#versions+1] = totalChangelogLines end
+	end
+end
+
+local function toggle(state)
+	if state == nil then state = not show end
+	if state == show then return end
+	show = state
+	if show then
+		if not font then
+			loadText()
+			font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 16, 2)
+		end
+		widgetHandler:UpdateCallIn("DrawScreen")
+		widgetHandler:UpdateCallIn("IsAbove")
+		widgetHandler:UpdateCallIn("GetTooltip")
+	else
+		widgetHandler:RemoveCallIn("DrawScreen")
+		widgetHandler:RemoveCallIn("IsAbove")
+		widgetHandler:RemoveCallIn("GetTooltip")
+	end
 end
 
 function widget:DrawScreen()
-  if spIsGUIHidden() then return end
-
-  -- draw the help
-  if not changelogList then
-      changelogList = gl.CreateList(DrawWindow)
-  end
-  
-  if show or showOnceMore then
-    
-		-- draw the changelog panel
-		glPushMatrix()
-			glTranslate(-(vsx * (widgetScale-1))/2, -(vsy * (widgetScale-1))/2, 0)
-			glScale(widgetScale, widgetScale, 1)
-			gl.Color(WG["background_opacity_custom"])
-			glCallList(changelogList)
-		glPopMatrix()
-		if (WG['guishader_api'] ~= nil) then
-			local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-			local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-			local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-			local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-			WG['guishader_api'].InsertRect(rectX1, rectY2, rectX2, rectY1, 'changelog')
-			--WG['guishader_api'].setBlurIntensity(0.0017)
-			--WG['guishader_api'].setScreenBlur(true)
+	if spIsGUIHidden() then return end
+	if not show then return end
+	if not changelogList then changelogList = glCreateList(DrawWindow) end
+	glPushMatrix()
+		glTranslate(-(vsx * (widgetScale-1))/2, -(vsy * (widgetScale-1))/2, 0)
+		glScale(widgetScale, widgetScale, 1)
+		glCallList(changelogList)
+		local link = versionAt(Spring.GetMouseState())
+		if link then
+			gl.Color(1, 1, 1, 0.08)
+			gl.Rect(link[1], link[2], link[3], link[4])
+			gl.Color(1, 1, 1, 1)
 		end
-		showOnceMore = false
-		
-		-- draw button hover
-		local usedScreenX = (vsx*0.5) - ((screenWidth/2)*widgetScale)
-		local usedScreenY = (vsy*0.5) + ((screenHeight/2)*widgetScale)
-
-		local x,y,pressed = Spring.GetMouseState()
-		if changelogFile then
-			local lineKey = 1
-			local j = 0
-			local yOffset = 24
-			local yOffsetUp = (((versionFontSize*0.66)+yOffset)*widgetScale)
-			local yOffsetDown = (((versionFontSize*1.21)-yOffset)*widgetScale)
-			while j < 22 do	
-				if ((versionFontSize+versionOffsetY)*j)+4 > (screenHeight-yOffset) then
-					break;
-				end
-				if versions[lineKey] == nil then
-					break;
-				end
-				if versionQuickLinks[j] == nil then
-					break;
-				end
-				
-				--local cc = (versionQuickLinks[j][1]/vsx) * vsx/widgetScale
-				--Spring.Echo(usedScreenX..'  '..versionQuickLinks[j][1]..'  '..cc)
-				
-				-- version title
-				local textX = usedScreenX-((10+versionOffsetX)*widgetScale)
-				local textY = usedScreenY-((((versionFontSize+versionOffsetY)*j)-5)*widgetScale)
-				local x1 = usedScreenX
-				local y1 = textY-yOffsetUp
-				local x2 = usedScreenX+(70*widgetScale)
-				local y2 = textY+yOffsetDown
-				if IsOnRect(x, y, x1, y1, x2, y2) then
-					if pressed then
-						gl.Color(1,0.93,0.75,0.23)
-					else
-						gl.Color(1,0.93,0.75,0.15)
-					end
-					RectRound(x1, y1, x2, y2, 3*widgetScale)
-					break;
-				end
-				j = j + 1
-				lineKey = lineKey + 1
-			end
-		end
-  else
-	if (WG['guishader_api'] ~= nil) then
-		local removed = WG['guishader_api'].RemoveRect('changelog')
-		if removed then
-			--WG['guishader_api'].setBlurIntensity()
-			WG['guishader_api'].setScreenBlur(false)
-		end
-	end
-  end
+	glPopMatrix()
 end
 
 function widget:KeyPress(key)
-	if key == 27 then	-- ESC
-		DisableCallIns()
-		show = false
+	if show and key == 27 then
+		toggle(false)
+		return true
 	end
-end
-
-function IsOnRect(x, y, BLcornerX, BLcornerY,TRcornerX,TRcornerY)
-	
-	-- check if the mouse is in a rectangle
-	return x >= BLcornerX and x <= TRcornerX
-	                      and y >= BLcornerY
-	                      and y <= TRcornerY
 end
 
 function widget:IsAbove(x, y)
-	-- on window
-	if show then
-		local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		return IsOnRect(x, y, rectX1, rectY2, rectX2, rectY1)
-	else
-		DisableCallIns()
-		return false
-	end
+	return show and not spIsGUIHidden() and math.abs(x-vsx/2) <= (screenWidth/2+bgMargin)*widgetScale
+		and math.abs(y-vsy/2) <= (screenHeight/2+bgMargin)*widgetScale
 end
 
 function widget:GetTooltip(mx, my)
 	if show and widget:IsAbove(mx,my) then
-		return string.format(
-			"\255\255\255\1Left mouse\255\255\255\255 on textarea to scroll down.\n"..
-			"\255\255\255\1Right mouse\255\255\255\255 on textarea  to scroll up.\n\n"..
-			"Add CTRL or SHIFT to scroll faster, or combine CTRL+SHIFT (+ALT).")
+		return "Use the mouse wheel to scroll, or click a version to jump to it."
 	end
+end
+
+local function scrollTo(line)
+	line = math.max(1, math.min(math.floor(line), totalChangelogLines-textareaMinLines))
+	if line == startLine then return end
+	startLine = line
+	if changelogList then glDeleteList(changelogList) end
+	changelogList = nil
 end
 
 function widget:MouseWheel(up, value)
-	
-	if show then	
-		local addLines = value*-3 -- direction is retarded
-		
-		startLine = startLine + addLines
-		if startLine < 1 then startLine = 1 end
-		if startLine > totalChangelogLines - textareaMinLines then startLine = totalChangelogLines - textareaMinLines end
-		
-		if changelogList then
-			glDeleteList(changelogList)
-		end
-		
-		changelogList = gl.CreateList(DrawWindow)
-		return true
-	else
-		return false
-	end
+	if not show or spIsGUIHidden() then return false end
+	scrollTo(startLine - value*3)
+	return true
 end
 
 function widget:MousePress(x, y, button)
-	return mouseEvent(x, y, button, false)
+	return show and not spIsGUIHidden()
 end
 
 function widget:MouseRelease(x, y, button)
-	return mouseEvent(x, y, button, true)
-end
-
-function mouseEvent(x, y, button, release)
-  if spIsGUIHidden() then return end
-  
-  if show then 
-		-- on window
-		local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		if IsOnRect(x, y, rectX1, rectY2, rectX2, rectY1) then
-		
-			-- on close button
-			local brectX1 = rectX2 - ((closeButtonSize+bgMargin+bgMargin) * widgetScale)
-			local brectY2 = rectY1 - ((closeButtonSize+bgMargin+bgMargin) * widgetScale)
-			if IsOnRect(x, y, brectX1, brectY2, rectX2, rectY1) then
-				if release then
-					showOnceMore = true		-- show once more because the guishader lags behind, though this will not fully fix it
-					show = not show
-				end
-				return true
-			end
-			
-			--[[ scroll text with mouse 2
-			if button == 1 or button == 3 then
-				if IsOnRect(x, y, rectX1+(90*widgetScale), rectY2, rectX2, rectY1) then
-					if release then
-						local alt, ctrl, meta, shift = Spring.GetModKeyState()
-						local addLines = 3
-						
-						if ctrl or shift then 
-							addLines = 8
-						end
-						if ctrl and shift then 
-							addLines = 22
-						end
-						if ctrl and shift and alt then 
-							addLines = 66
-						end
-						if button == 3 then 
-							addLines = -addLines
-						end
-						startLine = startLine + addLines
-						if startLine < 1 then startLine = 1 end
-						if startLine > totalChangelogLines - textareaMinLines then startLine = totalChangelogLines - textareaMinLines end
-						
-						if changelogList then
-							glDeleteList(changelogList)
-						end
-						changelogList = gl.CreateList(DrawWindow)
-					end
-					return true
-				end
-			end]]--
-			
-			-- version buttons
-			if button == 1 and release then
-				local yOffset = 24
-				local usedScreenX = (vsx*0.5) - ((screenWidth/2)*widgetScale)
-				local usedScreenY = (vsy*0.5) + ((screenHeight/2)*widgetScale)
-				
-				local x,y = Spring.GetMouseState()
-				if changelogFile then
-					local lineKey = 1
-					local j = 0
-					while j < 25 do	
-						if (versionFontSize+versionOffsetY)*j > (screenHeight-yOffset) then
-							break;
-						end
-						if versions[lineKey] == nil then
-							break;
-						end
-						
-						-- version title
-						local textX = usedScreenX-((10+versionOffsetX)*widgetScale)
-						local textY = usedScreenY-((((versionFontSize+versionOffsetY)*j)-5)*widgetScale)
-						
-						local x1 = usedScreenX
-						local y1 = textY-(((versionFontSize*0.66)+yOffset)*widgetScale)
-						local x2 = usedScreenX+((70*widgetScale))
-						local y2 = textY+(((versionFontSize*1.21)-yOffset)*widgetScale)
-						if IsOnRect(x, y, x1, y1, x2, y2) then
-							startLine = versions[lineKey]
-							if changelogList then
-								glDeleteList(changelogList)
-							end
-							changelogList = gl.CreateList(DrawWindow)
-							break;
-						end
-						
-						j = j + 1
-						lineKey = lineKey + 1
-					end
-				end
-				return true
-			end
-			
-			if button == 1 or button == 3 then
-				return true
-			end
-		elseif titleRect == nil or not IsOnRect(x, y, (titleRect[1] * widgetScale) - ((vsx * (widgetScale-1))/2), (titleRect[2] * widgetScale) - ((vsy * (widgetScale-1))/2), (titleRect[3] * widgetScale) - ((vsx * (widgetScale-1))/2), (titleRect[4] * widgetScale) - ((vsy * (widgetScale-1))/2)) then
-			if release then
-				showOnceMore = true		-- show once more because the guishader lags behind, though this will not fully fix it
-				show = false
-			end
-			return true
-		end
+	local right = vsx/2 + (screenWidth/2 + bgMargin)*widgetScale
+	local top = vsy/2 + (screenHeight/2 + bgMargin)*widgetScale
+	if not self:IsAbove(x, y) or (x >= right - headerHeight*widgetScale and y >= top - headerHeight*widgetScale) then
+		toggle(false)
+	elseif button == 1 then
+		local link = versionAt(x, y)
+		if link then scrollTo(link.line) end
 	end
-end
-
-function lines(str)
-  local t = {}
-  local function helper(line) table.insert(t, line) return "" end
-  helper((str:gsub("(.-)\r?\n", helper)))
-  return t
+	return -1
 end
 
 function widget:Initialize()
-		DisableCallIns()
-    if not WG["background_opacity_custom"] then
-        WG["background_opacity_custom"] = {0,0,0,0.5}
-    end
-	if changelogFile then
-
-		WG['changelog'] = {}
-		WG['changelog'].toggle = function(state)
-			if state ~= nil then
-				show = state
-			else
-				show = not show
-			end
-			if show then
-				UpdateCallIns()
-			end
-		end
-	
-		-- somehow there are a few characters added at the start that we need to remove
-		changelogFile = string.sub(changelogFile, 4)
-		
-		-- store changelog into array
-		changelogLines = lines(changelogFile)
-		
-		local versionKey = 0
-		local insertedLatest = false
-		for i, line in ipairs(changelogLines) do
-		
-			if insertedLatest == false or string.find(line, '^(%d*%d.?%d+ [/-]> %d*%d.[0-9]0)$') or  string.find(line, '^(%d*%d.?%d+ [/-]> %d*%d.[0-9])$') then
-			--if string.find(line, '^(%d*%d.?%d+ [/-]> )') then
-				versionKey = versionKey + 1
-				versions[versionKey] = i
-				insertedLatest = true
-			end
-			totalChangelogLines = i
-		end
-		
-	else
-		Spring.Echo("Changelog: couldn't load the changelog file")
+	if not VFS.FileExists(sourceFile) then
 		widgetHandler:RemoveWidget(self)
+		return
 	end
+	widgetHandler:RemoveCallIn("DrawScreen")
+	widgetHandler:RemoveCallIn("IsAbove")
+	widgetHandler:RemoveCallIn("GetTooltip")
+	widget:ViewResize()
+	WG.changelog = {toggle = toggle}
 end
 
 function widget:Shutdown()
-    if buttonGL then
-        glDeleteList(buttonGL)
-        buttonGL = nil
-    end
-    if changelogList then
-        glDeleteList(changelogList)
-        changelogList = nil
-    end
+	WG.changelog = nil
+	if changelogList then glDeleteList(changelogList) end
+	if font then gl.DeleteFont(font) end
 end

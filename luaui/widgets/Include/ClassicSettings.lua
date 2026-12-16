@@ -1,0 +1,449 @@
+-- Build a snapshot when Options opens. Quick and detail pages share fields.
+-- Only changed values are written, and only on Apply. Keep native units in
+-- each field (e.g. actual shadow resolution, not the drop-down row number).
+local get, set = Spring.GetConfigInt, Spring.SetConfigInt
+local getFloat, setFloat = Spring.GetConfigFloat, Spring.SetConfigFloat
+local send = Spring.SendCommands
+local floor, max, abs = math.floor, math.max, math.abs
+
+local profiles = {
+    {"Fast", {shadows=0, msaa=0, decals=false, grounddetail=90, grassdetail=0,
+        particles=5000, water=1, nanobeamamount=4, lighteffects=false, lups=false}},
+    {"Balanced", {shadows=2048, msaa=4, decals=true, grounddetail=140, grassdetail=0,
+        particles=15000, water=3, nanobeamamount=6, lighteffects=true, lups=true}},
+    {"High", {shadows=4096, msaa=8, decals=true, grounddetail=180, grassdetail=5,
+        particles=20000, water=4, nanobeamamount=8, lighteffects=true, lups=true}},
+}
+
+-- Older profiles saved the one-based Water index and decal lifetime.
+local function migrate(profile)
+    if profile.version == 2 then return profile end
+    local out = {}
+    for key, value in pairs(profile) do out[key] = value end
+    if type(out.water) == "number" then out.water = out.water - 1 end
+    if type(out.decals) == "number" then out.decals = out.decals > 0 end
+    if type(out.shadows) == "boolean" then out.shadows = out.shadows and 2048 or 0 end
+    return out
+end
+
+local function indexOf(choices, value)
+    for i, choice in ipairs(choices) do
+        if choice[1] == value then return i end
+    end
+end
+
+local function flag(value)
+    return value and 1 or 0
+end
+
+local function configure(key, command)
+    return function(value)
+        if type(value) == "boolean" then value = flag(value) end
+        set(key, value)
+        if command then send(command .. " " .. value) end
+    end
+end
+
+local function collect(handler, wg, custom)
+    local fields, ordered, tabs = {}, {}, {}
+    local resize = false
+    local function add(id, name, value, apply)
+        local field = {id=id, name=name, value=value, initial=value, apply=apply}
+        fields[id] = field
+        ordered[#ordered + 1] = field
+        return field
+    end
+
+    local function slider(id, name, value, low, high, step, apply, suffix)
+        local field = add(id, name, value, apply)
+        field.min, field.max, field.step, field.suffix = low, high, step, suffix or ""
+        return field
+    end
+
+    local function selectOne(id, name, value, choices, apply)
+        local field = add(id, name, value, apply)
+        if not indexOf(choices, value) then
+            choices[#choices + 1] = {value, "Custom (" .. tostring(value) .. ")"}
+        end
+        field.choices = choices
+        return field
+    end
+
+    local function active(name)
+        return handler.knownWidgets[name] and handler.knownWidgets[name].active or false
+    end
+    local function enable(name, on)
+        if on and not active(name) then
+            handler:EnableWidget(name)
+        elseif not on and active(name) then
+            handler:DisableWidget(name)
+        end
+    end
+    local function toggle(id, name, widgetName)
+        if not handler.knownWidgets[widgetName] then return end
+        local field = add(id, name, active(widgetName), function(on) enable(widgetName, on) end)
+        field.provider = widgetName
+    end
+    local function settings(name)
+        local widget = handler:FindWidget(name)
+        if widget and widget.GetConfigData then return widget:GetConfigData() or {} end
+        return handler.configData[name] or {}
+    end
+
+    -- Display and graphics. Avoid changing monitor position or window size
+    -- when switching modes. Keep custom V-sync intervals until edited.
+    local fullscreen = get("Fullscreen", 1) == 1
+    local borderless = get("WindowBorderless", 0) == 1
+    selectOne("mode", "Display mode", (fullscreen and 1 or 3) + flag(borderless),
+        {{1,"Fullscreen"}, {2,"Borderless fullscreen"}, {3,"Windowed"}, {4,"Borderless window"}},
+        function(mode)
+            set("WindowBorderless", flag(mode % 2 == 0))
+            set("Fullscreen", flag(mode <= 2))
+        end)
+    selectOne("vsync", "V-sync", get("VSync", -1),
+        {{0,"Off"}, {-1,"Adaptive"}, {1,"On"}}, configure("VSync"))
+    local shadowMode = get("Shadows", 2)
+    if not active("Shadow Quality Manager") then
+        local size = get("ShadowMapSize", 2048)
+        local current = shadowMode <= 0 and 0 or (shadowMode == 2 and -size or size)
+        local choices = {{0,"Off"}, {-2048,"Fast (units only)"}, {1024,"Low"}, {2048,"Medium"}, {4096,"High"}, {6144,"Ultra"}}
+        if not indexOf(choices, current) then
+            choices[#choices + 1] = {current, (current < 0 and "Units only " or "Full ") .. size}
+        end
+        selectOne("shadows", shadowMode < 0 and "Shadows (restart)" or "Shadows", current, choices,
+            function(v)
+                local mode = v == 0 and 0 or (v < 0 and 2 or 1)
+                set("Shadows", mode)
+                if v ~= 0 then set("ShadowMapSize", abs(v)) end
+                if shadowMode >= 0 then send("shadows " .. mode .. " " .. (v == 0 and size or abs(v))) end
+            end)
+    end
+    selectOne("msaa", "Anti-aliasing (restart)", get("MSAALevel", 0),
+        {{0,"Off"}, {2,"2x"}, {4,"4x"}, {8,"8x"}, {16,"16x"}}, configure("MSAALevel"))
+    add("decals", "Ground decals", get("GroundDecals", 1) == 1, configure("GroundDecals", "grounddecals"))
+    slider("grounddetail", "Ground detail", get("GroundDetail", 100), 60, 200, 1, configure("GroundDetail", "grounddetail"))
+    slider("grassdetail", "Grass (restart)", get("GrassDetail", 7), 0, 10, 1, configure("GrassDetail"))
+    slider("featuredrawdist", "Feature distance", getFloat("FeatureDrawDistance", 25000), 2500, 25000, 500,
+        function(value)
+            setFloat("FeatureFadeDistance", value * 0.8)
+            setFloat("FeatureDrawDistance", value)
+        end)
+    selectOne("water", "Water", get("Water", 1), {{0,"Basic"}, {1,"Reflective"}, {2,"Dynamic"},
+        {3,"Reflective and refractive"}, {4,"Bump-mapped"}}, configure("Water", "water"))
+    local edgeChoices = {{0, "None"}}
+    if handler.knownWidgets["Map External VR Grid"] then edgeChoices[#edgeChoices + 1] = {1, "Grid"} end
+    if handler.knownWidgets["Map Edge Extension"] then edgeChoices[#edgeChoices + 1] = {2, "Map"} end
+    if #edgeChoices > 1 then
+        selectOne("edges", "Map edges", active("Map External VR Grid") and 1 or (active("Map Edge Extension") and 2 or 0),
+            edgeChoices, function(v)
+                enable("Map External VR Grid", v == 1)
+                enable("Map Edge Extension", v == 2)
+            end)
+    end
+    if wg.darkenmap then
+        slider("darkenmap", "Map darkness", wg.darkenmap.getMapDarkness(), 0, 0.5, 0.01, wg.darkenmap.setMapDarkness)
+        add("darkenmap_darkenfeatures", "Darken features", wg.darkenmap.getDarkenFeatures(), wg.darkenmap.setDarkenFeatures)
+    end
+
+    slider("particles", "Particle limit", get("MaxParticles", 10000), 0, 25000, 500, configure("MaxParticles", "maxparticles"))
+    toggle("lups", "Extra unit effects", "LupsManager")
+    -- Nano spray and particle quality also run in LuaRules. Keep their
+    -- settings available when the optional LuaUI effects manager is off.
+    if fields.lups or wg.Lups then
+        slider("nanobeamamount", "New build beams per frame", get("NanoBeamAmount", 6), 1, 10, 1, configure("NanoBeamAmount"))
+        selectOne("lupseffectlevel", "Particle quality", get("LupsPriority", 3),
+            {{1,"Basic"}, {2,"Low"}, {3,"Standard"}, {4,"High"}, {5,"Ultra"}}, configure("LupsPriority"))
+        selectOne("lupsnanoeffect", "Build effect", get("LupsNanoEffect", 1),
+            {{1,"Laser"}, {2,"Particles"}, {3,"None"}}, configure("LupsNanoEffect"))
+        add("lupsdynamic", "Adaptive particles", get("DynamicLups", 0) == 1, configure("DynamicLups"))
+    end
+
+    -- Child controls are offered only for providers actually running. Read
+    -- their live state each time, not the last LuaUI configuration snapshot.
+    toggle("lighteffects", "Dynamic lights", "Light Effects")
+    if wg.lighteffects then
+        local data = settings("Light Effects")
+        slider("light", "Brightness", data.globalLightMult or 2, 1, 3, 0.1, wg.lighteffects.setGlobalBrightness)
+        slider("radius", "Radius", data.globalRadiusMult or 1, 0.6, 1.4, 0.1, wg.lighteffects.setGlobalRadius)
+        slider("laser", "Laser brightness", data.globalLightMultLaser or 1.5, 0.5, 2, 0.1, wg.lighteffects.setLaserBrightness)
+        slider("laserradius", "Laser radius", data.globalRadiusMultLaser or 1.5, 0.5, 2, 0.1, wg.lighteffects.setLaserRadius)
+    end
+    toggle("snow", "Snow", "Snow")
+    if wg.snow then
+        local data = settings("Snow")
+        add("snowmap", "Snow on this map", wg.snow.getSnowMap(), wg.snow.setSnowMap)
+        add("snowauto", "Reduce snow at low FPS", data.autoReduce ~= false, wg.snow.setAutoReduce)
+        slider("snowamount", "Snow density", data.customParticleMultiplier or 1, 0.2, 2, 0.2, wg.snow.setMultiplier)
+    end
+    toggle("commandsfx", "Command lines", "Commands FX")
+    if active("Commands FX") and wg.commandsfx then
+        slider("commandopacity", "Command line opacity", wg.commandsfx.getOpacity(), 0.3, 1, 0.05, wg.commandsfx.setOpacity)
+    end
+    toggle("mousefx", "Mouse effects", "Mouse FX")
+    toggle("construction", "Construction highlight", "Under construction gfx")
+    if wg.underconstructiongfx then
+        local c = wg.underconstructiongfx
+        slider("highlight", "Highlight opacity", c.getOpacity(), 0.1, 0.5, 0.01, c.setOpacity)
+        add("shader", "Highlight edges", c.getShader(), c.setShader)
+        add("teamcolor", "Use team color", c.getTeamcolor(), c.setTeamcolor)
+    end
+
+    -- These identifiers are shared by the basic and detail views.
+    slider("scale", "Panel size", floor(getFloat("TechaHUDScale", 1) * 100 + 0.5), 90, 105, 5,
+        function(v) setFloat("TechaHUDScale", v / 100) resize = true end, "%")
+    slider("opacity", "Panel opacity", floor(getFloat("TechaHUDOpacity", 0.82) * 100 + 0.5), 60, 100, 1,
+        function(v)
+            setFloat("TechaHUDOpacity", v / 100)
+            if wg.background_opacity_custom then
+                wg.background_opacity_custom[4] = v / 100
+                wg.background_opacity = v / 100
+            end
+            resize = true
+        end, "%")
+    if wg.healthbars then
+        add("bars", "Unit health bars", wg.healthbars.getVisible(), wg.healthbars.setVisible)
+    elseif handler.knownWidgets["HealthBars"] then
+        add("bars", "Unit health bars", false, function(on)
+            if on then
+                enable("HealthBars", true)
+                if wg.healthbars then wg.healthbars.setVisible(true) end
+            end
+        end)
+    end
+    if wg.OtaIcons ~= nil then
+        add("ota", "Old unit icons (OTA)", wg.OtaIcons, function(v) wg.OtaIcons = v end)
+    end
+    slider("icons", "Minimap icons", floor(getFloat("MiniMapUnitSize", 2.5) * 40 + 0.5), 70, 145, 5,
+        function(v)
+            setFloat("MiniMapUnitSize", v / 40)
+            send("minimap unitsize " .. v / 40)
+        end, "%")
+    slider("disticon", "Strategic icon distance", get("UnitIconDist", 200), 0, 700, 10, configure("UnitIconDist", "disticon"))
+    add("colors", "Simple minimap colors", get("SimpleMiniMapColors", 0) == 1, configure("SimpleMiniMapColors", "minimap simplecolors"))
+    toggle("commander", "Commander alerts", "Commander Warning")
+    toggle("dps", "Damage numbers", "Display DPS")
+    toggle("teams", "Team platters", "TeamPlatter")
+    toggle("enemyspotter", "Enemy rings", "EnemySpotter")
+    toggle("pause", "Pause overlay", "Pause Screen")
+
+    -- Use the actual per-type flags. The two switches are shortcuts for all
+    -- three types, including on installations with the widget disabled.
+    local rangeTypes = {{"air","air"}, {"ground","ground"}, {"nuke","anti-nuke"}}
+    local function addRanges(side, label)
+        local buttons = active("Defense Range") and wg.defrange and wg.defrange.enabled or settings("Defense Range").buttons
+        local values = buttons and buttons[side] or {}
+        local any = false
+        for _, pair in ipairs(rangeTypes) do
+            local value = active("Defense Range") and values[pair[1]] == true
+            local f = add(side .. pair[1], label .. " " .. pair[2], value)
+            f.side = side
+            any = any or value
+        end
+        add(side, label .. " ranges", any)
+    end
+    if handler.knownWidgets["Defense Range"] then
+        addRanges("ally", "Allied")
+        addRanges("enemy", "Enemy")
+    end
+
+    slider("master", "Master volume", get("snd_volmaster", 60), 0, 200, 1, configure("snd_volmaster"), "%")
+    slider("battle", "Battle sounds", get("snd_volbattle", 100), 0, 200, 1, configure("snd_volbattle"), "%")
+    slider("replies", "Unit replies", get("snd_volunitreply", 100), 0, 200, 1, configure("snd_volunitreply"), "%")
+    slider("ui", "Interface sounds", get("snd_volui", 100), 0, 200, 1, configure("snd_volui"), "%")
+    toggle("musicplayer", "Music player", "Music Player")
+    if fields.musicplayer then
+        local volume = wg.music_volume or settings("Music Player").music_volume or 0.4
+        slider("music", "Music", floor(volume * 100 + 0.5), 0, 100, 1,
+            function(v)
+                wg.music_volume = v / 100
+                if active("Music Player") then
+                    Spring.SetSoundStreamVolume(wg.music_volume)
+                else
+                    local config = handler.configData
+                    config["Music Player"] = config["Music Player"] or {}
+                    config["Music Player"].music_volume = wg.music_volume
+                end
+            end, "%")
+    end
+    local wheel = getFloat("ScrollWheelSpeed", -25)
+    local function changeWheel()
+        setFloat("ScrollWheelSpeed", fields.speed.value * (fields.reverse.value and -1 or 1))
+    end
+    slider("speed", "Zoom speed", abs(wheel), 1, max(100, abs(wheel)), 1, changeWheel)
+    add("reverse", "Reverse zoom", wheel < 0, changeWheel)
+    local edge = fullscreen and "FullscreenEdgeMove" or "WindowedEdgeMove"
+    add("edge", "Edge scrolling", get(edge, 1) == 1, function(v)
+        set("FullscreenEdgeMove", flag(v))
+        set("WindowedEdgeMove", flag(v))
+    end)
+    add("cursor", "Hardware cursor", get("HardwareCursor", 0) == 1, configure("HardwareCursor", "hardwarecursor"))
+    if active("Cursors") and wg.cursors then
+        local sets = {}
+        for _, name in ipairs(wg.cursors.getcursorsets()) do sets[#sets + 1] = {name, name} end
+        selectOne("cursorstyle", "Cursor style", wg.cursors.getcursor(), sets, wg.cursors.setcursor)
+    end
+    local cameras = {[0]="viewfps", "viewta", "viewspring", "viewrot", "viewfree", "viewov"}
+    selectOne("camera", "Camera mode", Spring.GetCameraState().mode or get("CamMode", 2),
+        {{2,"Spring"}, {1,"Overhead"}, {3,"Rotating overhead"}, {4,"Free"}, {0,"First person"}, {5,"Overview"}},
+        function(value)
+            set("CamMode", value)
+            send(cameras[value])
+        end)
+    toggle("shake", "Camera shake", "CameraShake")
+    if active("Ally Selected Units") and wg.allyselectedunits then
+        add("tracked", "Select tracked player's units", wg.allyselectedunits.getSelectPlayerUnits(), wg.allyselectedunits.setSelectPlayerUnits)
+    end
+
+    toggle("repeat", "Repeat production", "Factory Auto-Repeat")
+    toggle("guard", "Guard factories", "FactoryGuard")
+    toggle("auto", "Auto reclaim and assist", "Auto Reclaim/Heal/Assist-Comless")
+    toggle("queue", "Show build queue", "Show Builder Queue")
+    toggle("area", "Area metal extraction", "Area Mex")
+    toggle("snap", "Snap to metal spots", "Mex Snap")
+    toggle("fighters", "Only fighters patrol", "OnlyFightersPatrol")
+    toggle("passive", "Passive factories", "Passive labs")
+    toggle("reclaim", "Reclaim by unit type", "Specific Unit Reclaimer")
+    toggle("cloak", "Blacklily auto cloak", "unit_blacklily_auto_cloak")
+    toggle("target", "Set target by default", "Set target default")
+    toggle("quit", "Quit after game ends", "Autoquit")
+    if wg.autogroup then
+        add("group", "Group new units immediately", wg.autogroup.getImmediate(), wg.autogroup.setImmediate)
+    end
+
+    -- Ignore unavailable, removed and invalid fields in profiles. The
+    -- recorded Custom entry is the current state, not another preset.
+    local choices = {}
+    local function addProfile(name, profile, isCustom)
+        local values = {}
+        for id, value in pairs(profile) do
+            local f = fields[id]
+            if f and f.graphics and type(value) == type(f.initial) then
+                if f.min then value = math.max(f.min, math.min(f.max, value)) end
+                if not f.choices or indexOf(f.choices, value) then values[id] = value end
+            end
+        end
+        if next(values) then choices[#choices + 1] = {#choices + 1, name, values, isCustom} end
+    end
+    local function tab(name, groups)
+        local pages = {}
+        if type(groups) == "string" then groups = {{name, groups}} end
+        for _, group in ipairs(groups) do
+            local rows = {name=group[1]}
+            for id in group[2]:gmatch("%S+") do
+                local field = fields[id]
+                if field then
+                    rows[#rows + 1] = field
+                    if name == "Graphics" and id ~= "preset" and id ~= "mode" and id ~= "vsync" then
+                        field.graphics = true
+                    end
+                end
+            end
+            if #rows > 0 then pages[#pages + 1] = rows end
+        end
+        if #pages > 0 then tabs[#tabs + 1] = {name=name, pages=pages} end
+    end
+    local preset = add("preset", "Graphics quality", 0)
+    preset.choices = choices
+    tab("Quick", "preset scale speed master bars")
+    tab("Graphics", {
+        {"Display", "preset mode vsync shadows msaa decals grounddetail grassdetail featuredrawdist water edges"},
+        {"Particles & lighting", "particles lups lupseffectlevel lupsdynamic nanobeamamount lupsnanoeffect " ..
+            "lighteffects light radius laser laserradius"},
+        {"Map & effects", "darkenmap darkenmap_darkenfeatures snow snowmap snowauto snowamount " ..
+            "commandsfx commandopacity mousefx construction highlight shader teamcolor"},
+    })
+    tab("Interface", {
+        {"Panels & icons", "scale ota opacity icons disticon colors bars commander pause dps"},
+        {"Overlays & ranges", "teams enemyspotter ally allyair allyground allynuke enemy enemyair enemyground enemynuke"},
+    })
+    tab("Sound", "master battle replies ui musicplayer music")
+    tab("Control", "camera speed reverse edge shake cursor cursorstyle tracked")
+    tab("Game", "repeat guard auto queue area snap fighters passive reclaim cloak target group quit")
+    for _, pair in ipairs(profiles) do addProfile(pair[1], pair[2]) end
+    local names = {}
+    for name in pairs(custom) do names[#names + 1] = name end
+    table.sort(names)
+    for _, name in ipairs(names) do addProfile(name, migrate(custom[name]), true) end
+
+    local function detectProfile()
+        for i, choice in ipairs(choices) do
+            local match = not choice.removed
+            for key, value in pairs(choice[3]) do
+                if fields[key].value ~= value then match = false break end
+            end
+            if match then return i end
+        end
+        return 0
+    end
+    preset.value = detectProfile()
+    local function edit(f, value)
+        f.value = value
+        if f == preset then
+            for id, v in pairs(choices[value][3]) do fields[id].value = v end
+        elseif f.graphics then
+            preset.value = detectProfile()
+        elseif f.id == "ally" or f.id == "enemy" then
+            for _, pair in ipairs(rangeTypes) do fields[f.id .. pair[1]].value = value end
+        elseif f.side then
+            local side = f.side
+            fields[side].value = fields[side.."air"].value or fields[side.."ground"].value or fields[side.."nuke"].value
+        end
+    end
+
+    local function applyRanges()
+        if not fields.ally then return end
+        local changed = false
+        for _, side in ipairs({"ally", "enemy"}) do
+            for _, pair in ipairs(rangeTypes) do
+                local f = fields[side .. pair[1]]
+                if f.value ~= f.initial then changed = true end
+            end
+        end
+        if not changed then return end
+        local on = fields.ally.value or fields.enemy.value
+        if on then enable("Defense Range", true) end
+        if wg.defrange then
+            for _, side in ipairs({"ally", "enemy"}) do
+                for _, pair in ipairs(rangeTypes) do
+                    wg.defrange.enabled[side][pair[1]] = fields[side .. pair[1]].value
+                end
+            end
+        end
+        if not on then enable("Defense Range", false) end
+    end
+
+    local function apply()
+        for _, choice in ipairs(choices) do
+            if choice.removed then custom[choice[2]] = nil end
+        end
+        -- Save child controls before shutting down their providers.
+        local disable = {}
+        for _, f in ipairs(ordered) do
+            if f.apply and f.initial ~= f.value then
+                if f.provider and not f.value then
+                    disable[#disable + 1] = f
+                else
+                    f.apply(f.value)
+                end
+            end
+        end
+        for _, f in ipairs(disable) do f.apply(false) end
+        applyRanges()
+        if resize then handler:ViewResize(Spring.GetViewGeometry()) end
+    end
+    local function save(name)
+        for _, choice in ipairs(choices) do
+            if choice[2] == name then return false end
+        end
+        local data = {version=2}
+        for _, f in ipairs(ordered) do
+            if f.graphics then data[f.id] = f.value end
+        end
+        custom[name] = data
+        addProfile(name, data, true)
+        return true
+    end
+    return {tabs=tabs, edit=edit, apply=apply, save=save, detectProfile=detectProfile}
+end
+
+return collect

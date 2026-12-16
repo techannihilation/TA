@@ -69,10 +69,11 @@ env.gadget:AllowFeatureBuildStep(7, 0, 9, 1, -0.01)
 assert(math.abs(updated - 0.7045) < 1e-8, "enabled reclaim calculation")
 
 -- The first selection can include pictures that have never been rendered.
-local selection, warmed, drawn = {}, {}, {}
+local selection, warmed, drawn, pictures = {}, {}, {}, 0
 local recording = false
 local function noop() end
 local gl = setmetatable({
+    GetTextWidth = function(s) return #s * 0.5 end,
     TextureInfo = function(name)
         assert(not recording, "picture first loaded while recording a display list")
         warmed[name] = true
@@ -82,6 +83,12 @@ local gl = setmetatable({
             assert(warmed[name], "uninitialized picture " .. name)
             drawn[#drawn + 1] = name
         end
+        return true
+    end,
+    TexRect = function(x, y, right, top)
+        -- 57 pixel cells previously had a six pixel frame on each side.
+        assert(math.abs(right - x - 53.4) < 0.001 and math.abs(top - y - 53.4) < 0.001)
+        pictures = pictures + 1
     end,
     CreateList = function(draw)
         recording = true
@@ -91,10 +98,11 @@ local gl = setmetatable({
     end,
 }, {__index = function() return noop end})
 local widget = {}
-loadIn("luaui/widgets/gui_selected_units_buttons.lua", {
+local selectionEnv = {
     widget = widget, gl = gl, GL = {}, WG = {}, include = noop, LUAUI_DIRNAME = "LuaUI/",
     widgetHandler = {GetViewSizes = function() return 1440, 900 end},
     Spring = {
+        GetConfigFloat = function(_, default) return default end,
         GetSelectedUnitsCount = function() return #selection end,
         GetSelectedUnitsCounts = function()
             local counts, n = {}, 0
@@ -105,15 +113,21 @@ loadIn("luaui/widgets/gui_selected_units_buttons.lua", {
             return counts, n
         end,
     },
-})
+}
+selectionEnv.VFS = {Include = function(path)
+    assert(path == "LuaUI/Widgets/Include/Classic.lua")
+    return loadIn("luaui/widgets/Include/Classic.lua", selectionEnv)
+end}
+loadIn("luaui/widgets/gui_selected_units_buttons.lua", selectionEnv)
 widget:Initialize()
 widget:DrawScreen()
 assert(next(warmed) == nil, "unnecessary startup pictures")
 selection = {42, 3, 42}
-widget:CommandsChanged()
+widget:SelectionChanged()
 widget:Update(0.1)
-assert(table.concat(drawn, ",") == "#3,#42", "one button per selected type")
+assert(pictures == 2 and table.concat(drawn, ",") == "#3,#42", "one button per selected type")
+assert(widget:IsAbove(720, 10), "missing selection hit target")
 selection = {}
-widget:CommandsChanged()
+widget:SelectionChanged()
 assert(not widget:IsAbove(720, 10), "stale buttons after deselection")
 print("Loading regression checks passed")

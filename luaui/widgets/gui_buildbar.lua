@@ -30,6 +30,10 @@ OrangeStr  = "\255\255\190\128"
 --  vars
 --
 
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local unitIcon = ui.Icon
+local oldIcons = WG.OtaIcons
+
 -- saved values
 local bar_side         = 1     --left:0,top:2,right:1,bottom:3
 local bar_horizontal   = false --(not saved) if sides==top v bottom -> horizontal:=true  else-> horizontal:=false
@@ -112,7 +116,7 @@ end
 -------------------------------------------------------------------------------
 local iconSizeX  = 70
 local iconSizeY  = math.floor(iconSizeX * 0.92)
-local iconImgMult= 0.66
+local iconImgMult = 1 - (1 - 0.66) * ui.iconFrame
 local repIcoSize = math.floor(iconSizeY*0.6)   --repeat iconsize
 local fontSize   = iconSizeY * 0.31
 local borderSize = 1.5
@@ -170,8 +174,6 @@ local glText      = gl.Text
 local glRect      = gl.Rect
 local glShape     = gl.Shape
 local glColor     = gl.Color
-local glTexture   = gl.Texture
-local glTexRect   = gl.TexRect
 local glLineWidth = gl.LineWidth
 local tan         = math.tan
 
@@ -319,10 +321,8 @@ local function DrawTexRect(rect, texture, color)
   else
     glColor(1,1,1,1)
   end
-  glTexture(texture)
-  glTexRect(rect[1],rect[4],rect[3],rect[2])
+  ui.IconRect(texture, rect[1], rect[4], rect[3], rect[2])
   glColor(1,1,1,1)
-  glTexture(false)
 end
 
 local function DrawBuildProgress(left,top,right,bottom, progress, color)
@@ -400,11 +400,11 @@ local function DrawButton(rect, unitDefID, options, iconResize, isFac)
     else
       DrawRect(rect, { 1, 1, 1, 0.5 })  -- pressed
     end
-    hoverPadding = -iconSizeX/20
+    hoverPadding = -iconSizeX*ui.iconFrame/20
     iconAlpha = 1
   elseif (options.hovered) then
     --DrawRect(rect, { 1, 1, 1, 0.45})  -- hover
-    hoverPadding = -iconSizeX/15
+    hoverPadding = -iconSizeX*ui.iconFrame/15
     iconAlpha = 1
   end
 
@@ -416,10 +416,8 @@ local function DrawButton(rect, unitDefID, options, iconResize, isFac)
     local yPad = (iconSizeY*(1-iconImgMult)) / 3.3
     local xPad = (iconSizeX*(1-iconImgMult)) / 3.3
     imgRect = {imgRect[1]+xPad, imgRect[2]-yPad, imgRect[3]-xPad, imgRect[4]+yPad}
-  	DrawTexRect(imgRect, '#'..unitDefID,{1,1,1,iconAlpha})
-	else
-  	DrawTexRect(imgRect, '#'..unitDefID,{1,1,1,iconAlpha})
   end
+  DrawTexRect(imgRect, unitIcon(unitDefID), {1,1,1,iconAlpha})
 
   -- loop status?
   if options['repeat'] then
@@ -469,7 +467,8 @@ function widget:Update(dt)
 
   sec = sec + dt
   local doupdate = false
-  if sec > 0.5 then
+  if sec > 0.5 or oldIcons ~= WG.OtaIcons then
+    oldIcons = WG.OtaIcons
     doupdate = true
   end
   if factoriesArea ~= nil then
@@ -539,7 +538,7 @@ function widget:Update(dt)
           --DrawButton(fac_rec,unitDefID,options, iconResize, true)
 
       -- Upload the factory or production picture before recording its display list.
-      gl.TextureInfo('#' .. unitDefID)
+      gl.TextureInfo(unitIcon(unitDefID))
       dlists[#dlists+1] = gl.CreateList(DrawButton,fac_rec,unitDefID,options, iconResize, true)
       if factoriesArea == nil then
         factoriesArea = {fac_rec[1],fac_rec[2],fac_rec[3],fac_rec[4]}
@@ -636,7 +635,7 @@ function widget:DrawScreen()
 
 					  local yPad = (iconSizeY*(1-iconImgMult)) / 2
 					  local xPad = (iconSizeX*(1-iconImgMult)) / 2
-            DrawTexRect({bopt_rec[1]+xPad,bopt_rec[2]-yPad,bopt_rec[3]-xPad,bopt_rec[4]+yPad},"#"..unitBuildDefID,{1,1,1,0.5})
+            DrawTexRect({bopt_rec[1]+xPad,bopt_rec[2]-yPad,bopt_rec[3]-xPad,bopt_rec[4]+yPad},unitIcon(unitBuildDefID),{1,1,1,0.5})
             if (count>1) then
               glColor(1,1,1,0.66)
               glText( count ,bopt_rec[1]+((bopt_rec[3]-bopt_rec[1])*0.22),bopt_rec[4]-((bopt_rec[4]-bopt_rec[2])*0.22),fontSize,"")

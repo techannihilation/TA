@@ -681,68 +681,29 @@ end
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
-local function SafeWrapFuncNoGL(func, funcName)
-  local wh = widgetHandler
+-- Forward pcall results directly. Packing and removing the first result used
+-- to allocate a table on every widget call and lost trailing nil results.
+local function finishCall(w, funcName, restoreGL, ok, ...)
+  if restoreGL then glPopAttrib() end
+  if ok then return ... end
 
-  return function(w, ...)
-
-    local r = { pcall(func, w, ...) }
-
-    if (r[1]) then
-      table.remove(r, 1)
-      return unpack(r)
-    else
-      if (funcName ~= 'Shutdown') then
-        widgetHandler:RemoveWidget(w)
-      else
-        Spring.Log(section, LOG.ERROR, 'Error in Shutdown()')
-      end
-      local name = w.whInfo.name
-      Spring.Log(section, LOG.ERROR, r[1])
-      Spring.Log(section, LOG.ERROR, 'Error in ' .. funcName ..'(): ' .. tostring(r[2]))
-      Spring.Log(section, LOG.ERROR, 'Removed widget: ' .. name)
-      return nil
-    end
+  local err = ...
+  if funcName ~= 'Shutdown' then
+    widgetHandler:RemoveWidget(w)
+  else
+    Spring.Log(section, LOG.ERROR, 'Error in Shutdown()')
   end
-end
-
-
-local function SafeWrapFuncGL(func, funcName)
-  local wh = widgetHandler
-
-  return function(w, ...)
-
-    glPushAttrib(GL.ALL_ATTRIB_BITS)
-    local r = { pcall(func, w, ...) }
-    glPopAttrib()
-
-    if (r[1]) then
-      table.remove(r, 1)
-      return unpack(r)
-    else
-      if (funcName ~= 'Shutdown') then
-        widgetHandler:RemoveWidget(w)
-      else
-        Spring.Log(section, LOG.ERROR, 'Error in Shutdown()')
-      end
-      local name = w.whInfo.name
-      Spring.Log(section, LOG.ERROR, 'Error in ' .. funcName ..'(): ' .. tostring(r[2]))
-      Spring.Log(section, LOG.ERROR, 'Removed widget: ' .. name)
-      return nil
-    end
-  end
+  Spring.Log(section, LOG.ERROR, 'Error in ' .. funcName .. '(): ' .. tostring(err))
+  Spring.Log(section, LOG.ERROR, 'Removed widget: ' .. w.whInfo.name)
+  return nil
 end
 
 
 local function SafeWrapFunc(func, funcName)
-  if (not SAFEDRAW) then
-    return SafeWrapFuncNoGL(func, funcName)
-  else
-    if (string.sub(funcName, 1, 4) ~= 'Draw') then
-      return SafeWrapFuncNoGL(func, funcName)
-    else
-      return SafeWrapFuncGL(func, funcName)
-    end
+  local protectGL = SAFEDRAW and string.sub(funcName, 1, 4) == 'Draw'
+  return function(w, ...)
+    if protectGL then glPushAttrib(GL.ALL_ATTRIB_BITS) end
+    return finishCall(w, funcName, protectGL, pcall(func, w, ...))
   end
 end
 

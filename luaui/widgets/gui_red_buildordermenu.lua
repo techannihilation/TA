@@ -1,814 +1,575 @@
 function widget:GetInfo()
 	return {
-	version   = "8",
-	name      = "Red Build/Order Menu",
-	desc      = "Requires Red UI Framework",
-	author    = "Regret",
-	date      = "August 9, 2009", --last change September 10,2009
-	license   = "GNU GPL, v2 or later",
-	layer     = 0,
-	enabled   = true, --enabled by default
-	handler   = true, --can use widgetHandler:x()
+		version = "9",
+		name = "Red Build/Order Menu",
+		desc = "Classic command and construction panel",
+		author = "Regret, TechA contributors",
+		license = "GNU GPL, v2 or later",
+		layer = 0,
+		enabled = true,
+		handler = true, -- dispatch custom LuaUI orders from the engine layout callback
 	}
 end
-local NeededFrameworkVersion = 8
-local CanvasX,CanvasY = 1272,734 --resolution in which the widget was made (for 1:1 size)
---1272,734 == 1280,768 windowed
 
-local SpSetActiveCommand = Spring.SetActiveCommand
-local SpForceLayoutUpdate = Spring.ForceLayoutUpdate
-local SpGetCmdDescIndex = Spring.GetCmdDescIndex
-local SpGetModKeyState = Spring.GetModKeyState
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local floor, ceil, min, max = math.floor, math.ceil, math.min, math.max
+local glColor, glRect = gl.Color, gl.Rect
+local COLUMNS = 5
+local WIDTH, MARGIN, GAP = 194, 4, 2
+local TOP, BOTTOM = 128, 80
+local MORPH, STOP_MORPH, MAX_MORPH = 31410, 32410, 250
+local orders = {capacity = 20, page = 1, commands = {}}
+local builds = {capacity = 30, page = 1, commands = {}}
+local screenW, screenH, scale
+local left, top, width, height = 0, 0, 0, 0
+local offsetX, offsetY = 0, 0
+local dragX, dragY
+local cells, byID = {}, {}
+local pending, dirty = true, true
+local deck, previous = {}, {}
+local hovered
+local oldUnitpics = false
+local inactive = {0.58, 0.62, 0.64, 1}
+local yellow = {1, 0.80, 0.39, 1}
+local attack = {1, 0.79, 0.64, 1}
+local idleText = "Middle-drag to move the command panel"
 
-local cbackground, cborder, cbuttonbackground = include("Configs/ui_config.lua")
+local function round(x)
+	return floor(x + 0.5)
+end
 
-local buttonTexture	= LUAUI_DIRNAME.."Images/button.png"
-local oldUnitpicsDir = LUAUI_DIRNAME.."Images/oldunitpics/"
-local CMD_MORPH = 31410
-local CMD_MORPH_STOP = 32410
-local CMD_STOCKPILE = CMD.STOCKPILE
-local MAX_MORPH = 250
-
-local textureColorDisabled = {0.45,0.45,0.45,0.98}
-local textureColorOrderButton = {1,1,1,0.95}
-local textureColorOrderIcon = {1,1,1,0.99}
-local textureColorBuild = {1,1,1,0.98}
-local stateColorRed = {0.8,0,0,1}
-local stateColorYellow = {0.8,0.8,0,1}
-local stateColorGreen = {0,0.8,0,1}
-local stateColorGray = {0.8,0.8,0.8,1}
-
-local oldUnitpics = true
-local OtaIconExist = {}
-
-for i=1,#UnitDefs do
-	if VFS.FileExists(oldUnitpicsDir..UnitDefs[i].name..'.png') then
-		OtaIconExist[i] = oldUnitpicsDir..UnitDefs[i].name..'.png'
-		--Spring.Echo("Icon Path ",oldUnitpicsDir..UnitDefs[i].name..'.png')
+-- Some engine-added action parameters are @@-prefixed strings.
+local function stripPrefix(value)
+	if type(value) == "string" and value:sub(1, 2) == "@@" then
+		return value:sub(3)
 	end
+	return value
 end
 
-local function convertToNumber(input)
-    if type(input) == "number" then
-        return input
-    end
-    if type(input) == "string" and input:sub(1, 2) == "@@" then
-        local number = tonumber(input:sub(3))
-        if number then
-            return number
-        end
-    end
-    return tonumber(input)
+local function isMorph(id)
+	return id >= MORPH and id <= MORPH + MAX_MORPH
 end
 
-local function stripCommandActionPrefix(input)
-	if type(input) == "string" and input:sub(1, 2) == "@@" then
-		return input:sub(3), true
+local function isMorphStop(id)
+	return id >= STOP_MORPH and id <= STOP_MORPH + MAX_MORPH
+end
+
+-- Keep engine build order and state buttons first, then the remaining orders.
+-- The hidden IDs are the duplicate load command, self-destruct and special waits.
+local hidden = {[76]=true, [65]=true, [9]=true, [8]=true, [7]=true, [6]=true}
+local terraform = {[39734]=true, [39735]=true, [39736]=true, [39738]=true, [39739]=true}
+local function readCommands()
+	local build, modes, actions = {}, {}, {}
+	local areaMex, firstTerraform
+	local morphCount = 0
+	for _, cmd in ipairs(Spring.GetActiveCmdDescs() or {}) do
+		local kind, action, id = cmd.type, cmd.action, cmd.id
+		if action and not hidden[id] and kind ~= 21 and kind ~= 18 and kind ~= 17 then
+			if kind == 20 or action:sub(1, 10) == "buildunit_" then
+				build[#build+1] = cmd
+			elseif kind == 5 then
+				modes[#modes+1] = cmd
+			else
+				actions[#actions+1] = cmd
+				if isMorph(id) then morphCount = morphCount + 1 end
+				if id == 10100 then areaMex = #actions end
+				if terraform[id] and not firstTerraform then firstTerraform = #actions end
+			end
+		end
 	end
-	return input, false
-end
-
-local function isMorphCommand(cmdID)
-	return (cmdID >= CMD_MORPH and cmdID <= CMD_MORPH + MAX_MORPH)
-		or (cmdID >= CMD_MORPH_STOP and cmdID <= CMD_MORPH_STOP + MAX_MORPH)
-end
-
-local function shouldShowTexturedCommandCaption(cmdID)
-	return cmdID == CMD_STOCKPILE or isMorphCommand(cmdID)
-end
-
---todo: build categories (eco | labs | defences | etc) basically sublists of buildcmds (maybe for regular orders too)
-
-local Config = {
-	buildmenu = {
-		px = 0,py = CanvasY -(12*6+5*2) -(35*8+0*7+5*2) -5, --default start position
-		
-		isx = 45,isy = 40, --icon size
-		ix = 5,iy = 6, --icons x/y
-		ispreadx=0,ispready=0, --space between icons
-		
-		margin = 0, --distance from background border
-		
-		fadetime = 0.15, --fade effect time, in seconds
-		
-		ctext = {1,1,1,1}, --color {r,g,b,alpha}
-		cbackground = cbackground,
-		cborder = cborder,
-		cbuttonbackground = cbuttonbackground,
-		
-		dragbutton = {2}, --middle mouse button
-		tooltip = {
-			background = "Hold \255\255\255\1middle mouse button\255\255\255\255 to drag the buildmenu around.",
-		},
-	},
-	
-	ordermenu = {
-		px = 0,py = CanvasY -(12*6+5*2) -(35*8+0*7+5*2) -5 -(35*5+0*4+5*2) -5,
-		
-		isx = 45,isy = 33,
-		ix = 5,iy = 4,
-		
-		ispreadx=0,ispready=0,
-		
-		margin = 0,
-		
-		fadetime = 0.15,
-		
-		ctext = {1,1,1,1},
-		cbackground = cbackground,
-		cborder = cborder,
-		cbuttonbackground = cbuttonbackground,
-		
-		dragbutton = {2}, --middle mouse button
-		tooltip = {
-			background = "Hold \255\255\255\1middle mouse button\255\255\255\255 to drag the ordermenu around.",
-		},
-	},
-}
-
-local guishaderEnabled = WG['guishader_api'] or false
-
-local sGetSelectedUnitsCount = Spring.GetSelectedUnitsCount
-local sGetActiveCommand = Spring.GetActiveCommand
-local sGetActiveCmdDescs = Spring.GetActiveCmdDescs
-local ssub = string.sub
-local mfloor = math.floor
-
-local SelectedUnitsCount = 0
-local currentActiveCommandName = nil
-local emptyCommands = {}
-local UpdateGrid
-
-local function ActivateCommandLeft(mx,my,self)
-	local cmdID = self.cmdID
-	if (not cmdID) then return end
-	local cmdIndex = SpGetCmdDescIndex(cmdID)
-	if (cmdIndex) then
-		SpSetActiveCommand(cmdIndex,1,true,false,SpGetModKeyState())
+	if orders.multiMorph ~= (morphCount > 1) then
+		orders.multiMorph = morphCount > 1
+		dirty = true
 	end
+	if areaMex and firstTerraform and areaMex > firstTerraform then
+		table.insert(actions, firstTerraform, table.remove(actions, areaMex))
+	end
+	for i = 1, #actions do modes[#modes+1] = actions[i] end
+	return build, modes
 end
 
-local function ActivateCommandRight(mx,my,self)
-	local cmdID = self.cmdID
-	if (not cmdID) then return end
-	local cmdIndex = SpGetCmdDescIndex(cmdID)
-	if (cmdIndex) then
-		SpSetActiveCommand(cmdIndex,3,false,true,SpGetModKeyState())
+-- Layout can be requested repeatedly for an unchanged selection. Compare only
+-- what is painted. Keep the latest full descriptors for tooltips and paging.
+local function sameFace(a, b)
+	if a.id ~= b.id or a.type ~= b.type or a.disabled ~= b.disabled
+		or a.texture ~= b.texture or a.name ~= b.name then return false end
+	local p, q = a.params, b.params
+	if not p or not q then return p == q end
+	if p[1] ~= q[1] or #p ~= #q then return false end
+	if a.type == 5 then
+		local state = tonumber(stripPrefix(p[1]))
+		if state then return p[state+2] == q[state+2] end
 	end
-end
-
-local function PreviousPage(mx,my,self)
-	local g = self.grid
-	if (not g) then return end
-	g.page = g.page - 1
-	if (g.page < 1) then
-		g.page = g.pagecount
-	end
-	UpdateGrid(g,g.currentcmds,g.currentordertype)
-end
-
-local function NextPage(mx,my,self)
-	local g = self.grid
-	if (not g) then return end
-	g.page = g.page + 1
-	if (g.page > g.pagecount) then
-		g.page = 1
-	end
-	UpdateGrid(g,g.currentcmds,g.currentordertype)
-end
-
-local function IncludeRedUIFrameworkFunctions()
-	New = WG.Red.New(widget)
-	Copy = WG.Red.Copytable
-	SetTooltip = WG.Red.SetTooltip
-	GetSetTooltip = WG.Red.GetSetTooltip
-	Screen = WG.Red.Screen
-	GetWidgetObjects = WG.Red.GetWidgetObjects
-end
-
-local function RedUIchecks()
-	local color = "\255\255\255\1"
-	local passed = true
-	if (type(WG.Red)~="table") then
-		Spring.Echo(color..widget:GetInfo().name.." requires Red UI Framework.")
-		passed = false
-	elseif (type(WG.Red.Screen)~="table") then
-		Spring.Echo(color..widget:GetInfo().name..">> strange error.")
-		passed = false
-	elseif (WG.Red.Version < NeededFrameworkVersion) then
-		Spring.Echo(color..widget:GetInfo().name..">> update your Red UI Framework.")
-		passed = false
-	end
-	if (not passed) then
-		widgetHandler:ToggleWidget(widget:GetInfo().name)
-		return false
-	end
-	IncludeRedUIFrameworkFunctions()
 	return true
 end
 
-local function AutoResizeObjects() --autoresize v2
-	if (LastAutoResizeX==nil) then
-		LastAutoResizeX = CanvasX
-		LastAutoResizeY = CanvasY
+local function samePage(grid, old)
+	if not old or #old ~= #grid.commands then return false end
+	for i = grid.offset+1, grid.offset+grid.count do
+		if not sameFace(old[i], grid.commands[i]) then return false end
 	end
-	local lx,ly = LastAutoResizeX,LastAutoResizeY
-	local vsx,vsy = Screen.vsx,Screen.vsy
-	if ((lx ~= vsx) or (ly ~= vsy)) then
-		local objects = GetWidgetObjects(widget)
-		local scale = vsy/ly
-		for i=1,#objects do
-			local o = objects[i]
-			local adjust = 0
-			if ((o.movableslaves) and (#o.movableslaves > 0)) then
-				adjust = (o.px*scale+o.sx*scale)-vsx
-				if (((o.px+o.sx)-lx) == 0) then
-					o._moveduetoresize = true
-				end
+	return true
+end
+
+local function updatePage(grid, commands)
+	local old = grid.commands
+	grid.commands = commands
+	grid.pages = max(1, ceil(#commands / grid.capacity))
+	if grid.page > grid.pages then grid.page = 1 end
+	grid.offset = (grid.page - 1) * grid.capacity
+	grid.count = min(#commands - grid.offset, grid.capacity)
+	-- Keep the arrows and the build palette in place on short order pages.
+	grid.rows = ceil(min(#commands, grid.capacity) / COLUMNS)
+	grid.showPager = grid.pages > 1 or (grid == builds and orders.pages == 1 and grid.count > 0)
+	dirty = dirty or not samePage(grid, old)
+end
+
+local function positionDeck()
+	left = max(0, min(screenW - width, round(offsetX * scale)))
+	top = min(screenH, max(height, screenH - round((TOP + offsetY) * scale)))
+end
+
+-- Cells share one set of bounds for drawing, hit testing and highlighting.
+-- Coordinates are relative to the deck's top left, with positive Y upwards.
+local function addCell(grid, index, x1, y1, x2, y2, pageDelta)
+	local cell = {
+		grid = grid, index = index, pageDelta = pageDelta,
+		x1 = round(x1), y1 = round(y1), x2 = round(x2), y2 = round(y2),
+	}
+	cells[#cells+1] = cell
+	if index then byID[grid.commands[index].id] = cell end
+end
+
+local function placePager(grid, y)
+	grid.pagerY = round(y - 11 * scale)
+	local bottom = y - 22 * scale
+	if grid.pages > 1 then
+		addCell(grid, nil, 0, bottom, width/3, y, -1)
+		addCell(grid, nil, width*2/3, bottom, width, y, 1)
+	end
+	return bottom
+end
+
+local function placeRows(grid, y, rowHeight)
+	local step = (WIDTH - 2*MARGIN + GAP) / COLUMNS
+	-- Keep the pitch and command buttons unchanged. Share the freed gutter
+	-- equally between adjacent portraits, including their hit targets.
+	local extra = grid == builds and GAP * (1 - ui.iconFrame) * scale / 2 or 0
+	for i = 1, grid.count do
+		local x = (MARGIN + (i-1) % COLUMNS * step) * scale
+		local rowTop = y - floor((i-1) / COLUMNS) * rowHeight * scale
+		-- Never expand the first row into the pager above it.
+		local extraTop = i > COLUMNS and extra or 0
+		addCell(grid, grid.offset+i, x-extra, rowTop-(rowHeight-GAP)*scale-extra,
+			x+(step-GAP)*scale+extra, rowTop+extraTop)
+	end
+	return y - grid.rows * rowHeight * scale
+end
+
+local function layoutDeck()
+	cells, byID = {}, {}
+	hovered = nil
+	width = round(WIDTH * scale)
+	local y = -MARGIN * scale
+	if orders.count > 0 then
+		y = placeRows(orders, y, 30)
+		if orders.showPager then y = placePager(orders, y) end
+	end
+	if builds.count > 0 then
+		if builds.showPager then y = placePager(builds, y) end
+		-- Preserve six-row menus for large build trees, including at 105% UI.
+		local available = screenH / scale - TOP - BOTTOM - MARGIN + y / scale
+		y = placeRows(builds, y, min(36, available / builds.rows))
+	end
+	height = #cells > 0 and round(MARGIN * scale - y) or 0
+	positionDeck()
+end
+
+local function changePage(grid, delta)
+	if grid.pages <= 1 then return end
+	grid.page = (grid.page - 1 + delta) % grid.pages + 1
+	dirty = true
+	updatePage(grid, grid.commands)
+	layoutDeck()
+end
+
+local function refreshScale()
+	local w, h = widgetHandler:GetViewSizes()
+	local s = ui.Scale(w, h)
+	if w == screenW and h == screenH and s == scale then return end
+	screenW, screenH, scale = w, h, s
+	dirty = true
+	if orders.count then layoutDeck() end
+end
+
+-- Recoil uploads #unitDef and named textures lazily. Resolve only the visible
+-- page outside gl.CreateList, or a first-time upload may record a white quad.
+local prepared = {}
+local function prepareTextures()
+	for i = 1, #cells do
+		local cell = cells[i]
+		if cell.index then
+			local cmd = cell.grid.commands[cell.index]
+			local texture
+			if cell.grid == builds then
+				if UnitDefs[-cmd.id] then texture = ui.Icon(-cmd.id) end
+			elseif cmd.type ~= 5 and cmd.texture ~= "" and cmd.id ~= CMD.STOCKPILE
+				and not isMorphStop(cmd.id) and (orders.multiMorph or not isMorph(cmd.id)) then
+				texture = cmd.texture
 			end
-			if (o.px) then o.px = o.px * scale end
-			if (o.py) then o.py = o.py * scale end
-			if (o.sx) then o.sx = o.sx * scale end
-			if (o.sy) then o.sy = o.sy * scale end
-			if (o.fontsize) then o.fontsize = o.fontsize * scale end
-			if (o.maxfontsize) then o.maxfontsize = o.maxfontsize * scale end
-			if (adjust > 0) then
-				o._moveduetoresize = true
-				o.px = o.px - adjust
-				for j=1,#o.movableslaves do
-					local s = o.movableslaves[j]
-					s.px = s.px - adjust/scale
-				end
-			elseif ((adjust < 0) and o._moveduetoresize) then
-				o._moveduetoresize = nil
-				o.px = o.px - adjust
-				for j=1,#o.movableslaves do
-					local s = o.movableslaves[j]
-					s.px = s.px - adjust/scale
-				end
+			if texture and not prepared[texture] then
+				prepared[texture] = gl.Texture(texture)
 			end
+			cell.texture = prepared[texture] and texture
 		end
-		LastAutoResizeX,LastAutoResizeY = vsx,vsy
+	end
+	gl.Texture(false)
+end
+
+local function picture(texture, x, y, size, disabled)
+	local shade = disabled and 0.45 or 1
+	glColor(shade, shade, shade, 1)
+	if texture and gl.Texture(texture) then
+		gl.TexRect(x - size/2, y - size/2, x + size/2, y + size/2)
+		gl.Texture(false)
 	end
 end
 
-WG.hoverID = nil
-    local function CreateGrid(r)
-	local background = {"rectangle",
-		px=r.px,py=r.py,
-		sx=r.isx*r.ix+r.ispreadx*(r.ix-1) +r.margin*2,
-		sy=r.isy*(r.iy+1)+r.ispready*(r.iy) +r.margin*2,
-		color=r.cbackground,
-		border=r.cborder,
-		movable=r.dragbutton,
-		movableslaves={},
-		obeyscreenedge = true,
-		overrideclick = {1,2},
-		
-		effects = {
-			fadein_at_activation = r.fadetime,
-			fadeout_at_deactivation = r.fadetime,
-		},
-	}
-	
-	local selecthighlight = {"rectangle",
-		px=0,py=0,
-		sx=r.isx,sy=r.isy,
-		
-		color={1,0,0,0.3},
-		border={1.0,0,0,15},
-		
-		active=false,
-		onupdate=function(self)
-		self.active = false
-		end,
-	}
-	
-	local mouseoverhighlight = Copy(selecthighlight,true)
-	mouseoverhighlight.color={1,1,1,0.3}
-	mouseoverhighlight.border={1,1,1,0.15}
-	
-	local heldhighlight = Copy(selecthighlight,true)
-	heldhighlight.color={1,1,0,0.3}
-	heldhighlight.border={1,1,0,0.15}
-	
-	local icon = {"rectangle",
-		px=0,py=0,
-		sx=r.isx,sy=r.isy,
-		
-		options="n", --disable colorcodes
-		captioncolor=r.ctext,
-		
-		overridecursor = true,
-		overrideclick = {3},
-		mouseclick = {
-			{1,ActivateCommandLeft},
-			{3,ActivateCommandRight},
-		},
-		
-		mouseheld={
-			{1,function(mx,my,self)
-				heldhighlight.px = self.px
-				heldhighlight.py = self.py
-				heldhighlight.active = nil
-			end},
-		},
-		mouseover=function(mx,my,self)
-			if self.cmdID then
-				WG.hoverID = self.cmdID
-				--Spring.Echo(WG.hoverID,self.cmdname)
-			end
-			mouseoverhighlight.px = self.px
-			mouseoverhighlight.py = self.py
-			mouseoverhighlight.active = nil
-			SetTooltip(self.tooltip)
-		end,
-		
-		onupdate=function(self)
-			if ((currentActiveCommandName ~= nil) and (self.cmdname == currentActiveCommandName)) then
-				selecthighlight.px = self.px
-				selecthighlight.py = self.py
-				selecthighlight.active = nil
-			end
-		end,
-		
-		effects = background.effects,
-		
-		active=false,
-	}
-	New(background)
-	
-	local backward = New(Copy(icon,true))
-	backward.caption = "  <--  " --should be replaced with a shiny texture
-	local forward = New(Copy(icon,true))
-	forward.caption = "  -->  "
-	
-	local indicator = New({"rectangle",
-		px=0,py=0,
-		sx=r.isx,sy=r.isy,
-		captioncolor=r.ctext,
-		options = "n",
-		
-		effects = background.effects,
-	})
-	background.movableslaves={backward,forward,indicator}
-	
-	local icons = {}
-	for y=1,r.iy do
-		for x=1,r.ix do
-			local b = New(Copy(icon,true))
-			b.px = background.px +r.margin + (x-1)*(r.ispreadx + r.isx)
-			b.py = background.py +r.margin + (y-1)*(r.ispready + r.isy)
-			table.insert(background.movableslaves,b)
-			icons[#icons+1] = b
-			
-			if ((y==r.iy) and (x==r.ix)) then
-				backward.px = icons[#icons-r.ix+1].px
-				forward.px = icons[#icons].px
-				indicator.px = (forward.px + backward.px)/2
-				
-				backward.py = icons[#icons].py + r.isy + r.ispready
-				forward.py = backward.py
-				indicator.py = backward.py
-			end
-		end
+local function drawBuild(cell, command)
+	if not UnitDefs[-command.id] then return end
+	local x1, y1, x2, y2 = cell.x1, cell.y1, cell.x2, cell.y2
+	ui.Button(x1, y1, x2, y2, false, false)
+	local w, h = x2-x1, y2-y1
+	local pad = scale * ui.iconFrame
+	-- Thin the side margins as well. Limit stretching on short six-row pages.
+	local side = min(w, h)
+	local insetX = pad + max((w-side) * ui.iconFrame, w-side-2*scale) / 2
+	local insetY = pad + max((h-side) * ui.iconFrame, h-side-2*scale) / 2
+	local shade = command.disabled and 0.45 or 1
+	glColor(shade, shade, shade, 1)
+	ui.IconRect(cell.texture, x1+insetX, y1+insetY, x2-insetX, y2-insetY)
+
+	-- Prices are in the hover panel. Keep only the live factory queue count.
+	local count = command.params and tonumber(stripPrefix(command.params[1]))
+	if count and count > 0 then
+		local label = "x" .. count
+		local font = min(10.5 * scale, (x2-x1-4*scale) / ui.Width(label, 1))
+		glColor(ui.accent)
+		glRect(x1, y2-10.5*scale, x1+ui.Width(label, font)+4*scale, y2)
+		glColor(0.05, 0.06, 0.07, 1)
+		ui.Text(label, x1+2*scale, y2-5*scale, font, "v")
 	end
-	
-	local staterect = {"rectangle",
-		border = r.cborder,
-		
-		effects = background.effects,
-	}
-	local staterectangles = {}
-	
-	New(selecthighlight)
-	New(mouseoverhighlight)
-	New(heldhighlight)
-	
-	--tooltip
-	background.mouseover = function(mx,my,self) SetTooltip(r.tooltip.background) end
-	
-	local grid = {
-		["background"] = background,
-		["icons"] = icons,
-		["backward"] = backward,
-		["forward"] = forward,
-		["indicator"] = indicator,
-		["staterectangles"] = staterectangles,
-		["staterect"] = staterect,
-	}
-	backward.grid = grid
-	forward.grid = grid
-	backward.mouseclick = {{1,PreviousPage}}
-	forward.mouseclick = {{1,NextPage}}
-	return grid
 end
 
-UpdateGrid = function(g,cmds,ordertype)
-	local cmdCount = #cmds
-	g.currentcmds = cmds
-	g.currentordertype = ordertype
-	if (cmdCount==0) then
-		g.background.active = false
-	else
-		g.background.active = nil
-	end
-
-	local curpage = g.page or 1
-	local icons = g.icons
-	local iconCount = #icons
-	local pagecount = 1
-	if (cmdCount > 0) then
-		pagecount = mfloor((cmdCount - 1) / iconCount) + 1
-	end
-	g.pagecount = pagecount
-	
-	if (curpage > pagecount) then
-		curpage = 1
-	elseif (curpage < 1) then
-		curpage = pagecount
-	end
-	g.page = curpage
-	
-	local firstCmdIndex = (curpage - 1) * iconCount + 1
-	local visibleIconCount = cmdCount - firstCmdIndex + 1
-	if (visibleIconCount > iconCount) then
-		visibleIconCount = iconCount
-	elseif (visibleIconCount < 0) then
-		visibleIconCount = 0
-	end
-	for i=visibleIconCount+1,iconCount do
-		icons[i].active = false --deactivate
-	end
-	
-	local staterectangles = g.staterectangles
-	for i=1,#staterectangles do
-		staterectangles[i].active = false
-	end
-	local usedstaterectangles = 0
-	
-	for i=1,visibleIconCount do
-		local cmd = cmds[firstCmdIndex + i - 1]
-		local icon = icons[i]
-		local params = cmd.params or emptyCommands
-		icon.tooltip = cmd.tooltip
-		icon.active = nil --activate
-		icon.cmdname = cmd.name
-		icon.cmdID = cmd.id
-		if (cmd.texture and cmd.texture ~= "") then
-			icon.texture = cmd.texture
-		else
-			icon.texture = buttonTexture
-		end
-
-		if (cmd.disabled) then
-			icon.texturecolor = textureColorDisabled
-		else
-			if (ordertype ~= 1) then
-				if icon.texture == buttonTexture then
-					icon.texturecolor = textureColorOrderButton
+-- Keep the original Total Annihilation order names on the buttons.
+local orderName = {
+	["Hold fire"]="Hold Fire", ["Return fire"]="Return Fire", ["Fire at will"]="Fire at Will",
+	["Hold pos"]="Hold Position", ["Load units"]="Load", ["Unload units"]="Unload",
+	["Set Unit Target"]="Unit target", ["Set Target"]="Set target",
+	["Cancel Target"]="Clear target", ["ManualFire"]="D-Gun",
+}
+local function drawOrder(cell, command)
+	local x1, y1, x2, y2 = cell.x1, cell.y1, cell.x2, cell.y2
+	ui.Button(x1, y1, x2, y2, false, false)
+	local x, y = (x1+x2)/2, (y1+y2)/2
+	local label = command.name or ""
+	local tint = ui.text
+	local size = 11.6 * scale
+	local id = command.id
+	if command.type == 5 then
+		local params = command.params or {}
+		local state = tonumber(stripPrefix(params[1]))
+		if state and #params > 1 then
+			if command.action == "wantcloak" or id == CMD.CLOAK then
+				-- Show the requested mode even while temporarily decloaked.
+				label = state == 1 and "Cloak On" or "Cloak Off"
+			else
+				label = stripPrefix(params[state+2] or label)
+			end
+			local n = #params - 1
+			local step = (x2-x1-4*scale) / n
+			for i = 1, n do
+				if i == state+1 then
+					glColor(i == 1 and ui.red or (i == n and ui.green or yellow))
 				else
-					icon.texturecolor = textureColorOrderIcon
+					glColor(0.04, 0.06, 0.07, 1)
 				end
-			else
-				icon.texturecolor = textureColorBuild
+				local sx = x1 + 3*scale + (i-1)*step
+				glRect(round(sx), round(y1+2*scale), round(sx+step-2*scale), round(y1+4.5*scale))
 			end
+			y = y + 2.5*scale
+			size = 10.2 * scale
 		end
-		
-		icon.maxfontsize = nil
-		if (ordertype == 1) then --build orders
-			local firstParam = convertToNumber(params[1])
-			local buildDefID = cmd.id * -1
-			local otaIcon = OtaIconExist[buildDefID]
-			if oldUnitpics and UnitDefs[buildDefID] ~= nil and otaIcon then
-				icon.texture = otaIcon
-			else
-				icon.texture = "#"..buildDefID
-			end
-			if (firstParam) then
-				icon.caption = "\n\n"..firstParam.."          "
-			else
-				icon.caption = nil
-			end
-		else
-			if (cmd.type == 5) then --state cmds (fire at will, etc)
-				local firstParam = convertToNumber(params[1])
-				if firstParam then
-					local label, strippedActionPrefix = stripCommandActionPrefix(params[firstParam+2] or cmd.name)
-					icon.caption = " "..label.." "
-					if strippedActionPrefix then
-						icon.maxfontsize = icon.sy * 0.35
-					end
-				
-					local statecount = #params-1 --number of states for the cmd
-					local curstate = firstParam+1
-					local spread = 2
-					local stateRectWidth = nil
-					local stateRectHeight = nil
-					if (statecount > 0) then
-						stateRectWidth = (icon.sx-(spread*(statecount+1)))/statecount
-						stateRectHeight = icon.sy/7
-					end
-				
-					for i=1,statecount do
-						usedstaterectangles = usedstaterectangles + 1
-						local s = staterectangles[usedstaterectangles]
-						if (s == nil) then
-							s = New(Copy(g.staterect,true))
-							staterectangles[usedstaterectangles] = s
-							table.insert(g.background.movableslaves,s)
-						end
-						s.active = nil --activate
-						
-						s.sx = stateRectWidth
-						s.sy = stateRectHeight
-						s.px = icon.px+spread + (s.sx+spread)*(i-1)
-						s.py = icon.py + icon.sy - s.sy -spread
-						
-						if (i == curstate) then
-							if (statecount < 4) then
-								if (i == 1) then
-									s.color = stateColorRed
-								elseif (i == 2) then
-									if (statecount == 3) then
-										s.color = stateColorYellow
-									else
-										s.color = stateColorGreen
-									end
-								elseif (i == 3) then
-									s.color = stateColorGreen
-								end
-							else
-								s.color = stateColorGray
-							end
-						else
-							s.color = nil
-						end
-					end
-				else 
-					Spring.Echo("send info to nix ", cmd, cmd.name)
-				end
-			else
-				if (icon.texture == buttonTexture or shouldShowTexturedCommandCaption(cmd.id)) then
-					icon.caption = " "..cmd.name.." "
-				else
-					icon.caption = nil
-				end
-			end
-		end
+	elseif cell.texture then
+		-- Multiple morph choices need their distinct target portraits.
+		picture(cell.texture, x, y, min(x2-x1, y2-y1), command.disabled)
+		return
+	elseif isMorph(id) then
+		label = "Morph"
+	elseif isMorphStop(id) then
+		label = "Stop morph"
+		tint = ui.red
+	elseif id == CMD.STOP then
+		tint = ui.red
+	elseif id == CMD.ATTACK then
+		tint = attack
 	end
-	
-	if (pagecount>1) then
-		g.backward.active = nil --activate
-		g.forward.active = nil
-		g.indicator.active = nil
-		g.indicator.caption = "    "..curpage.."    "
+	label = tostring(label):gsub("\255...", ""):gsub("%s+", " "):match("^%s*(.-)%s*$")
+	label = orderName[label] or label
+	local first, second = label:match("^(%S+) (.+)$")
+	local widest = first and max(ui.Width(first, 1), ui.Width(second, 1)) or ui.Width(label, 1)
+	size = min(size, (x2-x1-3.5*scale) / max(0.1, widest))
+	glColor(command.disabled and inactive or tint)
+	if second then
+		ui.Text(first, x, y+size*0.46, size, "cv")
+		ui.Text(second, x, y-size*0.46, size, "cv")
 	else
-		g.backward.active = false
-		g.forward.active = false
-		g.indicator.active = false
+		ui.Text(label, x, y, size, "cv")
 	end
 end
 
-function widget:TextCommand(command)
-	if (string.find(command, "otaicons") == 1 and string.len(command) == 8) then
-		oldUnitpics = not oldUnitpics
-		SpForceLayoutUpdate()
-		if oldUnitpics then
-			Spring.Echo("Using OTA unit icons in buildmenu")
-		else
-			Spring.Echo("Using TechA unit icons in buildmenu")
+local function drawPager(grid)
+	local y = grid.pagerY
+	local caption = (grid == orders and "Orders  " or "Build  ") .. grid.page .. " / " .. grid.pages
+	local size = scale*10.4
+	local pad = ui.Width(caption, size)/2 + 6*scale
+	glColor(0.35, 0.39, 0.42, 0.9)
+	glRect(32*scale, y, width/2-pad, y+1)
+	glRect(width/2+pad, y, width-32*scale, y+1)
+	glColor(grid.pages > 1 and ui.accent or inactive)
+	ui.Text("<", 17*scale, y, 14*scale, "cv")
+	ui.Text(">", width-17*scale, y, 14*scale, "cv")
+	glColor(ui.text)
+	ui.Text(caption, width/2, y, size, "cv")
+end
+
+local function drawDeck()
+	ui.Panel(0, -height, width, 0)
+	if orders.showPager then drawPager(orders) end
+	if builds.showPager then drawPager(builds) end
+	for i = 1, #cells do
+		local cell = cells[i]
+		if cell.index then
+			local command = cell.grid.commands[cell.index]
+			if cell.grid == builds then drawBuild(cell, command) else drawOrder(cell, command) end
 		end
 	end
+end
+
+local function highlight(c, active)
+	local x1, y1, x2, y2 = c.x1, c.y1, c.x2, c.y2
+	glColor(1, 0.84, 0.54, active and 0.18 or 0.11)
+	glRect(x1, y1, x2, y2)
+	local line = max(1, round(scale))
+	glColor(ui.accent)
+	glRect(x1, y1, x2, y1 + line)
+	glRect(x1, y2 - line, x2, y2)
+	glRect(x1, y1, x1 + line, y2)
+	glRect(x2 - line, y1, x2, y2)
+	if active then glRect(x1 + 7*scale, y1, x2 - 7*scale, y1 + 2*line) end
+end
+
+-- Keep just the last two panels. Switching between a builder and an army
+-- can then reuse both, even when their selections contain thousands of units.
+local function matches(cache)
+	return cache.orderPage == orders.page and cache.buildPage == builds.page
+		and cache.multiMorph == orders.multiMorph and cache.icons == oldUnitpics
+		and samePage(orders, cache.orders) and samePage(builds, cache.builds)
+end
+
+local function refreshDeck()
+	if matches(deck) then return end
+	deck, previous = previous, deck
+	if matches(deck) then return end
+	prepareTextures()
+	-- Allocate once at the largest height that this layout can use.
+	local h = ceil(min(388 * scale, screenH - (TOP + BOTTOM) * scale))
+	ui.Cache(deck, drawDeck, 0, -h, width, h)
+	deck.orderPage, deck.buildPage = orders.page, builds.page
+	deck.multiMorph, deck.icons = orders.multiMorph, oldUnitpics
+	deck.orders, deck.builds = orders.commands, builds.commands
+end
+
+function widget:DrawScreen()
+	if height == 0 or Spring.IsGUIHidden() then return end
+	if dirty then
+		refreshDeck()
+		dirty = false
+	end
+	gl.PushMatrix()
+	gl.Translate(left, top, 0)
+	ui.DrawCached(deck)
+	local _, activeID = Spring.GetActiveCommand()
+	local selected = byID[activeID]
+	if selected then highlight(selected, true) end
+	if hovered and hovered ~= selected then highlight(hovered, false) end
+	gl.PopMatrix()
+	glColor(1, 1, 1, 1)
+end
+
+function widget:IsAbove(x, y)
+	return height > 0 and x >= left and x < left+width and y > top-height and y <= top
+		and not Spring.IsGUIHidden() and not (WG.options and WG.options.isvisible())
+end
+
+local function hitTest(x, y)
+	x, y = x-left, y-top
+	for i = 1, #cells do
+		local cell = cells[i]
+		if x >= cell.x1 and x < cell.x2 and y >= cell.y1 and y < cell.y2 then return cell end
+	end
+end
+
+local function tooltip(cell)
+	if not cell then return idleText end
+	if cell.pageDelta then return cell.pageDelta < 0 and "Previous page" or "Next page" end
+	local command = cell.grid.commands[cell.index]
+	local title = orderName[command.name]
+	if title and command.tooltip and command.tooltip:sub(1, #command.name+1) == command.name .. ":" then
+		return title .. command.tooltip:sub(#command.name+1)
+	end
+	return command.tooltip or title or command.name
+end
+
+function widget:GetTooltip(x, y)
+	return tooltip(hitTest(x, y))
+end
+
+function widget:MousePress(x, y, button)
+	if not self:IsAbove(x, y) then return false end
+	if button == 2 then
+		dragX, dragY = x-left, y-top
+		return true
+	end
+	local cell = hitTest(x, y)
+	if cell then
+		if cell.pageDelta then
+			changePage(cell.grid, cell.pageDelta)
+		elseif button == 1 or button == 3 then
+			local command = cell.grid.commands[cell.index]
+			local index = Spring.GetCmdDescIndex(command.id)
+			if index and not command.disabled then
+				Spring.SetActiveCommand(index, button, button == 1, button == 3, Spring.GetModKeyState())
+			end
+		end
+	end
+	return true
+end
+
+function widget:MouseMove(x, y)
+	if dragX then
+		offsetX = (x - dragX) / scale
+		offsetY = (screenH - y + dragY) / scale - TOP
+		positionDeck()
+	end
+end
+
+function widget:MouseRelease(x, y, button)
+	if dragX and button == 2 then
+		offsetX = left / scale
+		offsetY = (screenH - top) / scale - TOP
+		dragX, dragY = nil, nil
+	end
+	return -1
+end
+
+function widget:MouseWheel(up)
+	local x, y = Spring.GetMouseState()
+	if not self:IsAbove(x, y) then return false end
+	local cell = hitTest(x, y)
+	if cell then changePage(cell.grid, up and -1 or 1) end
+	return true
+end
+
+-- Let the engine assemble its real command descriptions, including orders
+-- contributed by other widgets. Recoil needs one page to handle build hotkeys.
+-- Slot zero with no command keeps it alive without allocating dummy pages.
+local function layoutCommands(xIcons, yIcons, cmdCount, commands)
+	widgetHandler.commands = commands
+	widgetHandler.commands.n = cmdCount
+	widgetHandler:CommandsChanged()
+	return "", xIcons, yIcons, {}, widgetHandler.customCommands or {}, {}, {}, {}, {}, {}, {[0]=0}
+end
+
+function widget:CommandsChanged()
+	pending = true
 end
 
 function widget:Initialize()
-	PassedStartupCheck = RedUIchecks()
-	if (not PassedStartupCheck) then return end
-		
-	buildmenu = CreateGrid(Config.buildmenu)
-	ordermenu = CreateGrid(Config.ordermenu)
-	
-	buildmenu.page = 1
-	ordermenu.page = 1
-	
-	AutoResizeObjects() --fix for displacement on crash issue
-
-	WG['OtaIcons'] = oldUnitpics
+	WG.OtaIcons = oldUnitpics
+	refreshScale()
+	widgetHandler:ConfigLayoutHandler(layoutCommands)
+	Spring.ForceLayoutUpdate()
 end
 
-local function onNewCommands(buildcmds,othercmds)
-	if (SelectedUnitsCount==0) then
-		buildmenu.page = 1
-		ordermenu.page = 1
-	end
-
-	UpdateGrid(buildmenu,buildcmds,1)
-	UpdateGrid(ordermenu,othercmds,2)
+function widget:FontsChanged()
+	deck.orderPage, previous.orderPage = nil, nil
+	dirty = true
 end
 
-local function onWidgetUpdate() --function widget:Update()
-	AutoResizeObjects()
-	SelectedUnitsCount = sGetSelectedUnitsCount()
-	local _,_,_,curcmdname = sGetActiveCommand()
-	currentActiveCommandName = curcmdname
+function widget:ViewResize()
+	-- Refresh text and opacity even if the screen size is unchanged.
+	self:FontsChanged()
+	refreshScale()
 end
 
---save/load stuff
---currently only position
-function widget:GetConfigData() --save config
-	if (PassedStartupCheck) then
-		local vsy = Screen.vsy
-		local unscale = CanvasY/vsy --needed due to autoresize, stores unresized variables
-		Config.buildmenu.px = buildmenu.background.px * unscale
-		Config.buildmenu.py = buildmenu.background.py * unscale
-		Config.ordermenu.px = ordermenu.background.px * unscale
-		Config.ordermenu.py = ordermenu.background.py * unscale
-		return {Config=Config, oldUnitpics=oldUnitpics}
+function widget:TextCommand(command)
+	if command == "otaicons" then
+		WG.OtaIcons = not WG.OtaIcons
+		return true
 	end
 end
-function widget:SetConfigData(data) --load config
-	if (data.Config ~= nil) then
-		Config.buildmenu.px = data.Config.buildmenu.px
-		Config.buildmenu.py = data.Config.buildmenu.py
-		Config.ordermenu.px = data.Config.ordermenu.px
-		Config.ordermenu.py = data.Config.ordermenu.py
-		if (data.oldUnitpics ~= nil) then
-			oldUnitpics = data.oldUnitpics
+
+function widget:Update()
+	if oldUnitpics ~= WG.OtaIcons then
+		oldUnitpics = WG.OtaIcons
+		dirty = true
+	end
+	if pending then
+		local build, other
+		if Spring.GetSelectedUnitsCount() > 0 then
+			build, other = readCommands()
+		else
+			build, other = {}, {}
 		end
+		updatePage(orders, other)
+		updatePage(builds, build)
+		if dirty then layoutDeck() end
+		pending = false
+	end
+	hovered, WG.hoverID = nil, nil
+	if height == 0 or dragX then return end
+	local x, y = Spring.GetMouseState()
+	if self:IsAbove(x, y) then
+		hovered = hitTest(x, y)
+		if hovered and hovered.index then WG.hoverID = hovered.grid.commands[hovered.index].id end
+		if WG.Red then WG.Red.SetTooltip(tooltip(hovered)) end
 	end
 end
 
+function widget:GetConfigData()
+	return {offsetX = offsetX, offsetY = offsetY, oldUnitpics = WG.OtaIcons}
+end
 
+function widget:SetConfigData(data)
+	oldUnitpics = data.oldUnitpics == true
+	if data.Config then
+		-- Legacy Red stored separate rectangles at a reference height of 734.
+		-- Follow the order panel when it was moved. The old default used OTA art.
+		local pos = data.Config.ordermenu
+		if pos and pos.px and pos.py then
+			offsetX = pos.px * 576 / 734
+			offsetY = (pos.py - 167) * 576 / 734
+		end
+	else
+		offsetX, offsetY = data.offsetX or 0, data.offsetY or 0
+	end
+end
 
-
-
-
-
-
-
-
-
---lots of hacks under this line ------------- overrides/disables default spring menu layout and gets current orders + filters out some commands
-local hijackedlayout = false
 function widget:Shutdown()
-	if (hijackedlayout) then
-		widgetHandler:ConfigLayoutHandler(true)
-		SpForceLayoutUpdate()
-	end
-end
-local hiddencmds = {
-	[76] = true, --load units clone
-	[65] = true, --selfd
-	[9] = true, --gatherwait
-	[8] = true, --squadwait
-	[7] = true, --deathwait
-	[6] = true, --timewait
-}
-local CMD_AREA_MEX = 10100
-local terraformCommands = {
-	[39734] = true, -- ramp
-	[39735] = true, -- extend
-	[39736] = true, -- level
-	[39738] = true, -- smooth
-	[39739] = true, -- restore
-}
-local function GetCommands()
-	local buildcmds = {}
-	local othercmds = {}
-	local othercmdsPending = {}
-	local buildcmdscount = 0
-	local othercmdscount = 0
-	local othercmdsPendingCount = 0
-	local activeCmdDescs = sGetActiveCmdDescs()
-	for i=1,#activeCmdDescs do
-		local cmd = activeCmdDescs[i]
-		if (type(cmd) == "table") then
-			local cmdtype = cmd.type
-			local cmdaction = cmd.action
-			if (
-			(not hiddencmds[cmd.id]) and
-			(cmdaction ~= nil) and
-			--(not cmd.disabled) and
-			(cmdtype ~= 21) and
-			(cmdtype ~= 18) and
-			(cmdtype ~= 17)
-			) then
-				if ((cmdtype == 20) --build building
-				or (ssub(cmdaction,1,10) == "buildunit_")) then
-					buildcmdscount = buildcmdscount + 1
-					buildcmds[buildcmdscount] = cmd
-				elseif (cmdtype == 5) then
-					othercmdscount = othercmdscount + 1
-					othercmds[othercmdscount] = cmd
-				else
-					othercmdsPendingCount = othercmdsPendingCount + 1
-					othercmdsPending[othercmdsPendingCount] = cmd
-				end
-			end
-		end
-	end
-	for i=1,othercmdsPendingCount do
-		othercmdscount = othercmdscount + 1
-		othercmds[othercmdscount] = othercmdsPending[i]
-	end
-
-	local areaMexIndex
-	local firstTerraformIndex
-	for i=1,othercmdscount do
-		local commandID = othercmds[i].id
-		if commandID == CMD_AREA_MEX then
-			areaMexIndex = i
-		elseif terraformCommands[commandID] and not firstTerraformIndex then
-			firstTerraformIndex = i
-		end
-	end
-	if areaMexIndex and firstTerraformIndex and areaMexIndex > firstTerraformIndex then
-		local areaMexCommand = table.remove(othercmds, areaMexIndex)
-		table.insert(othercmds, firstTerraformIndex, areaMexCommand)
-	end
-	
-	return buildcmds,othercmds
-end
-local hijackattempts = 0
-local layoutping = 54352 --random number
-local function hijacklayout()
-	if (hijackattempts>5) then
-		Spring.Echo(widget:GetInfo().name.." failed to hijack config layout.")
-		widgetHandler:ToggleWidget(widget:GetInfo().name)
-		return
-	end
-	local function dummylayouthandler(xIcons, yIcons, cmdCount, commands) --gets called on selection change
-		WG.layoutpinghax = 54352
-		widgetHandler.commands = commands
-		widgetHandler.commands.n = cmdCount
-		widgetHandler:CommandsChanged() --call widget:CommandsChanged()
-		local iconList = {[1337]=9001}
-		local custom_cmdz = widgetHandler.customCommands
-		return "", xIcons, yIcons, {}, custom_cmdz, {}, {}, {}, {}, {}, iconList
-	end
-	widgetHandler:ConfigLayoutHandler(dummylayouthandler) --override default build/ordermenu layout
-	SpForceLayoutUpdate()
-	hijackedlayout = true
-	hijackattempts = hijackattempts + 1
-end
-local updatehax = false
-local updatehax2 = true
-local firstupdate = true
-local function haxlayout()
-	if (WG.layoutpinghax~=layoutping) then
-		hijacklayout()
-	end
-	WG.layoutpinghax = nil
-	updatehax = true
-end
-function widget:CommandsChanged()
-	haxlayout()
-end
-
-function widget:GameFrame(frame)
-  if oldUnitpics ~= WG['OtaIcons'] then
-  	--Spring.Echo("OtaIcons toggle ", WG['OtaIcons'])
-  	oldUnitpics = WG['OtaIcons']
-    SpForceLayoutUpdate()
-  end
-
-  if frame%9==0 then
-  	WG.hoverID = nil
-  end
-end
-
-local sec = 0
-local guishaderCheckInterval = 1
-function widget:Update(dt)
-	sec=sec+dt
-	if (sec>1/guishaderCheckInterval) then
-		sec = 0
-		if (WG['guishader_api'] ~= guishaderEnabled) then
-			guishaderEnabled = WG['guishader_api']
-			if (guishaderEnabled) then
-				Config.buildmenu.fadetimeOut = 0.02
-				Config.ordermenu.fadetimeOut = 0.02
-			else
-				Config.buildmenu.fadetimeOut = Config.buildmenu.fadetime*0.66
-				Config.ordermenu.fadetimeOut = Config.ordermenu.fadetime*0.66
-			end
-		end
-	end
-	onWidgetUpdate()
-	if (updatehax or firstupdate) then
-		if (firstupdate) then
-			haxlayout()
-			firstupdate = nil
-		end
-		onNewCommands(GetCommands())
-		updatehax = false
-		updatehax2 = true
-	end
-	if (updatehax2) then
-		if (SelectedUnitsCount == 0) then
-			onNewCommands(emptyCommands,emptyCommands) --flush
-			updatehax2 = false
-		end
-	end
+	WG.hoverID = nil
+	ui.Release(deck)
+	ui.Release(previous)
+	widgetHandler:ConfigLayoutHandler(true)
+	Spring.ForceLayoutUpdate()
 end

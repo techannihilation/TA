@@ -1,366 +1,267 @@
 function widget:GetInfo()
-	return {
-		name    = "Red Tooltip",
-		desc    = "Requires Red UI Framework. Always pinned bottom-left, auto-resizable.",
-		author  = "Regret (modified by [ur]uncle)",
-		date    = "August 11, 2009", -- last change 06.01.2025
-		license = "GNU GPL, v2 or later",
-		layer   = -100,
-		enabled = true,
-		handler = true,
-	}
+    return {
+        name = "Red Tooltip",
+        desc = "Classic unit, selection and command details",
+        author = "Regret, [ur]uncle, TechA",
+        license = "GNU GPL, v2 or later",
+        layer = -100,
+        enabled = true,
+    }
 end
 
---------------------------------------------------------------------------------
---  CONFIG & CONSTANTS
---------------------------------------------------------------------------------
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local floor, min, max = math.floor, math.min, math.max
+local format = string.format
+local color, rect, text = gl.Color, gl.Rect, ui.Text
+local metal, energy = "LuaUI/Images/metal.png", "LuaUI/Images/energy.png"
+local selected, summary
+local scale, cachedKey, cachedIcon, panelData
+local cache = {}
+local elapsed, lastHover, oldIcons = 1, nil, WG.OtaIcons
 
-local NeededFrameworkVersion = 8
-
--- 1) Define a base resolution (e.g., 1920×1080) for design
-local BASE_X, BASE_Y = 1920, 1080
-
--- 2) Keep track of the last-known screen size for dynamic scaling
-local LastAutoResizeX, LastAutoResizeY = nil, nil
-
--- 3) Original icon size for 1080p
-local iconsizeMaster = 96
-local iconsize       = iconsizeMaster
-
-local oldUnitpicsDir = LUAUI_DIRNAME .. "Images/oldunitpics/"
-local OtaIconExist   = {}
-
--- Pre-caching old OTA icons
-for i = 1, #UnitDefs do
-	if VFS.FileExists(oldUnitpicsDir .. UnitDefs[i].name .. ".png") then
-		OtaIconExist[i] = oldUnitpicsDir .. UnitDefs[i].name .. ".png"
-	end
+local function number(n)
+    n = n or 0
+    if n >= 1000000 then return format("%.2fM", n / 1000000) end
+    if n >= 10000 then return format("%.1fk", n / 1000) end
+    return tostring(floor(n + 0.5))
 end
 
--- Colors from your config
-local cbackground, cborder = include("Configs/ui_config.lua")
-
--- This table will be scaled automatically by Red UI code,
--- but we can also manually set some parts if needed.
-local Config = {
-	tooltip = {
-		fontsize    = 18,
-		margin      = 5,
-		cbackground = cbackground,
-		cborder     = cborder,
-	},
-}
-
---------------------------------------------------------------------------------
---  SPRING / REDUI FUNCTIONS
---------------------------------------------------------------------------------
-
-local sGetCurrentTooltip     = Spring.GetCurrentTooltip
-local sGetSelectedUnitsCount = Spring.GetSelectedUnitsCount
-local sGetMouseState         = Spring.GetMouseState
-local sTraceScreenRay        = Spring.TraceScreenRay
-
-local Screen           -- will be set to WG.Red.Screen
-local GetWidgetObjects -- will be set to WG.Red.GetWidgetObjects
-local New              -- will be set to WG.Red.New
-local Copy             -- will be set to WG.Red.Copytable
-
-local unitDefID = nil
-
---------------------------------------------------------------------------------
---  INCLUDE / CHECKS
---------------------------------------------------------------------------------
-
-local function IncludeRedUIFrameworkFunctions()
-	New             	= WG.Red.New(widget)
-	Copy            	= WG.Red.Copytable
-	Screen          	= WG.Red.Screen
-	GetWidgetObjects	= WG.Red.GetWidgetObjects
+local function rate(n)
+    if n > 0 and n < 10 and n % 1 ~= 0 then return format("%.1f", n) end
+    return number(n)
 end
 
-local function RedUIchecks()
-	local color  = "\255\255\255\1"
-	local passed = true
-
-	if type(WG.Red) ~= "table" then
-		Spring.Echo(color .. widget:GetInfo().name .. " requires Red UI Framework.")
-		passed = false
-	elseif type(WG.Red.Screen) ~= "table" then
-		Spring.Echo(color .. widget:GetInfo().name .. " >> strange error.")
-		passed = false
-	elseif WG.Red.Version < NeededFrameworkVersion then
-		Spring.Echo(color .. widget:GetInfo().name .. " >> update your Red UI Framework.")
-		passed = false
-	end
-
-	if not passed then
-		widgetHandler:ToggleWidget(widget:GetInfo().name)
-		return false
-	end
-
-	IncludeRedUIFrameworkFunctions()
-	return true
+local function fit(label, x, y, size, room, opts)
+    local w = ui.Width(label, size)
+    if w > room then size = size * room / w end
+    text(label, x, y, size, opts or "v")
 end
 
---------------------------------------------------------------------------------
---  TOOLTIP / ICON LOGIC
---------------------------------------------------------------------------------
-
-local function armorInfo(unitID, text)
-	local health, maxHealth = Spring.GetUnitHealth(unitID)
-    if not health then return "" end
-	local _, armoredMultiple = Spring.GetUnitArmored(unitID)
-	if armoredMultiple and armoredMultiple ~= 1 then
-		local closedHP = math.floor(health / armoredMultiple)
-		local bonusHPPercent = math.floor((1 / armoredMultiple - 1) * 100)
-		text = text .. string.format("\n\255\255\77\77Armor: +%d%%, maxHP: %d", bonusHPPercent, closedHP)
-	end
-	return text
+local function image(texture, x, y, size)
+    color(1, 1, 1, 1)
+    gl.Texture(texture)
+    gl.TexRect(x, y, x + size, y + size)
+    gl.Texture(false)
 end
 
-local function getEditedCurrentTooltip()
-	local text = sGetCurrentTooltip()
-	local mx, my = sGetMouseState()
-	local kind, var1 = sTraceScreenRay(mx, my, false, true)
-
-	-- Check if we're dealing with a morph tooltip
-	local expMorphPat = "UnitDefID (%d+)\n"
-	local MorphDefID = tonumber(text:match(expMorphPat))
-	if MorphDefID then
-		text = text:gsub(expMorphPat, "") -- remove that line
-	end
-
-	-- Decide which unitDefID to show the icon for
-	if MorphDefID then
-		unitDefID = MorphDefID
-		iconsize  = iconsizeMaster
-	elseif kind == "unit" then
-		unitDefID = Spring.GetUnitDefID(var1 or -1)
-		iconsize  = iconsizeMaster
-	elseif WG["hoverID"] and WG["hoverID"] < 0 then
-		unitDefID = math.abs(WG["hoverID"])
-		iconsize  = iconsizeMaster
-	elseif sGetSelectedUnitsCount() == 1 then
-		local selUnit = Spring.GetSelectedUnits()[1]
-		if Spring.ValidUnitID(selUnit) then
-			unitDefID = Spring.GetUnitDefID(selUnit)
-			iconsize  = iconsizeMaster
-			text = armorInfo(selUnit, text)
-		end
-	else
-		unitDefID = nil
-		iconsize  = 0
-	end
-
-	-- If the mouse is directly over a unit, integrate armor info
-	local rType, unitID = Spring.TraceScreenRay(mx, my)
-	if rType == "unit" then
-		text = armorInfo(unitID, text)
-	end
-
-	return text
+local function resource(texture, x, y, value)
+    image(texture, x - 3.5, y - 8.5, 17)
+    fit(value, x + 13, y, 11.6, 70)
 end
 
---------------------------------------------------------------------------------
---  WIDGET OBJECTS CREATION
---------------------------------------------------------------------------------
-
-local tooltip = {}
-
-local function createtooltip(cfg)
-	local margin   = cfg.margin
-	local fontsize = cfg.fontsize
-
-	-- Text object
-	local textObj = {
-		"text",
-		px       = 0,
-		py       = 0,
-		fontsize = fontsize,
-		caption  = "",
-		options  = "o", -- "o" = outline font
-		onupdate = function(self)
-			local unitcount = sGetSelectedUnitsCount()
-			if unitcount > 0 then
-				self.caption = "Selected units: " .. unitcount .. "\n"
-			else
-				self.caption = ""
-			end
-			self.caption = self.caption .. (getEditedCurrentTooltip() or "")
-		end,
-	}
-
-	-- Background rectangle
-	local backgroundObj = {
-		"rectangle",
-		px      = 0,
-		py      = 0,
-		sx      = 0,
-		sy      = 0,
-		color   = cfg.cbackground,
-		border  = cfg.cborder,
-		onupdate = function(self)
-			local textW = textObj.getwidth()
-			local textH = textObj.getheight()
-
-			-- The full width includes left-margin + icon + margin + text + margin
-			local finalW = margin + iconsize + margin + textW + margin
-			-- The height is margin + whichever is taller, text or icon
-			local finalH = margin + math.max(textH, iconsize - margin) + margin
-
-			self.sx = finalW
-			self.sy = finalH
-
-			-- Place bottom-left at (0, vsy - finalH), so pinned to bottom-left
-			local vsx, vsy = Screen.vsx, Screen.vsy
-			self.px = 0
-			self.py = vsy - self.sy
-
-			-- The text starts after the icon
-			textObj.px = self.px + margin + iconsize
-			textObj.py = self.py + margin
-		end,
-	}
-
-	New(backgroundObj)
-	New(textObj)
-	return {
-		background = backgroundObj,
-		text       = textObj,
-		margin     = margin,
-	}
+local function panel()
+    local d = panelData
+    gl.PushMatrix()
+    gl.Scale(scale, scale, 1)
+    ui.Panel(0, 0, 255, 74)
+    if d.icon then
+        ui.Button(6, 7, 65, 66)
+        local pad = 2 * ui.iconFrame
+        ui.IconRect(d.icon, 6 + pad, 7 + pad, 65 - pad, 66 - pad)
+    end
+    if d.lines then
+        local x = d.icon and 73 or 8
+        local step = min(14, 63 / #d.lines)
+        local y = 37 + (#d.lines - 1) * step * 0.5
+        for i = 1, #d.lines do
+            color(i == 1 and ui.text or ui.muted)
+            fit(d.lines[i], x, y, min(step, 12.5), 247 - x)
+            y = y - step
+        end
+    else
+        local x = d.icon and 73 or 8
+        color(ui.text)
+        fit(d.name, x, 59, 14, (d.owner and 191 or 246) - x)
+        if d.owner then
+            color(d.r, d.g, d.b, 1)
+            fit(d.owner, 247, 59, 11.5, 51, "rv")
+        end
+        color(ui.muted)
+        if d.hp then
+            local barEnd = min(178, 240 - ui.Width(d.hp, 11))
+            color(0.026, 0.044, 0.048, 1)
+            rect(x, 40, barEnd, 45)
+            color(d.fraction > 0.55 and ui.green or d.fraction > 0.25 and ui.accent or ui.red)
+            rect(x, 40, x + (barEnd - x) * d.fraction, 45)
+            color(ui.text)
+            text(d.hp, 247, 42, 11, "rv")
+        else
+            fit(d.description, x, 43, 11.8, 247 - x)
+        end
+        color(ui.muted)
+        fit(d.detail, x, 27, 11.2, 247 - x)
+        if d.m then
+            resource(metal, x, 12, d.m)
+            resource(energy, x + 88, 12, d.e)
+        end
+    end
+    color(1, 1, 1, 1)
+    gl.PopMatrix()
 end
 
---------------------------------------------------------------------------------
---  DRAW & UPDATE
---------------------------------------------------------------------------------
-
-function widget:DrawScreen()
-	if unitDefID and tooltip and tooltip.background then
-		local margin = Config.tooltip.margin
-		gl.Color(1,1,1,1)
-		if WG["OtaIcons"] and OtaIconExist[unitDefID] then
-			gl.Texture(OtaIconExist[unitDefID])
-		else
-			gl.Texture("#" .. unitDefID)
-		end
-
-		local bx  = tooltip.background.px
-		local by  = tooltip.background.py
-		local vsy = Screen.vsy
-
-		-- Draw the icon directly
-		-- (Note how we use the updated 'iconsize' here.)
-		gl.TexRect(
-			bx,             vsy - by - iconsize - margin,
-			bx + iconsize,  vsy - by
-		)
-
-		gl.Texture(false)
-	end
+local function setPanel(d)
+    local key = table.concat({d.name or "", d.owner or "", d.hp or "", d.detail or "",
+        d.description or "", d.m or "", d.e or "", d.raw or "", d.team or ""}, "\n")
+    if cachedKey == key and cachedIcon == d.icon then return end
+    cachedKey, cachedIcon = key, d.icon
+    if d.icon then gl.Texture(d.icon) gl.Texture(false) end
+    panelData = d
+    ui.Cache(cache, panel, 0, 0, math.ceil(255 * scale), math.ceil(74 * scale))
+    panelData = nil
 end
 
---------------------------------------------------------------------------------
---  AUTO-RESIZE LOGIC (IMPORTANT FOR ICON SCALING)
---------------------------------------------------------------------------------
-
-local function AutoResizeObjects()
-	if not LastAutoResizeX then
-		-- Initialize the "previous known" resolution to our design resolution
-		LastAutoResizeX = BASE_X
-		LastAutoResizeY = BASE_Y
-	end
-
-	local lx, ly = LastAutoResizeX, LastAutoResizeY
-	local vsx, vsy = Screen.vsx, Screen.vsy
-
-	-- Only do the scaling if the screen size has actually changed
-	if (lx ~= vsx) or (ly ~= vsy) then
-		-- Typically we scale by the ratio of new vsy to original
-		local scale = vsy / ly
-
-		-- Scale all objects that Red UI is tracking
-		local objects = GetWidgetObjects(widget)
-		for i = 1, #objects do
-			local o = objects[i]
-			local adjust = 0
-
-			-- Attempt to keep the object from going off the right side
-			if o.movableslaves and (#o.movableslaves > 0) then
-				adjust = (o.px * scale + o.sx * scale) - vsx
-				if ((o.px + o.sx) - lx) == 0 then
-					o._moveduetoresize = true
-				end
-			end
-
-			if o.px then o.px = o.px * scale end
-			if o.py then o.py = o.py * scale end
-			if o.sx then o.sx = o.sx * scale end
-			if o.sy then o.sy = o.sy * scale end
-			if o.fontsize then
-				o.fontsize = o.fontsize * scale
-			end
-
-			-- Adjust position if off screen
-			if adjust > 0 then
-				o._moveduetoresize = true
-				o.px = o.px - adjust
-				-- Move slaves
-				for j = 1, #o.movableslaves do
-					local s = o.movableslaves[j]
-					s.px = s.px - adjust / scale
-				end
-			elseif (adjust < 0) and o._moveduetoresize then
-				o._moveduetoresize = nil
-				o.px = o.px - adjust
-				for j = 1, #o.movableslaves do
-					local s = o.movableslaves[j]
-					s.px = s.px - adjust / scale
-				end
-			end
-		end
-
-		-- Always recalc 'iconsizeMaster' based on the new scale
-		iconsizeMaster = iconsizeMaster * scale
-
-		-- Update "last known" resolution to the new one
-		LastAutoResizeX, LastAutoResizeY = vsx, vsy
-	end
+-- Cache the composition once per selection. Never traverse the whole army
+-- to display a group total. Large selections use the per-type totals.
+local function selectionSummary()
+    local counts, types = Spring.GetSelectedUnitsCounts()
+    local m, e, common, most = 0, 0, nil, 0
+    for id, count in pairs(counts) do
+        local def = UnitDefs[id]
+        if def then
+            m = m + count * def.metalCost
+            e = e + count * def.energyCost
+            if count > most then common, most = id, count end
+        end
+    end
+    if not common then return end
+    return {
+        icon = ui.Icon(common),
+        name = types == 1 and (#selected .. " x " .. UnitDefs[common].humanName) or (#selected .. " units"),
+        description = types == 1 and UnitDefs[common].tooltip or (types .. " unit types"),
+        detail = "Total cost    " .. number(m + e / 60),
+        m = number(m), e = number(e),
+    }
 end
 
--- Called automatically by Spring when the view is resized (fullscreen/windowed)
+local function setHealth(d, hp, maximum)
+    if hp and maximum and maximum > 0 then
+        d.hp = number(hp) .. " / " .. number(maximum)
+        d.fraction = max(0, min(hp / maximum, 1))
+    end
+end
+
+local function output(make, use)
+    return "\255\151\243\132+" .. rate(make) .. "  \255\255\132\116" .. (use > 0 and "-" .. rate(use) or "0")
+end
+
+local function unitPanel(id, defID)
+    local def = UnitDefs[defID]
+    local hp, maximum, _, _, built = Spring.GetUnitHealth(id)
+    local team = Spring.GetUnitTeam(id)
+    if not def or not team then return end
+    local _, leader = Spring.GetTeamInfo(team, false)
+    local r, g, b = Spring.GetTeamColor(team)
+    local d = {
+        icon = ui.Icon(defID), name = def.humanName, team = team,
+        description = def.tooltip, owner = (leader and leader >= 0 and Spring.GetPlayerInfo(leader, false)) or ("Team " .. team),
+        r = 0.2 + 0.8 * r, g = 0.2 + 0.8 * g, b = 0.2 + 0.8 * b,
+    }
+    setHealth(d, hp, maximum)
+    local xp = Spring.GetUnitExperience(id)
+    local status = xp and format("XP  %.2f", xp) or ""
+    local armored, factor = Spring.GetUnitArmored(id)
+    if built and built < 1 then
+        status = format("Built  %d%%", built * 100)
+    elseif armored and factor and factor > 0 and factor < 1 then
+        status = format("Armor  +%d%%", (1 / factor - 1) * 100)
+    end
+    d.detail = status .. "      Cost  " .. number(def.metalCost + def.energyCost / 60)
+        .. "      Range  " .. number(Spring.GetUnitMaxRange(id) or def.maxWeaponRange)
+    local makeM, useM, makeE, useE = Spring.GetUnitResources(id)
+    if makeM then
+        d.m = output(makeM, useM)
+        d.e = output(makeE, useE)
+    end
+    return d
+end
+
+local function showText(value, id)
+    local lines = {}
+    for line in value:gmatch("[^\r\n]+") do
+        if not line:find("^UnitDefID %d+") then lines[#lines + 1] = line end
+    end
+    if #lines > 0 then
+        setPanel({lines = lines, raw = value, icon = id and ui.Icon(id)})
+    else
+        cachedKey = nil
+    end
+end
+
+local function refresh(hover)
+    if hover and hover < 0 and UnitDefs[-hover] then
+        local def = UnitDefs[-hover]
+        return setPanel({
+            name = def.humanName, description = def.tooltip, icon = ui.Icon(-hover),
+            detail = "Health  " .. number(def.health) .. "      Build time  " .. number(def.buildTime),
+            m = number(def.metalCost), e = number(def.energyCost),
+        })
+    end
+    if hover then
+        local tip = (WG.Red and WG.Red.GetSetTooltip()) or Spring.GetCurrentTooltip() or ""
+        local morph = tonumber(tip:match("UnitDefID (%d+)"))
+        return showText(tip, morph and UnitDefs[morph] and morph)
+    end
+    local mx, my = Spring.GetMouseState()
+    local kind, id = Spring.TraceScreenRay(mx, my, false, true)
+    if kind == "feature" then return showText(Spring.GetCurrentTooltip() or "") end
+    if kind ~= "unit" then id = #selected == 1 and selected[1] or nil end
+    if id then
+        local data = unitPanel(id, Spring.GetUnitDefID(id))
+        if data then return setPanel(data) end
+    elseif #selected > 1 then
+        summary = summary or selectionSummary()
+        if summary then
+            if #selected <= 64 then
+                local hp, maximum = 0, 0
+                for i = 1, #selected do
+                    local h, m = Spring.GetUnitHealth(selected[i])
+                    hp, maximum = hp + (h or 0), maximum + (m or 0)
+                end
+                setHealth(summary, hp, maximum)
+            end
+            return setPanel(summary)
+        end
+    end
+    showText(Spring.GetCurrentTooltip() or "")
+end
+
+function widget:SelectionChanged(units)
+    selected, summary, elapsed = units, nil, 1
+end
+
 function widget:ViewResize(vsx, vsy)
-	-- Update Red UI's known screen geometry
-	if Screen then
-		Screen.vsx = vsx
-		Screen.vsy = vsy
-	end
-	AutoResizeObjects()
+    scale = ui.Scale(vsx, vsy)
+    cachedKey, summary, elapsed = nil, nil, 1
 end
-
---------------------------------------------------------------------------------
---  WIDGET INITIALIZATION / SHUTDOWN
---------------------------------------------------------------------------------
 
 function widget:Initialize()
-	if not RedUIchecks() then return end
+    self:ViewResize(Spring.GetViewGeometry())
+    self:SelectionChanged(Spring.GetSelectedUnits())
+    gl.TextureInfo(metal)
+    gl.TextureInfo(energy)
+    Spring.SetDrawSelectionInfo(false)
+    Spring.SendCommands("tooltip 0")
+end
 
-	-- Create our tooltip objects
-	tooltip = createtooltip(Config.tooltip)
+function widget:Update(dt)
+    elapsed = elapsed + dt
+end
 
-	-- Hide default selection info & default tooltip
-	Spring.SetDrawSelectionInfo(false)
-	Spring.SendCommands("tooltip 0")
-
-	-- Ensure Red UI has the current geometry
-	Screen.vsx, Screen.vsy = Spring.GetViewGeometry()
-
-	-- Force an initial resize to scale everything to the *current* resolution
-	LastAutoResizeX, LastAutoResizeY = nil, nil
-	AutoResizeObjects()
+function widget:DrawScreen()
+    if Spring.IsGUIHidden() then return end
+    if oldIcons ~= WG.OtaIcons then
+        oldIcons, summary, elapsed = WG.OtaIcons, nil, 1
+    end
+    local hover = WG.hoverID
+    if hover ~= lastHover or elapsed >= 0.09 then
+        lastHover, elapsed = hover, 0
+        refresh(hover)
+    end
+    if cachedKey then ui.DrawCached(cache) end
 end
 
 function widget:Shutdown()
-	-- Restore the default Spring tooltip
-	Spring.SendCommands("tooltip 1")
+    ui.Release(cache)
+    Spring.SetDrawSelectionInfo(true)
+    Spring.SendCommands("tooltip 1")
 end

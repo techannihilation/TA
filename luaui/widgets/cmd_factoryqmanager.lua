@@ -27,6 +27,8 @@ end
 
 
 
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local unitIcon = ui.Icon
 local iboxOuterMargin = 3
 local iboxWidth = 298
 local iboxHeight = 40
@@ -129,7 +131,7 @@ function calcScreenCoords()
 	boxWidth = math.floor( iboxWidth * factor + 0.5 )
 	boxHeight = math.floor( iboxHeight * factor + 0.5 )
 	boxHeightTitle = math.floor( iboxHeightTitle * factor + 0.5 )
-	boxIconBorder = math.floor( iboxIconBorder * factor + 0.5 )
+	boxIconBorder = math.floor( iboxIconBorder * factor + 0.5 ) * ui.iconFrame
 
 	fontSizeTitle = math.floor( ifontSizeTitle * factor + 0.5 )
 	fontSizeGroup = math.floor( ifontSizeGroup * factor + 0.5 )
@@ -385,12 +387,9 @@ end
 
 
 function DrawTexRect(left,top,right,bottom, texture, alpha)
-  gl.Texture(true)
-  gl.Texture(texture)
   gl.Color(1,1,1,alpha or 1)
-  gl.TexRect(left,bottom,right,top)
+  ui.IconRect(texture,left,bottom,right,top)
   gl.Color(1,1,1,1)
-  gl.Texture(false)
 end
 
 function CalcDrawCoords( unitId, heightAll )
@@ -428,7 +427,7 @@ function DrawBoxTitle(x,y,alpha, unitDef, selUnit)
 	gl.Rect( x,y, x + boxWidth,y - boxHeightTitle )
 	gl.Color(1,1,1,1)
     
-	DrawTexRect( x + boxIconBorder,y - boxIconBorder,x + boxHeightTitle + boxIconBorder,y - boxHeightTitle + boxIconBorder, "#".. unitDef.id, alpha )
+	DrawTexRect( x + boxIconBorder,y - boxIconBorder,x + boxHeightTitle - boxIconBorder,y - boxHeightTitle + boxIconBorder, unitIcon(unitDef.id), alpha )
 	
 	local text = unitDef.humanName
 	gl.Color(0,1,0,alpha or 1)
@@ -494,7 +493,7 @@ function DrawBoxGroup( x, y, yOffset, unitDef, selUnit, alpha, groupNo, queue )
 			gl.Text( "...", x + xOff + unitCountXOff, y - boxHeight + unitCountYOff, fontSizeUnitCount, "nd")
 			break
 		else
-			DrawTexRect( x + boxIconBorder + xOff,y - boxIconBorder,x + boxHeight + boxIconBorder + xOff,y - boxHeight +  boxIconBorder,"#" .. k, alpha )
+			DrawTexRect( x + boxIconBorder + xOff,y - boxIconBorder,x + boxHeight - boxIconBorder + xOff,y - boxHeight +  boxIconBorder,unitIcon(k), alpha )
 			gl.Color(1,1,1,alpha)
 			gl.Text( unitCount, x + xOff + unitCountXOff, y - boxHeight + unitCountYOff, fontSizeUnitCount, "cnd")
 		end
