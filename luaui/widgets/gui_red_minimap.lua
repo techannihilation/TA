@@ -11,8 +11,13 @@ function widget:GetInfo()
 	handler   = true, --can use widgetHandler:x()
 	}
 end
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local NeededFrameworkVersion = 8
-local CanvasX,CanvasY = 1272,734 --resolution in which the widget was made (for 1:1 size)
+local CanvasY = 734
+local lastScale = 1
+local function mapScale()
+	return ui.Scale(Screen.vsx, Screen.vsy) * 576 / CanvasY
+end
 --1272,734 == 1280,768 windowed
 
 local Config = {
@@ -81,16 +86,12 @@ local function RedUIchecks()
 end
 
 local function AutoResizeObjects() --autoresize v2
-	if (LastAutoResizeX==nil) then
-		LastAutoResizeX = CanvasX
-		LastAutoResizeY = CanvasY
-	end
-	local lx,ly = LastAutoResizeX,LastAutoResizeY
-	local vsx,vsy = Screen.vsx,Screen.vsy
-	if ((lx ~= vsx) or (ly ~= vsy)) then
+	local vsx, vsy = Screen.vsx, Screen.vsy
+	local newScale = mapScale()
+	if newScale ~= lastScale then
+		local lx = LastAutoResizeX or 1272
 		local objects = GetWidgetObjects(widget)
-		local scale = vsy/ly
-		local skippedobjects = {}
+		local scale = newScale / lastScale
 		for i=1,#objects do
 			local o = objects[i]
 			local adjust = 0
@@ -121,7 +122,7 @@ local function AutoResizeObjects() --autoresize v2
 				end
 			end
 		end
-		LastAutoResizeX,LastAutoResizeY = vsx,vsy
+		LastAutoResizeX, lastScale = vsx, newScale
 	end
 end
 
@@ -129,7 +130,9 @@ local function createminimap(r)
 	local minimap = {"rectangle",
 		px=r.px,py=r.py,
 		sx=r.sx,sy=r.sy,
-		border=r.cborder,
+		-- DrawScreen already paints the whole minimap frame. Keep the
+		-- Red object for pointer events and the movable handles only.
+		draw=false,
 		obeyscreenedge = true,
 	}
 	
@@ -274,6 +277,15 @@ function widget:Initialize()
 	AutoResizeObjects() --fix for displacement on crash issue
 end
 
+local frameList, frameDirty = nil, true
+function widget:ViewResize(vsx, vsy)
+	frameDirty = true
+	if PassedStartupCheck then
+		Screen.vsx, Screen.vsy = vsx, vsy
+		AutoResizeObjects()
+	end
+end
+
 local lastPos = {}
 local lastResizeX, lastResizeY
 local stateCheckFrame = 0
@@ -316,11 +328,13 @@ function widget:Update()
 		lastResizeY = Screen.vsy
 	end
 
-	local px = rMinimap.px+0.5
-	local py = rMinimap.py+0.5
-	local sx = rMinimap.sx+0.5
-	local sy = rMinimap.sy+0.5
+	local pad = math.max(1, math.floor(3 * lastScale))
+	local px = rMinimap.px + pad + 0.5
+	local py = rMinimap.py + pad + 0.5
+	local sx = math.max(1, rMinimap.sx - 2*pad) + 0.5
+	local sy = math.max(1, rMinimap.sy - 2*pad) + 0.5
 	if ((lastPos.px ~= px) or (lastPos.py ~= py) or (lastPos.sx ~= sx) or (lastPos.sy ~= sy)) then
+		frameDirty = true
 		sSendCommands(sformat("minimap geometry %i %i %i %i",
 		px,
 		py,
@@ -342,6 +356,13 @@ function widget:DrawScreen()
 	glResetMatrices()
 	----
 	
+	if frameDirty then
+		local x, y = rMinimap.px, Screen.vsy - rMinimap.py
+		if frameList then gl.DeleteList(frameList) end
+		frameList = gl.CreateList(ui.Panel, x, y - rMinimap.sy, x + rMinimap.sx, y)
+		frameDirty = false
+	end
+	gl.CallList(frameList)
 	glDrawMiniMap()
 	
 	-- this makes jK rage
@@ -351,6 +372,7 @@ function widget:DrawScreen()
 end
 
 function widget:Shutdown()
+	if frameList then gl.DeleteList(frameList) end
 	glSlaveMiniMap(false)
 	sSendCommands("minimap geometry "..oldMinimapGeometry)
 end
@@ -361,7 +383,7 @@ end
 function widget:GetConfigData() --save config
 	if (PassedStartupCheck) then
 		local vsy = Screen.vsy
-		local unscale = CanvasY/vsy --needed due to autoresize, stores unresized variables
+		local unscale = 1 / lastScale --needed due to autoresize, stores unresized variables
 		Config.minimap.px = rMinimap.px * unscale
 		Config.minimap.py = rMinimap.py * unscale
 		return {Config=Config}

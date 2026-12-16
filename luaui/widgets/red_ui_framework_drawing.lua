@@ -20,8 +20,6 @@ if (vsx == 1) then --hax for windowed mode
 end
 
 
-local minimapbrightness = nil
-local update = 0.5
 
 local sIsGUIHidden = Spring.IsGUIHidden
 
@@ -208,11 +206,7 @@ function widget:Initialize()
 end
 
 function widget:DrawScreen()
-	if triggered == nil then
-		minimapbrightness=WG["background_color"]
-	triggered = true
-	end
-
+	if TodoCount == 0 then return end
 	glResetState()
 	glResetMatrices()
 	
@@ -230,7 +224,6 @@ function widget:DrawScreen()
 	CleanedTodo = true
 end
 
-local timeCounter = math.huge -- force the first update
 
 function widget:Update(deltaTime)
 	if (sIsGUIHidden()) then
@@ -239,17 +232,6 @@ function widget:Update(deltaTime)
 		end
 		TodoCount = 0
 	end
-	if (timeCounter < update) then
-    	timeCounter = timeCounter + deltaTime
-    	return
-  	end
-  	timeCounter = 0
-	
-  	if WG["background_opacity_custom"] then
-            minimapbrightness = WG["background_opacity_custom"][4]
-        else
-            minimapbrightness = 0.5
-        end
 end
 
 function widget:Shutdown()

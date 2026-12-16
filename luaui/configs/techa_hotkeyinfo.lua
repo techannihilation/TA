@@ -59,7 +59,7 @@ Units_I_II = {
     {"w",   "wait (pause current command)"},
     {"j",   "cancel priority target"},
     {blankLine=true},    
-    {"d",   "manual fire (dgun)"},
+    {"d",   "D-Gun"},
     {"ctrl + d", "self-destruct"},
     {blankLine=true},    
     {"Giving selected orders", title=true},

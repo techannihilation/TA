@@ -21,7 +21,8 @@ function widget:GetInfo()
 end
 
 local vsx, vsy = gl.GetViewSizes()
-local widgetScale = 1 + (vsx * vsy / 4000000)
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local widgetScale = ui.Scale(vsx, vsy)
 local NeededFrameworkVersion = 8
 local SoundIncomingChat = "sounds/beep4.wav"
 local SoundIncomingChatVolume = 1.0
@@ -29,7 +30,7 @@ local gameOver = false
 local lastConnectionAttempt = ""
 --todo: dont cut words apart when clipping text 
 local cbackground, cborder, cbuttonbackground = include("Configs/ui_config.lua")
-local clock = os.clock
+local console, elapsed, cache = nil, 0, {}
 local slen = string.len
 local ssub = string.sub
 local sgsub = string.gsub
@@ -51,10 +52,10 @@ local sGetMyPlayerID = Spring.GetMyPlayerID
 
 local Config = {
 	console = {
-		px = vsx * 0.302, --default start position
-		py = vsy * 0.048,
-		sx = vsx * 0.419, --background size
-		fontsize = 11.5 * widgetScale,
+		px = vsx * 0.5 - 222 * widgetScale,
+		py = 31 * widgetScale + 2,
+		sx = 444 * widgetScale,
+		fontsize = 11.5 * widgetScale * 0.8,
 		minlines = 1, --minimal number of lines to display
 		maxlines = 6,
 		maxlinesScrollmode = 8,
@@ -70,7 +71,7 @@ local Config = {
 		cotherallytext = {1, 0.5, 0.5, 1}, --enemy ally messages (seen only when spectating)
 		cmisctext = {0.78, 0.78, 0.78, 1}, --everything else
 		cgametext = {0.4, 1, 1, 1}, --server (autohost) chat
-		cbackground = cbackground,
+		cbackground = {0.055, 0.071, 0.082, 0.72},
 		cborder = cborder,
 		dragbutton = {2}, --middle mouse button
 		tooltip = {
@@ -115,86 +116,29 @@ local function RedUIchecks()
 end
 
 --autoresize v2
-local function AutoResizeObjects()
-	if LastAutoResizeX == nil then
-		LastAutoResizeX = vsx
-		LastAutoResizeY = vsy
+-- Reposition the console only on a real resize or a HUD size change.
+function widget:ViewResize(w, h)
+	if not console then return end
+	local previous = widgetScale
+	widgetScale = ui.Scale(w, h)
+	local ratio = widgetScale / previous
+	for _, obj in ipairs(GetWidgetObjects(widget)) do
+		obj.px = w * 0.5 + (obj.px - vsx * 0.5) * ratio
+		obj.py = 2 + (obj.py - 2) * ratio
+		if obj.sx then obj.sx = obj.sx * ratio end
+		if obj.sy then obj.sy = obj.sy * ratio end
+		if obj.fontsize then obj.fontsize = obj.fontsize * ratio end
 	end
-
-	local lx, ly = LastAutoResizeX, LastAutoResizeY
-	local vsx, vsy = Screen.vsx, Screen.vsy
-
-	if (lx ~= vsx) or (ly ~= vsy) then
-		local objects = GetWidgetObjects(widget)
-		local scale = vsy / ly
-		local skippedobjects = {}
-
-		for i = 1, #objects do
-			local o = objects[i]
-			local adjust = 0
-
-			if o.movableslaves and (#o.movableslaves > 0) then
-				adjust = (o.px * scale + o.sx * scale) - vsx
-
-				if ((o.px + o.sx) - lx) == 0 then
-					o._moveduetoresize = true
-				end
-			end
-
-			if o.px then
-				o.px = o.px * scale
-			end
-
-			if o.py then
-				o.py = o.py * scale
-			end
-
-			if o.sx then
-				o.sx = o.sx * scale
-			end
-
-			if o.sy then
-				o.sy = o.sy * scale
-			end
-
-			if o.fontsize then
-				o.fontsize = o.fontsize * scale
-			end
-
-			if adjust > 0 then
-				o._moveduetoresize = true
-				o.px = o.px - adjust
-
-				for j = 1, #o.movableslaves do
-					local s = o.movableslaves[j]
-					s.px = s.px - adjust / scale
-				end
-			elseif (adjust < 0) and o._moveduetoresize then
-				o._moveduetoresize = nil
-				o.px = o.px - adjust
-
-				for j = 1, #o.movableslaves do
-					local s = o.movableslaves[j]
-					s.px = s.px - adjust / scale
-				end
-			end
-		end
-
-		LastAutoResizeX, LastAutoResizeY = vsx, vsy
-	end
+	console.lines.fontsize = console.lines.fontsize * ratio
+	console.lines.margin = console.lines.margin * ratio
+	cache.dirty = true
+	vsx, vsy = w, h
 end
 
 local function createconsole(r)
-	local vars = {}
+	local vars = {consolehistory = {}}
 
-	local lines = {
-		"text", px = r.px + r.margin,
-		py = r.py + r.margin,
-		fontsize = r.fontsize,
-		caption = "",
-		options = "o", --black outline
-
-	}
+	local lines = {fontsize = r.fontsize, margin = r.margin, caption = ""}
 
 	local activationarea = {
 		"area", px = r.px - r.fadedistance,
@@ -222,17 +166,15 @@ local function createconsole(r)
 					vars._forceupdate = true
 				end
 
-				if vars.historyoffset > (#vars.consolehistory - r.maxlines) then
-					vars.historyoffset = #vars.consolehistory - r.maxlines
-				elseif vars.historyoffset < 0 then
-					vars.historyoffset = 0
-				end
+				vars.historyoffset = math.max(0, math.min(vars.historyoffset, #vars.consolehistory - r.maxlinesScrollmode))
 			end
 		end,
 	}
 
+	-- Red handles pointer events and fading. The console paints its text,
+	-- duplicate counters and background together in one cached panel.
 	local background = {
-		"rectangle", px = r.px,
+		"rectangle", draw = false, px = r.px,
 		py = r.py,
 		sx = r.sx,
 		sy = r.maxlines * r.fontsize + r.margin * 2,
@@ -241,7 +183,7 @@ local function createconsole(r)
 		movable = r.dragbutton,
 		obeyscreenedge = true,
 		overrideclick = {2},
-		movableslaves = {lines, activationarea},
+		movableslaves = {activationarea},
 		effects = {
 			fadein_at_activation = r.fadetime,
 			fadeout_at_deactivation = r.fadetime,
@@ -258,7 +200,7 @@ local function createconsole(r)
 			background.active = nil --activate
 
 			if vars._empty then
-				background.sy = r.minlines * lines.fontsize + (lines.px - background.px) * 2
+				background.sy = r.minlines * lines.fontsize + lines.margin * 2
 			end
 
 			local alt, ctrl, meta, shift = Spring.GetModKeyState()
@@ -299,23 +241,6 @@ local function createconsole(r)
 
 	New(activationarea)
 	New(background)
-	New(lines)
-	local counters = {}
-
-	for i = 1, r.maxlines do
-		local b = New(lines)
-
-		b.onupdate = function(self)
-			self.px = background.px - self.getwidth() - (lines.px - background.px)
-		end
-
-		b._count = 0
-		b.active = false
-		b.py = b.py + (i - 1) * r.fontsize
-		counters[#counters + 1] = b
-		table.insert(background.movableslaves, b)
-	end
-
 	--tooltip
 	background.mouseover = function(mx, my, self)
 		SetTooltip(r.tooltip.background)
@@ -326,7 +251,7 @@ local function createconsole(r)
 	return {
 		["background"] = background,
 		["lines"] = lines,
-		["counters"] = counters,
+		["counters"] = {},
 		["vars"] = vars
 	}
 end
@@ -356,6 +281,8 @@ local function lineColour(prevline)
 end
 
 local function clipLine(line, fontsize, maxwidth)
+	-- Avoid measuring every prefix of a message that already fits.
+	if glGetTextWidth(line) * fontsize <= maxwidth then return {line}, #line end
 	local clipped = {}
 	local firstclip = line:len()
 	local firstpass = true
@@ -411,7 +338,7 @@ end
 
 local function clipHistory(g, oneline)
 	local history = g.vars.consolehistory
-	local maxsize = g.background.sx - (g.lines.px - g.background.px)
+	local maxsize = g.background.sx - g.lines.margin
 	local fontsize = g.lines.fontsize
 
 	if oneline then
@@ -656,17 +583,13 @@ local function processLine(line, g, cfg, newlinecolor)
 		line = textcolor .. line
 	end
 
-	if g.vars.consolehistory == nil then
-		g.vars.consolehistory = {}
-	end
-
 	local history = g.vars.consolehistory
 
 	--mute--
 	if not ignoreThisMessage then
 		local lineID = #history + 1
 
-		history[#history + 1] = {line, clock(), lineID, textcolor, linetype}
+		history[#history + 1] = {line, elapsed, lineID, textcolor, linetype}
 
 		if playSound then
 			spPlaySoundFile(SoundIncomingChat, SoundIncomingChatVolume, nil, "ui")
@@ -691,7 +614,7 @@ local function updateconsole(g, cfg)
 			g.vars.nextupdate = 0
 		end
 
-		if (g.vars.nextupdate < 0) or (clock() < g.vars.nextupdate) then return end
+		if (g.vars.nextupdate < 0) or (elapsed < g.vars.nextupdate) then return end
 	end
 
 	local skipagecheck = g.vars._skipagecheck
@@ -737,7 +660,7 @@ local function updateconsole(g, cfg)
 		if history[#history - i - historyoffset] then
 			local line = history[#history - i - historyoffset]
 
-			if skipagecheck or ((clock() - line[2]) <= maxage) then
+			if skipagecheck or ((elapsed - line[2]) <= maxage) then
 				if count == 0 then
 					count = count + 1
 					display = line[1]
@@ -783,16 +706,16 @@ local function updateconsole(g, cfg)
 		g.background.active = false
 		g.lines.active = false
 		g.vars._empty = true
-		g.background.sy = (cfg.minlines * g.lines.fontsize + (g.lines.px - g.background.px) * 2) - (cfg.margin / 3.5)
+		g.background.sy = (cfg.minlines * g.lines.fontsize + g.lines.margin * 2) - (g.lines.margin / 3.5)
 	else
 		g.background.active = nil --activate
 		g.lines.active = nil --activate
 		g.vars._empty = nil
-		g.background.sy = (count * g.lines.fontsize + (g.lines.px - g.background.px) * 2) - (cfg.margin / 3.5)
+		g.background.sy = (count * g.lines.fontsize + g.lines.margin * 2) - (g.lines.margin / 3.5)
 	end
 
 	g.lines.caption = display
-	g.lines.sx = 100
+	cache.dirty = true
 end
 
 function widget:Initialize()
@@ -801,7 +724,6 @@ function widget:Initialize()
 	console = createconsole(Config.console)
 	Spring.SendCommands("console 0")
 	--Spring.SendCommands("inputtextgeo 0.26 0.73 0.02 0.028")
-	AutoResizeObjects()
 end
 
 function widget:GameOver()
@@ -809,6 +731,7 @@ function widget:GameOver()
 end
 
 function widget:Shutdown()
+	ui.Release(cache)
 	Spring.SendCommands("console 1")
 end
 
@@ -830,9 +753,51 @@ function widget:AddConsoleLine(lines, priority)
 
 	clipHistory(console, true)
 end
-function widget:Update()
+function widget:Update(dt)
+	elapsed = elapsed + dt
 	updateconsole(console, Config.console)
-	AutoResizeObjects()
+end
+
+local function drawConsole()
+	local bg, lines = console.background, console.lines
+	local x, y = bg.px, vsy - bg.py
+	local a, c, b = bg.alphamult or 1, bg.color, bg.border
+	local right, bottom = x + bg.sx, y - bg.sy
+	gl.Color(c[1], c[2], c[3], c[4] * a)
+	gl.Rect(x, bottom, right, y)
+	gl.Color(b[1], b[2], b[3], b[4] * a)
+	gl.Rect(x, bottom, right, bottom + 1)
+	gl.Rect(x, y - 1, right, y)
+	gl.Rect(x, bottom + 1, x + 1, y - 1)
+	gl.Rect(right - 1, bottom + 1, right, y - 1)
+	gl.Color(1, 1, 1, 1)
+	if lines.active == false then return end
+	local size, margin = lines.fontsize, lines.margin
+	gl.Text(lines.caption, x + margin + 0.375, y - margin - size - 0.375, size, "d")
+	for i, counter in ipairs(console.counters) do
+		if counter.active ~= false then
+			gl.Color(1, 1, 1, 1)
+			gl.Text(counter.caption, x - margin, y - margin - i * size, size, "rd")
+		end
+	end
+	gl.Color(1, 1, 1, 1)
+end
+
+function widget:DrawScreen()
+	if not console or Spring.IsGUIHidden() then return end
+	local bg = console.background
+	if not bg.alphamult and bg.active == false then return end
+	if bg.alphamult or bg.wasclicked then
+		cache.dirty = true
+		return drawConsole()
+	end
+	if cache.dirty or cache.height ~= bg.sy then
+		local x = math.floor(bg.px - 6 * console.lines.fontsize)
+		local y = math.floor(vsy - bg.py - bg.sy - 2)
+		ui.Cache(cache, drawConsole, x, y, math.ceil(bg.px + bg.sx + 2) - x, math.ceil(vsy - bg.py) - y)
+		cache.dirty, cache.height = false, bg.sy
+	end
+	ui.DrawCached(cache)
 end
 
 --save/load stuff

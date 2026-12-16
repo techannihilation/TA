@@ -81,7 +81,6 @@ local Spring_GetMouseState       = Spring.GetMouseState
 local Spring_GetAIInfo           = Spring.GetAIInfo
 local Spring_GetTeamRulesParam   = Spring.GetTeamRulesParam
 local Spring_IsGUIHidden		 = Spring.IsGUIHidden
-local Spring_GetDrawFrame		 = Spring.GetDrawFrame
 local Spring_GetTeamColor		 = Spring.GetTeamColor
 local Spring_GetMyTeamID		 = Spring.GetMyTeamID
 local Spring_AreTeamsAllied		 = Spring.AreTeamsAllied
@@ -98,7 +97,10 @@ local gl_CreateList	      = gl.CreateList
 local gl_BeginEnd         = gl.BeginEnd
 local gl_DeleteList	      = gl.DeleteList
 local gl_CallList         = gl.CallList
-local gl_Text			  = gl.Text
+local MainList, Background, ShareSlider
+local roster = { dirty = true }
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local gl_Text = ui.Text
 local gl_GetTextWidth	  = gl.GetTextWidth
 local gl_GetTextHeight  = gl.GetTextHeight
 
@@ -610,14 +612,14 @@ end
 function SetMaxPlayerNameWidth()
 	-- determines the maximal player name width (in order to set the width of the widget)
 	local t = Spring_GetPlayerList()
-	local maxWidth = 76*gl_GetTextWidth(absentName) + 8 -- 8 is minimal width
+	local maxWidth = 128
 	local name = ""
 	local nextWidth = 0
 	for _,wplayer in ipairs(t) do
 		name,_,spec = Spring_GetPlayerInfo(wplayer)
 		local charSize
 		if spec then charSize = 11 else charSize = 14 end
-		nextWidth = charSize*gl_GetTextWidth(name)+24
+		nextWidth = ui.Width(name, charSize) + (spec and 24 or 91)
 		if nextWidth > maxWidth then
 			maxWidth = nextWidth
 		end
@@ -900,6 +902,7 @@ end
 
 
 function widget:Shutdown()
+	ui.Release(roster)
 	if (WG['guishader_api'] ~= nil) then
 		WG['guishader_api'].RemoveRect('advplayerlist')
 	end
@@ -1203,6 +1206,12 @@ function UpdatePlayerResources()
 					if metal < 0 then metal = 0 end
 				end
 				local data = player[playerID]
+				if data.team == myTeamID and not mySpecStatus then
+					local count = Spring_GetTeamUnitCount(myTeamID)
+					local limit = Spring.GetTeamMaxUnits(myTeamID)
+					changed = changed or count ~= data.unitCount or limit ~= data.unitLimit
+					data.unitCount, data.unitLimit = count, limit
+				end
 				changed = changed or data.energy ~= energy or data.energyIncome ~= energyIncome or data.energyStorage ~= energyStorage or data.metal ~= metal or data.metalIncome ~= metalIncome or data.metalStorage ~= metalStorage
 				data.energy = energy
 				data.energyIncome = energyIncome
@@ -1485,66 +1494,50 @@ end
 --  Draw control
 ---------------------------------------------------------------------------------------------------
 
-local PrevGameFrame
-local MainList
-local Background
-local ShareSlider
+local drawTipText
 
+
+local function drawRoster()
+	gl.PushMatrix()
+	gl.Translate(widgetPosX, widgetPosY, 0)
+	gl.Scale(widgetScale, widgetScale, 1)
+	gl.Translate(-widgetPosX, -widgetPosY, 0)
+	gl_CallList(Background)
+	gl_CallList(MainList)
+	if ShareSlider and (energyPlayer or metalPlayer) then gl_CallList(ShareSlider) end
+	gl.PopMatrix()
+end
 
 function widget:DrawScreen()
-	
 	if Spring_IsGUIHidden() then return end
-	
-	local scaleDiffX = -((widgetPosX*widgetScale)-widgetPosX)/widgetScale
-	local scaleDiffY = -((widgetPosY*widgetScale)-widgetPosY)/widgetScale
-	gl.Scale(widgetScale,widgetScale,0)
-	gl.Translate(scaleDiffX,scaleDiffY,0)
 
-	
-	-- update lists frequently if there is mouse interaction
-	local NeedUpdate = false 
-	local mouseX,mouseY = Spring_GetMouseState()
-	if (mouseX > widgetPosX + m_name.posX + m_name.width - 5) and (mouseX < widgetPosX + widgetWidth) and (mouseY > widgetPosY - 16) and (mouseY < widgetPosY + widgetHeight) then
-		local DrawFrame = Spring_GetDrawFrame()
-		local CurGameFrame = Spring_GetGameFrame()
-		if PrevGameFrame == nil then PrevGameFrame = CurGameFrame end
-		if (DrawFrame%5==0) or (CurGameFrame>PrevGameFrame+1) then
-			--Echo(DrawFrame)
-			NeedUpdate = true
-		end
-	end
-	
-	if NeedUpdate then
-		--Spring.Echo("DS APL update")
-		CreateMainList()
-		PrevGameFrame = CurGameFrame
-	end
-	
-	-- draws the background
-	gl_Color(WG["background_opacity_custom"])
-	if Background then
-		gl_CallList(Background)
-	else
-		CreateBackground()
-	end
-	
-	-- draws the main list
-	if MainList then
-		gl_CallList(MainList)
-	else
+	local mouseX, mouseY = Spring_GetMouseState()
+	-- Include the take/point icons outside the rows. Rebuild a tooltip on
+	-- entry, movement or exit, even with a paused simulation.
+	local hovering = mouseX >= widgetPosX - 57 * widgetScale
+		and mouseX <= widgetPosX + (widgetWidth + 57) * widgetScale
+		and mouseY >= widgetPosY - 16 * widgetScale
+		and mouseY <= widgetPosY + widgetHeight * widgetScale
+	if not Background then CreateBackground() end
+	local moved = mouseX ~= roster.mouseX or mouseY ~= roster.mouseY
+	if not MainList or (moved and (hovering or drawTipText)) then
 		CreateMainList()
 	end
-	
-	-- draws share energy/metal sliders
-	if ShareSlider then
-		gl_CallList(ShareSlider)
-	else
-		CreateShareSlider()
+
+	-- Tooltips can extend beyond the roster and sliders follow the pointer.
+	if hovering or drawTipText or energyPlayer or metalPlayer then
+		return drawRoster()
 	end
-	
-	local scaleReset = widgetScale / widgetScale / widgetScale
-	gl.Translate(-scaleDiffX,-scaleDiffY,0)
-	gl.Scale(scaleReset,scaleReset,0)
+	if roster.dirty then
+		-- Include the blinking takeover arrows and map point indicators.
+		local x = math.floor(widgetPosX - 60 * widgetScale)
+		local y = math.floor(widgetPosY - 20 * widgetScale)
+		local right = math.ceil(widgetPosX + (widgetWidth + 60) * widgetScale)
+		local top = math.ceil(widgetPosY + (widgetHeight + 20) * widgetScale)
+		ui.Cache(roster, drawRoster, x, y, right - x, top - y)
+		roster.dirty = false
+	end
+	ui.DrawCached(roster)
 end
 
 function CreateLists()
@@ -1653,6 +1646,7 @@ function RectRound(px,py,sx,sy,cs,ignoreBorder)		-- (coordinates work differentl
 end
 
 function CreateBackground()
+	roster.dirty = true
 	
 	if Background then
 		gl_DeleteList(Background)
@@ -1674,20 +1668,8 @@ function CreateBackground()
 	end
 	
 	Background = gl_CreateList(function()
-		RectRound(BLcornerX,BLcornerY,TRcornerX,TRcornerY,6)
-		
-		local padding = 2.75
-		gl_Color(1,1,1,0.025)
-		RectRound(BLcornerX+padding,BLcornerY+padding,TRcornerX-padding,TRcornerY-padding,padding,true)
-		
-		--DrawRect(BLcornerX,BLcornerY,TRcornerX,TRcornerY)
-		-- draws highlight (top and left sides)
-		--gl_Color(0.44,0.44,0.44,0.38)	
-		--gl_Rect(widgetPosX-margin-1,					widgetPosY + widgetHeight +margin, 	widgetPosX + widgetWidth+margin, 			widgetPosY + widgetHeight-1+margin)
-		--gl_Rect(widgetPosX-margin-1 , 					widgetPosY-margin, 					widgetPosX-margin, 							widgetPosY-margin + widgetHeight + 1  - 1+margin+margin)
-		
-		gl_Color(1,1,1,1)
-	end)	
+		ui.Panel(BLcornerX, BLcornerY, TRcornerX, TRcornerY)
+	end)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -1753,12 +1735,14 @@ end
 
 
 function CreateMainList(tip)
+	roster.dirty = true
 	
 	--Spring.Echo("List Updated")
 	
 	numberOfSpecs = GetNumberOfSpecs()
 		
 	local mouseX,mouseY = Spring_GetMouseState()
+	roster.mouseX, roster.mouseY = mouseX, mouseY
 	local leader
 	
 	if MainList then
@@ -1799,14 +1783,12 @@ function CreateMainList(tip)
 			-- draw player tooltip later so they will be on top of players drawn below
 			if tipText ~= nil then 
 				drawTipText = tipText
-				drawTipMouseX = mouseX
-				drawTipMouseY = mouseY
 			end
 			
 		end
 		if drawTipText ~= nil then 
 			tipText = drawTipText
-			DrawTip(drawTipMouseX, drawTipMouseY)
+			DrawTip(mouseX, mouseY)
 		end
 	end)
 	
@@ -1930,7 +1912,7 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 			if mySpecStatus == false then
 				if allyteam == myAllyTeamID then
 					if m_take.active == true then
-						if totake == true then
+						if totake == true and team ~= myTeamID then
 							DrawTakeSignal(posY)
 							if tipY == true then TakeTip(mouseX) end
 						end
@@ -2326,13 +2308,20 @@ function DrawName(name, team, posY, dark, playerID)
 		xPadding = 16
 		DrawState(playerID, m_name.posX + widgetPosX, posY)
 	end
-	gl_Color(nameColourR, nameColourG, nameColourB)
-	if (nameColourR + nameColourG*1.2 + nameColourB*0.4) < 0.8 then
-		gl_Text(nameText, m_name.posX + widgetPosX + 3 + xPadding, posY + 4, 14, "O") -- draws name
-	else
-		gl_Text(nameText, m_name.posX + widgetPosX + 3 + xPadding, posY + 4, 14, "o") -- draws name
+	local x = m_name.posX + widgetPosX + xPadding
+	gl_Color(nameColourR, nameColourG, nameColourB, 1)
+	gl_Rect(x, posY + 4, x + 7, posY + 11)
+	gl_Color(0.18 + nameColourR * 0.82, 0.18 + nameColourG * 0.82, 0.18 + nameColourB * 0.82, 1)
+	local data = player[playerID]
+	local showCount = gameStarted and team == myTeamID and not mySpecStatus and data.unitCount and data.unitLimit
+	local nameWidth = m_name.width - (showCount and 80 or 20)
+	gl_Text(nameText, x + 11, posY + 8, math.min(15, nameWidth / math.max(ui.Width(nameText, 1), 1)), "v")
+	if showCount then
+		gl_Color(data.unitCount >= data.unitLimit * 0.95 and ui.red or ui.muted)
+		local units = data.unitCount .. " / " .. data.unitLimit
+		gl_Text(units, x + m_name.width - 6, posY + 8, math.min(13, 61 / ui.Width(units, 1)), "rv")
 	end
-	gl_Color(1,1,1)
+	gl_Color(1,1,1,1)
 end
 
 
@@ -3550,6 +3539,7 @@ end
 ---------------------------------------------------------------------------------------------------
 
 function IsTakeable(teamID)
+	if not mySpecStatus and teamID == myTeamID then return false end
 	if Spring_GetTeamRulesParam(teamID, "numActivePlayers") == 0 then
 		local units = Spring_GetTeamUnitCount(teamID)
 		local energy = Spring_GetTeamResources(teamID,"energy")
@@ -3656,7 +3646,7 @@ function updateWidgetScale()
 	if customScale < 0.6 then
 		customScale = 0.6
 	end
-	widgetScale = (0.7 + (vsx*vsy / 5000000)) * customScale
+	widgetScale = math.max(0.7, ui.Scale(vsx, vsy) * 0.7) * customScale
 end
 
 local function ClampWidgetToView()

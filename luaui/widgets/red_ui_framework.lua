@@ -16,7 +16,7 @@ local TN = "Red"
 local DrawingTN = "Red_Drawing" --WG name for drawing function list
 local version = 8
 
-local clock = os.clock
+local elapsed = 0
 local glGetTextWidth = gl.GetTextWidth
 local abs = math.abs
 local sgsub = string.gsub
@@ -215,7 +215,7 @@ local otypes = {
 }
 -------------------------
 
-local function processEffects(o,CurClock)
+local function processEffects(o)
 	local e = o.effects
 	
 	if (o.active ~= false) then
@@ -224,11 +224,11 @@ local function processEffects(o,CurClock)
 				if (o.alphamult == nil) then
 					o.alphamult = 0
 				end
-				o.fadein_at_activation_start = CurClock --effect start
+				o.fadein_at_activation_start = elapsed --effect start
 			end
 			if (o.alphamult~=nil) then
 				local start = o.fadein_at_activation_start
-				o.alphamult = (CurClock-start)/e.fadein_at_activation
+				o.alphamult = (elapsed-start)/e.fadein_at_activation
 				if (o.alphamult > 1) then
 					o.alphamult = nil
 					o.fadein_at_activation_start = nil
@@ -248,12 +248,12 @@ local function processEffects(o,CurClock)
 				if (o.alphamult == nil) then
 					o.alphamult = 0
 				end
-				o.fadeout_at_deactivation_start = CurClock --effect start
+				o.fadeout_at_deactivation_start = elapsed --effect start
 			end
 			if (o.alphamult~=nil) then
 				local start = o.fadeout_at_deactivation_start
 				if (start~=nil) then
-					o.alphamult = 1-(CurClock-start)/e.fadeout_at_deactivation
+					o.alphamult = 1-(elapsed-start)/e.fadeout_at_deactivation
 					if (o.alphamult <= 0) then
 						o.alphamult = nil
 						o.fadeout_at_deactivation_start = nil
@@ -618,9 +618,8 @@ end
 local hookedtodrawing = false
 local fc = 0 --framecount
 local deletionLists = {}
-function widget:Update()
-
-  
+function widget:Update(dt)
+	elapsed = elapsed + dt
 	Main.tooltip = nil
 	handleMouse()
 	
@@ -628,19 +627,13 @@ function widget:Update()
 	fc=fc+1
 	if (fc > 200) then
 		fc = 0
-		local temp = {}
-		for i=1,#WidgetList do
-			local name = WidgetList[i]:GetInfo().name
-			local order = widgetHandler.orderList[name]
-		    local enabled = order and (order > 0)
-			
-			if (enabled) then
-				temp[#temp+1] = WidgetList[i]
-			else
+		for i=#WidgetList,1,-1 do
+			local order = widgetHandler.orderList[WidgetList[i].whInfo.name]
+			if not order or order <= 0 then
+				table.remove(WidgetList,i)
 				table.remove(Main[1],i)
 			end
 		end
-		WidgetList = temp
 	end
 	
 	if (not hookedtodrawing) then --so drawing widget can be loaded after this widget
@@ -661,21 +654,10 @@ function widget:Update()
 	else --process widgets
 		local wl = Main[1]
 		for j=#wl,1,-1 do --iterate backwards
-			if (j==0) then break end
-			local CurClock = clock()
-			
-			--for debugging
-			WG[DrawingTN].LastWidget = "<failed to get widget name>"
-			local w = WidgetList[j]
-			if (w) then
-				local winfo = WidgetList[j]:GetInfo()
-				if (winfo) then
-					LastProcessedWidget = winfo.name
-					WG[DrawingTN].LastWidget = LastProcessedWidget
-				end
-			end
-			--
-			
+			-- GetInfo constructs a fresh table. The handler already stored the name.
+			LastProcessedWidget = WidgetList[j].whInfo.name
+			WG[DrawingTN].LastWidget = LastProcessedWidget
+
 			local dellst = deletionLists[j]
 			if (dellst == nil) then
 				dellst = {}
@@ -708,7 +690,7 @@ function widget:Update()
 					o.lastactivestate = o.active
 					
 					if (o.effects) then
-						processEffects(o,CurClock)
+						processEffects(o)
 					end
 					if ((o.active ~= false) or o.tempactive) then
 						F[o[2]](o) --object draw function

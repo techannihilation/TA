@@ -124,20 +124,40 @@ local floor           = math.floor
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
-do
-  local deactivated = false
-  function showhealthbars(cmd, line, words)
-    if ((words[1])and(words[1]~="0"))or(deactivated) then
-      widgetHandler:UpdateCallIn('DrawWorld')
-      deactivated = false
-    else
-      widgetHandler:RemoveCallIn('DrawWorld')
-      deactivated = true
-    end
+-- F9 and the Options switch control the same call-ins. Leave the widget
+-- loaded so that disabling custom bars does not turn native bars back on.
+local barsVisible = true
+local function setVisible(value)
+  barsVisible = value
+  if value then
+    widgetHandler:UpdateCallIn('DrawWorld')
+    widgetHandler:UpdateCallIn('Update')
+  else
+    widgetHandler:RemoveCallIn('DrawWorld')
+    widgetHandler:RemoveCallIn('Update')
   end
-end --//end do
+end
+
+local function showhealthbars(cmd, line, words)
+  if words[1] then
+    setVisible(words[1] ~= "0")
+  else
+    setVisible(not barsVisible)
+  end
+end
+
+function widget:GetConfigData()
+  return {visible = barsVisible}
+end
+
+function widget:SetConfigData(data)
+  barsVisible = data.visible ~= false
+  if WG.healthbars then setVisible(barsVisible) end
+end
 
 function widget:Initialize()
+  WG.healthbars = {getVisible = function() return barsVisible end, setVisible = setVisible}
+  if not barsVisible then setVisible(false) end
   widgetHandler:RegisterGlobal('DrawManager_healthbars', DrawStatus)
   widgetHandler:RegisterGlobal('MorphUpdate', MorphUpdate)
   widgetHandler:RegisterGlobal('MorphFinished', MorphFinished)
@@ -264,6 +284,7 @@ function widget:Initialize()
 end
 
 function widget:Shutdown()
+  WG.healthbars = nil
   widgetHandler:DeregisterGlobal('DrawManager_healthbars', DrawStatus)
   widgetHandler:DeregisterGlobal('MorphUpdate', MorphUpdate)
   widgetHandler:DeregisterGlobal('MorphFinished', MorphFinished)
@@ -466,6 +487,14 @@ end --//end do
 --------------------------------------------------------------------------------
 
 local DrawUnitInfos
+-- Simulation data is stable between ticks. Skip only units that have
+-- actually been checked and had nothing to draw, never distance-only skips.
+local emptyFrame = {}
+local candidates, candidateCount, candidateFrame = {}, 0, nil
+
+function widget:PlayerChanged()
+  emptyFrame, candidateFrame = {}, nil
+end
 
 do
   --//speedup
@@ -502,13 +531,24 @@ do
         reloadTime    = ud.reloadTime,
         primaryWeapon = ud.primaryWeapon,
       }
+      local def = customInfo[unitDefID]
+      def.simple = not drawFullHealthBars and def.maxShield <= 0 and not def.canStockpile
+        and def.reloadTime < minReloadTime and not (drawJumpJet and def.canJump)
     end
+    ci = customInfo[unitDefID]
+    health,maxHealth,paralyzeDamage,capture,build = GetUnitHealth(unitID)
+    -- Most units need neither an interpolated position nor a distance test.
+    if ci.simple and health and maxHealth and health >= maxHealth and build == 1
+        and (paralyzeDamage or 0) == 0 and (capture or 0) == 0 and not UnitMorphs[unitID] then
+      emptyFrame[unitID] = gameFrame
+      return
+    end
+
     ux, uy, uz = GetUnitViewPosition(unitID)
     if ux == nil then
         return
     end
 
-    ci = customInfo[unitDefID]
     fullText = true
     dx, dy, dz = ux-cx, uy-cy, uz-cz
     dist = dx*dx + dy*dy + dz*dz
@@ -519,9 +559,6 @@ do
       fullText = false
     end
 
-    --// GET UNIT INFORMATION
-    health,maxHealth,paralyzeDamage,capture,build = GetUnitHealth(unitID)
-    --if (not health)    then health=-1   elseif(health<1)    then health=1    end
     if (not maxHealth)or(maxHealth<1) then maxHealth=1 end
     if (not build)     then build=1   end
 
@@ -645,6 +682,8 @@ do
       DrawBars(fullText)
 
       glPopMatrix()
+    elseif health then
+      emptyFrame[unitID] = gameFrame
     end
   end
 
@@ -829,15 +868,25 @@ do
 		
 		if (barShader) then gl.UseShader(barShader); glMyText(0); end
 
-		--// draw bars of units
-		local unitID,unitDefID,unitDef
-		for i=1,#visibleUnits do
-		  unitID    = visibleUnits[i]
-		  unitDefID = GetUnitDefID(unitID)
-		  unitDef   = UnitDefs[unitDefID or -1]
-		  if (unitDef) then
-			DrawUnitInfos(unitID, unitDefID, unitDef)
-		  end
+		-- Compact the list once per tick or visibility change. On subsequent
+		-- draws only revisit possible bars, keeping their positions live.
+		local collect = candidateFrame ~= gameFrame
+		local units, count = candidates, candidateCount
+		if collect then
+			units, count = visibleUnits, #visibleUnits
+			candidateCount, candidateFrame = 0, gameFrame
+		end
+		for i=1,count do
+			local id = units[i]
+			if emptyFrame[id] ~= gameFrame then
+				local defID = GetUnitDefID(id)
+				local def = UnitDefs[defID or -1]
+				if def then DrawUnitInfos(id, defID, def) end
+				if collect and emptyFrame[id] ~= gameFrame then
+					candidateCount = candidateCount + 1
+					candidates[candidateCount] = id
+				end
+			end
 		end
 
 		--// draw bars for features
@@ -905,6 +954,7 @@ do
     if (sec1>1/25) and ((cy-smoothheight)^2 < maxUnitDistance) then
       sec1 = 0
       visibleUnits = GetVisibleUnits(-1,nil,false)
+      candidateFrame = nil
     end
 
     sec2=sec2+dt
@@ -937,7 +987,7 @@ function MorphUpdate(morphTable)
 end
 
 function MorphStart(unitID,morphDef)
-  --return false
+  emptyFrame[unitID], candidateFrame = nil, nil
 end
 
 function MorphStop(unitID)

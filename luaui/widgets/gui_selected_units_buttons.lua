@@ -26,28 +26,7 @@ end
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
--- Automatically generated local definitions
-
-local GL_ONE                   = GL.ONE
-local GL_ONE_MINUS_SRC_ALPHA   = GL.ONE_MINUS_SRC_ALPHA
-local GL_SRC_ALPHA             = GL.SRC_ALPHA
-local glBlending               = gl.Blending
-local glBeginEnd               = gl.BeginEnd
-local glClear                  = gl.Clear
-local glColor                  = gl.Color
-local glPopMatrix              = gl.PopMatrix
-local glPushMatrix             = gl.PushMatrix
-local glRect                   = gl.Rect
-local glRotate                 = gl.Rotate
-local glScale                  = gl.Scale
-local glTexRect                = gl.TexRect
-local glGetTextWidth           = gl.GetTextWidth
-local glGetTextHeight          = gl.GetTextHeight
-local glText                   = gl.Text
-local glTexture                = gl.Texture
-local glTranslate              = gl.Translate
-local glUnitDef                = gl.UnitDef
-local glVertex                 = gl.Vertex
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local spGetModKeyState         = Spring.GetModKeyState
 local spGetMouseState          = Spring.GetMouseState
 local spGetMyTeamID            = Spring.GetMyTeamID
@@ -58,56 +37,16 @@ local spGetTeamUnitsSorted     = Spring.GetTeamUnitsSorted
 local spSelectUnitArray        = Spring.SelectUnitArray
 local spSelectUnitMap          = Spring.SelectUnitMap
 local spSendCommands           = Spring.SendCommands
-local spIsGUIHidden            = Spring.IsGUIHidden
 local spGetSelectedUnitsCount  = Spring.GetSelectedUnitsCount
-
-include("colors.h.lua")
-
--------------------------------------------------------------------------------
--------------------------------------------------------------------------------
-
-local bgcorner = ":n:LuaUI/Images/bgcorner.png"
-local highlightImg = ":n:LuaUI/Images/button-highlight.dds"
-local oldUnitpicsDir = LUAUI_DIRNAME.."Images/oldunitpics/"
-
-local otaIcons = {}
-local function iconTexture(id)
-  if WG['OtaIcons'] then
-    if otaIcons[id] == nil then
-      local path = oldUnitpicsDir .. UnitDefs[id].name .. '.png'
-      otaIcons[id] = VFS.FileExists(path) and path or false
-    end
-    if otaIcons[id] then return otaIcons[id] end
-  end
-  return '#' .. id
-end
-
-local iconsPerRow = 16    -- not functional yet, I doubt I will put this in
-
-local leftmouseColor = {1, 0.72, 0.25, 0.22}
-local middlemouseColor = {1, 1, 1, 0.16}
-local rightmouseColor = {1, 0.4, 0.4, 0.2}
+local columns, pitch, scale
+local hoverClock
 
 local unitTypes = 0
 local activePress = false
 local mouseIcon = -1
-local currentDef = nil
 local unitCounts = {}
-
-local iconSizeX = 64
-local iconSizeY = 64
-local iconImgMult = 0.99
-
-local usedIconSizeX = iconSizeX
-local usedIconSizeY = iconSizeY
-local rectMinX = 0
-local rectMaxX = 0
-local rectMinY = 0
-local rectMaxY = 0
-
-local backgroundDimentions = {}
-local iconMargin = usedIconSizeX / 25   -- changed in ViewResize anyway
-local fontSize = iconSizeY * 0.28   -- changed in ViewResize anyway
+local rectMinX, rectMaxX, rectMinY, rectMaxY
+local backgroundDimensions = {}
 local picList
 
 local playSounds = true
@@ -117,6 +56,7 @@ local rightclick = 'LuaUI/Sounds/buildbar_rem.wav'
 
 local guishaderDisabled = true
 local unitDefIDs = {}  -- List for storing unitDefIDs in order
+local oldIcons = WG.OtaIcons
 local checkSelectedUnits = spGetSelectedUnitsCount() > 0
 local sec = 0
 
@@ -126,10 +66,12 @@ local function rebuildPicList()
   if picList then gl.DeleteList(picList) end
   unitCounts, unitTypes = spGetSelectedUnitsCounts()
   unitDefIDs = {}
+  unitCounts.n = nil
   for id in pairs(unitCounts) do
     unitDefIDs[#unitDefIDs + 1] = id
-    gl.TextureInfo(iconTexture(id))
+    gl.TextureInfo(ui.Icon(id))
   end
+  unitTypes = #unitDefIDs
   table.sort(unitDefIDs)
   picList = gl.CreateList(DrawPicList)
 end
@@ -143,12 +85,12 @@ local function updateGuishader()
       WG['guishader_api'].RemoveRect('selectionbuttons')
       guishaderDisabled = true
     else
-      if backgroundDimentions[1] ~= nil then
+      if backgroundDimensions[1] ~= nil then
         WG['guishader_api'].InsertRect(
-          backgroundDimentions[1],
-          backgroundDimentions[2],
-          backgroundDimentions[3],
-          backgroundDimentions[4],
+          backgroundDimensions[1],
+          backgroundDimensions[2],
+          backgroundDimensions[3],
+          backgroundDimensions[4],
           'selectionbuttons'
         )
         guishaderDisabled = false
@@ -162,39 +104,27 @@ function widget:ViewResize(viewSizeX, viewSizeY)
   vsx = viewSizeX
   vsy = viewSizeY
   
-  usedIconSizeX = math.floor((iconSizeX/2) + ((vsx*vsy) / 115000))
-  usedIconSizeY =  math.floor((iconSizeY/2) + ((vsx*vsy) / 115000))
-  fontSize = usedIconSizeY * 0.28
-  iconMargin = usedIconSizeX / 25
-  
-  if picList then rebuildPicList() end
+  scale = ui.Scale(vsx, vsy)
+  if picList then
+    rebuildPicList()
+    updateGuishader()
+  end
 end
 
-local prevMouseIcon
-local hoverClock = nil
 function widget:DrawScreen()
   if picList then
-    if (spIsGUIHidden()) then return end
-    if mouseIcon ~= prevMouseIcon then
-      rebuildPicList()
-      prevMouseIcon = mouseIcon
-    end
+    if Spring.IsGUIHidden() then return end
     gl.CallList(picList)
-    -- draw the highlights
     local x,y,lb,mb,rb = spGetMouseState()
     mouseIcon = MouseOverIcon(x, y)
-    if (not widgetHandler:InTweakMode() and (mouseIcon >= 0)) then
-      if (lb or mb or rb) then
-        if lb then
-          DrawIconQuad(mouseIcon, leftmouseColor)  --  click highlight
-        elseif mb then
-          DrawIconQuad(mouseIcon, middlemouseColor)  --  click highlight
-        elseif rb then
-          DrawIconQuad(mouseIcon, rightmouseColor)  --  click highlight
-        end
-      else
-        --DrawIconQuad(mouseIcon, hoverColor)  --  hover highlight
-      end
+    if not widgetHandler:InTweakMode() and mouseIcon >= 0 then
+      local x1 = rectMinX + mouseIcon % columns * pitch
+      local y1 = rectMinY + math.floor(mouseIcon / columns) * pitch
+      if rb then gl.Color(1, 0.4, 0.35, 0.25)
+      elseif lb or mb then gl.Color(1, 0.8, 0.4, 0.25)
+      else gl.Color(1, 1, 1, 0.13) end
+      gl.Rect(x1 + 1, y1 + 1, x1 + pitch - 1, y1 + pitch - 1)
+      gl.Color(1, 1, 1, 1)
       if hoverClock == nil then hoverClock = os.clock() end
       if WG['tooltip'] ~= nil and os.clock() - hoverClock > 0.6 then
         WG['tooltip'].ShowTooltip('selectedunitbuttons', "\255\215\255\215Selected units\n \255\255\255\255Left click\255\210\210\210: Remove all other unit types\n \255\255\255\255Left click + CTRL\255\210\210\210: Select all units of this type on map\n \255\255\255\255Left click + ALT\255\210\210\210: Remove all by 1 unit of this unit type\n \255\255\255\255Right click\255\210\210\210: Remove that unit type from the selection\n \255\255\255\255Right click + CTRL\255\210\210\210: Only remove 1 unit from that unit type\n \255\255\255\255Middle click\255\210\210\210: Move to the center location of the selected unit(s)\n \255\255\255\255Middle click + CTRL\255\210\210\210: Move to the center off whole selection")
@@ -205,7 +135,8 @@ function widget:DrawScreen()
   end
 end
 
-function widget:CommandsChanged()
+-- Command state changes do not affect the per-type selection counts.
+function widget:SelectionChanged()
   checkSelectedUnits = spGetSelectedUnitsCount() > 0
   if not checkSelectedUnits and picList then
     gl.DeleteList(picList)
@@ -221,6 +152,10 @@ function widget:UnitDestroyed(unitID, unitDefID)
 end
 
 function widget:Update(dt)
+  if oldIcons ~= WG.OtaIcons then
+    oldIcons = WG.OtaIcons
+    checkSelectedUnits = true
+  end
   sec = sec + dt
   if checkSelectedUnits and sec > 0.09 then
     sec = 0
@@ -229,7 +164,7 @@ function widget:Update(dt)
       rebuildPicList()
       updateGuishader()
     else
-      self:CommandsChanged()
+      self:SelectionChanged()
     end
   end
 end
@@ -241,123 +176,41 @@ end
 function widget:Shutdown()
   if picList then
     gl.DeleteList(picList)
+    picList = nil
   end
-  enabled = false
   updateGuishader()
 end
 
 function DrawPicList()
   if unitTypes <= 0 then return end
 
-  local xmid = vsx * 0.5
-  local width = math.floor(usedIconSizeX * unitTypes)
-  rectMinX = math.floor(xmid - (0.5 * width))
-  rectMaxX = math.floor(xmid + (0.5 * width))
-  rectMinY = 0
-  rectMaxY = math.floor(rectMinY + usedIconSizeY)
-  
-  -- Draw background bar
-  local xmin = math.floor(rectMinX)
-  local xmax = math.floor(rectMinX + (usedIconSizeX * unitTypes))
-  if ((xmax < 0) or (xmin > vsx)) then return end  -- Bail
-  
-  local ymin = rectMinY
-  local ymax = rectMaxY
-  local xmid = (xmin + xmax) * 0.5
-  local ymid = (ymin + ymax) * 0.5
-  
-  backgroundDimentions = {xmin-iconMargin-0.5, ymin, xmax+iconMargin+0.5, ymax+iconMargin-1}
-  gl.Color(0,0,0,0.66)
-  Rect(backgroundDimentions[1],backgroundDimentions[2],backgroundDimentions[3],backgroundDimentions[4],usedIconSizeX / 7)
-  local borderPadding = iconMargin
-  glColor(1,1,1,0.025)
-  Rect(backgroundDimentions[1]+borderPadding, backgroundDimentions[2]+borderPadding, backgroundDimentions[3]-borderPadding, backgroundDimentions[4]-borderPadding, usedIconSizeX / 9)
-
-  -- Draw the buildpics using sorted unitDefIDs
-  for icon, udid in ipairs(unitDefIDs) do
-    local count = unitCounts[udid]
-    DrawUnitDefTexture(udid, icon - 1, count, 0)  -- row set to 0
+  -- Let broad mixed selections wrap without covering the unit or player panels.
+  local available = vsx - 576 * scale - 8
+  pitch = math.floor(math.min(41 * scale, math.sqrt(available * vsy * 0.4 / unitTypes)))
+  columns = math.min(unitTypes, math.max(1, math.floor(available / pitch)))
+  local rows = math.ceil(unitTypes / columns)
+  rectMinX = math.floor((vsx - columns * pitch) / 2)
+  rectMaxX = rectMinX + columns * pitch
+  rectMinY = math.floor(4 * scale)
+  rectMaxY = rectMinY + rows * pitch
+  backgroundDimensions = {rectMinX, rectMinY, rectMaxX, rectMaxY}
+  ui.Panel(rectMinX, rectMinY, rectMaxX, rectMaxY)
+  local pad = math.ceil(pitch * 0.095) * ui.iconFrame
+  for i, id in ipairs(unitDefIDs) do
+    local x = rectMinX + (i - 1) % columns * pitch
+    local y = rectMinY + math.floor((i - 1) / columns) * pitch
+    gl.Color(1, 1, 1, 1)
+    ui.IconRect(ui.Icon(id), x + pad, y + pad, x + pitch - pad, y + pitch - pad)
+    if unitCounts[id] > 1 then
+      local label, size = tostring(unitCounts[id]), pitch * 0.31
+      gl.Color(0.035, 0.048, 0.06, 0.95)
+      gl.Rect(x + pitch - ui.Width(label, size) - 6, y + 1, x + pitch - 1, y + size + 2)
+      gl.Color(ui.text)
+      ui.Text(label, x + pitch - 3, y + 2 + size * 0.5, size, "rv")
+    end
   end
+  gl.Color(1, 1, 1, 1)
 end
-
-function DrawUnitDefTexture(unitDefID, iconPos, count, row)
-  local usedIconImgMult = iconImgMult
-  local ypad2 = -usedIconSizeY / 50
-  local color = {1, 1, 1, 0.9}
-  if mouseIcon ~= -1 then
-    color = {1, 1, 1, 0.75}
-  end
-  if iconPos == mouseIcon then
-    usedIconImgMult = iconImgMult * 1.08
-    color = {1, 1, 1, 1}
-    ypad2 = 0
-  end
-  local yPad = (usedIconSizeY * (1 - usedIconImgMult)) / 2
-  local xPad = (usedIconSizeX * (1 - usedIconImgMult)) / 2
-  
-  local xmin = math.floor(rectMinX + (usedIconSizeX * iconPos)) + xPad
-  local xmax = xmin + usedIconSizeX - xPad - xPad
-  if ((xmax < 0) or (xmin > vsx)) then return end  -- Bail
-  
-  local ymin = rectMinY + yPad
-  local ymax = rectMaxY - yPad
-  local xmid = (xmin + xmax) * 0.5
-  local ymid = (ymin + ymax) * 0.5
-
-  glColor(color)
-  glTexture(iconTexture(unitDefID))
-  glTexRect(math.floor(xmin + iconMargin), math.floor(ymin + iconMargin + ypad2), math.ceil(xmax - iconMargin), math.ceil(ymax - iconMargin + ypad2))
-  glTexture(false)
-  
-  if count > 1 then
-    -- Draw the count text
-    local offset = math.ceil((ymax - (ymin + iconMargin + iconMargin)) / 20)
-    glText(count, xmax - iconMargin - offset, ymin + iconMargin + iconMargin + offset + (fontSize / 16) - (yPad / 2), fontSize, "or")
-  end
-end
-
-function Rect(px, py, sx, sy, cs)
-  px, py = math.floor(px), math.floor(py)
-  sx, sy = math.ceil(sx), math.ceil(sy)
-  cs = math.floor(cs)
-  glTexture(false)
-  glRect(px, py, sx, py + cs)
-  glRect(px, sy - cs, sx, sy)
-  glRect(px, py + cs, px + cs, sy - cs)
-  glRect(sx - cs, py + cs, sx, sy - cs)
-  glRect(px + cs, py, sx - cs, sy)
-end
-
-
-function DrawIconQuad(iconPos, color)
-  local usedIconImgMult = iconImgMult * 1.08
-
-  local yPad = (usedIconSizeY * (1 - usedIconImgMult)) / 2
-  local xPad = (usedIconSizeX * (1 - usedIconImgMult)) / 2
-
-  local xmin = math.floor(rectMinX + (usedIconSizeX * iconPos)) + xPad
-  local xmax = xmin + usedIconSizeX - xPad - xPad
-  if ((xmax < 0) or (xmin > vsx)) then return end  -- Bail
-
-  local ymin = rectMinY
-  local ymax = rectMaxY - yPad
-  local xmid = (xmin + xmax) * 0.5
-  local ymid = (ymin + ymax) * 0.5
-
-  gl.Texture(highlightImg)
-  gl.Color(color)
-  glTexRect(xmin + iconMargin, ymin + iconMargin + iconMargin, xmax - iconMargin, ymax - iconMargin)
-  gl.Texture(false)
-  
-  Rect(xmin + iconMargin, ymin + iconMargin + iconMargin, xmax - iconMargin, ymax - iconMargin, (xmax - xmin) / 15)
-  glBlending(GL_SRC_ALPHA, GL_ONE)
-  gl.Color(color[1], color[2], color[3], color[4] / 2)
-  Rect(xmin + iconMargin, ymin + iconMargin + iconMargin, xmax - iconMargin, ymax - iconMargin, (xmax - xmin) / 15)
-  glBlending(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-end
-
--------------------------------------------------------------------------------
--------------------------------------------------------------------------------
 
 function widget:MousePress(x, y, button)
   mouseIcon = MouseOverIcon(x, y)
@@ -441,20 +294,12 @@ function widget:MouseRelease(x, y, button)
   if (units.n ~= nil) then
     units.n = nil
   end
-  local unitDefID = -1
-  local unitTable = nil
-  local count = 0
-  for udid, uTable in pairs(units) do
-    count = count + 1
-  end
-  unitDefID = unitDefIDs[icon + 1]  -- Get the unitDefID corresponding to the icon
-  unitTable = units[unitDefID]
+  local unitDefID = unitDefIDs[icon + 1]
+  local unitTable = units[unitDefID]
   
-  if (unitTable == nil or count ~= unitTypes) then
+  if unitTable == nil then
     return -1
   end
-  
-  local alt, ctrl, meta, shift = spGetModKeyState()
   
   if (button == 1) then
     LeftMouseButton(unitDefID, unitTable)
@@ -468,24 +313,11 @@ function widget:MouseRelease(x, y, button)
 end
 
 function MouseOverIcon(x, y)
-  if (unitTypes <= 0) then return -1 end
-  if (x < rectMinX)   then return -1 end
-  if (x > rectMaxX)   then return -1 end
-  if (y < rectMinY)   then return -1 end
-  if (y > rectMaxY)   then return -1 end
-
-  local icon = math.floor((x - rectMinX) / usedIconSizeX)
-  -- Clamp the icon range
-  if (icon < 0) then
-    icon = 0
-  end
-  if (icon >= unitTypes) then
-    icon = (unitTypes - 1)
-  end
-  return icon
+  if not picList or unitTypes <= 0 then return -1 end
+  if x < rectMinX or x >= rectMaxX or y < rectMinY or y >= rectMaxY then return -1 end
+  local index = math.floor((y - rectMinY) / pitch) * columns + math.floor((x - rectMinX) / pitch)
+  return index < unitTypes and index or -1
 end
-
--------------------------------------------------------------------------------
 
 function widget:IsAbove(x, y)
   local icon = MouseOverIcon(x, y)
@@ -496,7 +328,7 @@ function widget:IsAbove(x, y)
 end
 
 function widget:GetTooltip(x, y)
-  local ud = currentDef
+  local ud = UnitDefs[unitDefIDs[MouseOverIcon(x, y) + 1]]
   if (not ud) then
     return ''
   end
