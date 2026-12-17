@@ -29,7 +29,6 @@ To install the game, 3 options:
 Run the Lua regression tests from the repository root.
 
 ```bash
-lua5.1 tests/terraform/run.lua
 lua5.1 tests/sharing/run.lua
 lua5.1 tests/metalspots/run.lua
 lua5.1 tests/loading/run.lua
