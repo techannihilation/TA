@@ -68,6 +68,8 @@ local maxHeightDifference = 100 -- max difference of height around terraforming,
 local maxAbsoluteHeight = 2000
 local maxRampGradient = 5
 local terraformSpeedMultiplier = 40
+local energyPerCubicElmo = 0.03
+local manualDurationMultiplier = 8
 
 --ramp dimensions
 local maxTotalRampLength = 3000
@@ -1548,16 +1550,6 @@ function taskController.OwnsMoveCtrl(unitID)
 		and Spring.MoveCtrl.GetTag(unitID) == taskController.moveCtrlTag
 end
 
-function taskController.RestoreCapturedStructureBlocking(unitID, capture)
-	if not capture.noBlocking or not taskController.OwnsMoveCtrl(unitID) then
-		return
-	end
-	Spring.MoveCtrl.SetNoBlocking(unitID, false)
-	taskController.RestoreBlockingState(unitID, capture.blocking)
-	capture.noBlocking = false
-	capture.blocking = nil
-end
-
 function taskController.UpdateCapturedStructurePosition(unitID, capture)
 	if not spValidUnitID(unitID)
 		or spGetUnitIsDead(unitID)
@@ -1598,9 +1590,12 @@ function taskController.RestoreCapturedStructure(unitID, capture)
 	if spValidUnitID(unitID) and not spGetUnitIsDead(unitID)
 			and taskController.OwnsMoveCtrl(unitID) then
 		taskController.UpdateCapturedStructurePosition(unitID, capture)
-		taskController.RestoreCapturedStructureBlocking(unitID, capture)
+		-- Cancellation can skip the temporary unblock during terrain application.
+		local blocking = capture.blocking or taskController.GetBlockingState(unitID)
 		Spring.MoveCtrl.SetTag(unitID, 0)
 		Spring.MoveCtrl.Disable(unitID)
+		-- Recoil removes the footprint when it destroys the script move type.
+		taskController.RestoreBlockingState(unitID, blocking)
 	end
 	taskController.capturedStructures[unitID] = nil
 end
@@ -1624,8 +1619,12 @@ function taskController.ReleaseTaskStructures(task)
 			capture.owners[task.id] = nil
 			if next(capture.owners) then
 				if taskController.OwnsMoveCtrl(unitID) then
-					taskController.RestoreCapturedStructureBlocking(unitID, capture)
 					taskController.UpdateCapturedStructurePosition(unitID, capture)
+					if capture.blocking then
+						Spring.MoveCtrl.SetNoBlocking(unitID, false)
+						taskController.RestoreBlockingState(unitID, capture.blocking)
+						capture.blocking = nil
+					end
 				end
 			else
 				taskController.RestoreCapturedStructure(unitID, capture)
@@ -1729,7 +1728,7 @@ function taskController.ValidateTaskStructures(task)
 	return true
 end
 
-function taskController.SetTaskStructuresNoBlocking(task, noBlocking)
+function taskController.UnblockTaskStructures(task)
 	local valid = true
 	local unitIDs = taskController.GetSortedTaskStructureIDs(task)
 	for i = 1, #unitIDs do
@@ -1737,15 +1736,8 @@ function taskController.SetTaskStructuresNoBlocking(task, noBlocking)
 		if structure[unitID] and spValidUnitID(unitID) and not spGetUnitIsDead(unitID) then
 			if taskController.OwnsMoveCtrl(unitID) then
 				local capture = taskController.capturedStructures[unitID]
-				if noBlocking then
-					if not capture.noBlocking then
-						capture.blocking = taskController.GetBlockingState(unitID)
-						capture.noBlocking = true
-					end
-					Spring.MoveCtrl.SetNoBlocking(unitID, true)
-				else
-					taskController.RestoreCapturedStructureBlocking(unitID, capture)
-				end
+				capture.blocking = taskController.GetBlockingState(unitID)
+				Spring.MoveCtrl.SetNoBlocking(unitID, true)
 			else
 				valid = false
 			end
@@ -1800,7 +1792,8 @@ function taskController.StartTask(unitID, unitDefID, teamID, cmdParams, cmdTag)
 	end
 
 	local durationSeconds = math.max(1, frozen.work / (buildSpeed * terraformSpeedMultiplier))
-	local durationFrames = math.ceil(durationSeconds * Game.gameSpeed)
+	-- Apply the multiplier to the minimum work time as well.
+	local durationFrames = manualDurationMultiplier * math.ceil(durationSeconds * Game.gameSpeed)
 
 	taskController.nextTaskID = taskController.nextTaskID + 1
 	local task = {
@@ -1813,6 +1806,7 @@ function taskController.StartTask(unitID, unitDefID, teamID, cmdParams, cmdTag)
 		anchor = anchor,
 		buildDistance = buildDistance,
 		useBuildAnimation = unitDef and unitDef.isBuilder,
+		energyPerFrame = frozen.volume * energyPerCubicElmo / durationFrames,
 		remainingFrames = durationFrames,
 		totalFrames = durationFrames,
 		started = false,
@@ -2000,11 +1994,25 @@ function taskController.UpdateTask(task, gameFrame)
 		return
 	end
 
+	-- Allow partial work even when a full frame costs more than team storage.
+	local progress = math.min(1, task.remainingFrames)
+	local available = Spring.GetTeamResources(task.teamID, "energy")
+	local cost = task.energyPerFrame * progress
+	if available < cost then
+		cost = available
+		progress = cost / task.energyPerFrame
+	end
+	if cost <= 0 or not Spring.UseTeamResource(task.teamID, "energy", cost) then
+		taskController.StopBuilding(task)
+		taskController.SetState(task, "paused")
+		return
+	end
+
 	if not task.building then
 		taskController.StartBuilding(task)
 	end
 	task.started = true
-	task.remainingFrames = task.remainingFrames - 1
+	task.remainingFrames = task.remainingFrames - progress
 	taskController.SetState(task, "working")
 
 	if task.remainingFrames > 0 then
@@ -2020,8 +2028,7 @@ function taskController.UpdateTask(task, gameFrame)
 		return
 	end
 
-	if not taskController.SetTaskStructuresNoBlocking(task, true) then
-		taskController.SetTaskStructuresNoBlocking(task, false)
+	if not taskController.UnblockTaskStructures(task) then
 		taskController.CancelTask(
 			task,
 			"Terraform canceled: control of a building was lost.",
@@ -2031,7 +2038,6 @@ function taskController.UpdateTask(task, gameFrame)
 	end
 
 	local applied = delayedTerraform.Apply(task.frozen, USE_TERRAIN_TEXTURE_CHANGE)
-	taskController.SetTaskStructuresNoBlocking(task, false)
 	if applied then
 		taskController.RefreshAllyTeamTerrain(task.teamID)
 		taskController.ReleaseTask(task, true)

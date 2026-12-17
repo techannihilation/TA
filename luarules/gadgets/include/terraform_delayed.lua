@@ -430,6 +430,7 @@ local function calculateWork(frozen)
 		work = work + abs(point.finalHeight - point.initialHeight)
 	end
 	frozen.work = work
+	frozen.volume = work * GRID_SIZE * GRID_SIZE
 end
 
 function DelayedTerraform.FreezeSegments(segments, segmentCount, maxHeightDifference)
