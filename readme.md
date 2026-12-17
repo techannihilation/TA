@@ -32,6 +32,8 @@ Run the Lua regression tests from the repository root.
 lua5.1 tests/sharing/run.lua
 lua5.1 tests/metalspots/run.lua
 lua5.1 tests/loading/run.lua
+lua5.1 tests/terraform/run.lua
+for test in tests/hud/*.lua; do lua5.1 "$test" || exit 1; done
 ```
 
 The command `./start.sh headless "$HOME/.local/share/techa-test"` also loads the checkout in Recoil, runs five game seconds and checks the log for Lua errors. Both `headless` and `full` accept the same engine selection as `run`. Use `full` to exercise the graphics driver and shaders. CI runs the headless test on both releases.

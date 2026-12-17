@@ -27,6 +27,7 @@ jobs:
           lua5.1 tests/metalspots/run.lua
           lua5.1 tests/loading/run.lua
           lua5.1 tests/terraform/run.lua
+          for test in tests/hud/*.lua; do lua5.1 "$test" || exit 1; done
 
       - name: Load this checkout with Recoil ${{ matrix.recoil }}
         run: timeout 180s ./start.sh headless "$RUNNER_TEMP/techa" --recoil-version="${{ matrix.recoil }}"
