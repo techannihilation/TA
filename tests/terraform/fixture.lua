@@ -8,11 +8,8 @@ function Fixture.Create(options)
 		heights = {},
 		original = function() return 0 end,
 		ground = function() return 0 end,
-		metal = 0,
 		energy = 1000000,
-		spent = 0,
 		energySpent = 0,
-		paymentAttempts = 0,
 		writes = 0,
 		batches = 0,
 		messages = {},
@@ -70,21 +67,15 @@ function Fixture.Create(options)
 			fixture.heights[x][z] = height
 			fixture.writes = fixture.writes + 1
 		end,
-		UseTeamResource = function(teamID, resources)
-			assert(teamID == fixture.teamID and type(resources) == "table")
-			local metal = resources.m or 0
-			local energy = resources.e or 0
-			assert(metal >= 0 and metal < math.huge)
-			assert(energy >= 0 and energy < math.huge)
-			assert(metal > 0 or energy > 0)
-			fixture.paymentAttempts = fixture.paymentAttempts + 1
-			if metal > fixture.metal or energy > fixture.energy then
-				return false
-			end
-			fixture.metal = fixture.metal - metal
-			fixture.energy = fixture.energy - energy
-			fixture.spent = fixture.spent + metal
-			fixture.energySpent = fixture.energySpent + energy
+		GetTeamResources = function(teamID, resource)
+			assert(teamID == fixture.teamID and resource == "energy")
+			return fixture.energy
+		end,
+		UseTeamResource = function(teamID, resource, amount)
+			assert(teamID == fixture.teamID and resource == "energy")
+			assert(amount > 0 and amount <= fixture.energy)
+			fixture.energy = fixture.energy - amount
+			fixture.energySpent = fixture.energySpent + amount
 			return true
 		end,
 		ValidUnitID = function(id) return id == fixture.unitID end,
@@ -130,25 +121,6 @@ function Fixture:Wall(height, terraformType)
 		256, 256, 272, 256, self.unitID}
 end
 
-function Fixture:Area(height, terraformType)
-	return {terraformType or 1, self.teamID, 1, height, 4, 1, 0,
-		224, 224, 288, 224, 288, 288, 224, 288, self.unitID}
-end
-
-function Fixture:Ramp(height)
-	return {4, self.teamID, 0, 100, 2, 1, 0,
-		192, height, 256, 320, height, 256, self.unitID}
-end
-
-function Fixture:Extend(height)
-	local command = {2, self.teamID, 0, 24, 17, 1, 0, 192, 256, 320, 256}
-	for _ = 1, 17 do
-		command[#command + 1] = height
-	end
-	command[#command + 1] = self.unitID
-	return command
-end
-
 function Fixture:Start(command)
 	self.command = {id = 39801, tag = self.frame + 1}
 	assert(self.gadget:AllowCommand(self.unitID, self.unitDefID, self.teamID,
@@ -169,13 +141,6 @@ function Fixture:Step(count)
 		self.frame = self.frame + 1
 		self.gadget:GameFrame(self.frame)
 	end
-end
-
-function Fixture:Finish()
-	local task = self:Task()
-	assert(task)
-	self:Step(task.remainingFrames)
-	assert(not self:Task(), "job did not finish")
 end
 
 return Fixture

@@ -23,10 +23,10 @@ jobs:
 
       - name: Run Lua regression tests
         run: |
-          lua5.1 tests/terraform/run.lua
           lua5.1 tests/sharing/run.lua
           lua5.1 tests/metalspots/run.lua
           lua5.1 tests/loading/run.lua
+          lua5.1 tests/terraform/run.lua
 
       - name: Load this checkout with Recoil ${{ matrix.recoil }}
         run: timeout 180s ./start.sh headless "$RUNNER_TEMP/techa" --recoil-version="${{ matrix.recoil }}"
