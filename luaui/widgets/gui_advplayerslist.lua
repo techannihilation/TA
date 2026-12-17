@@ -97,7 +97,7 @@ local gl_CreateList	      = gl.CreateList
 local gl_BeginEnd         = gl.BeginEnd
 local gl_DeleteList	      = gl.DeleteList
 local gl_CallList         = gl.CallList
-local MainList, Background, ShareSlider
+local MainList, Background
 local roster = { dirty = true }
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local gl_Text = ui.Text
@@ -126,7 +126,6 @@ local pics = {
 	cpuPic          = imageDirectory.."cpu.dds",
 	selectPic       = imageDirectory.."select.png",
 	barPic          = imageDirectory.."bar.png",
-	amountPic       = imageDirectory.."amount.png",
 	pointPic        = imageDirectory.."point.dds",
 	lowPic          = imageDirectory.."low.dds",
 	arrowPic        = imageDirectory.."arrow.dds",
@@ -269,14 +268,8 @@ local gameStarted = false
 local clickToMove                  = nil    -- click detection for moving the widget
 local moveStart                    = nil    -- position of the cursor before dragging the widget
 
-local energyPlayer                 = nil    -- player to share energy with (nil when no energy sharing)
-local metalPlayer                  = nil    -- player to share metal with(nil when no metal sharing)
-local amountEM                     = 0      -- amount of metal/energy to share/ask
-local amountEMMax                  = nil    -- max amount of metal/energy to share/ask
-local sliderPosition               = 0      -- slider position in metal and energy sharing
-local sliderOrigin                  = nil   -- position of the cursor before dragging the widget
-
-local firstclick                   = 0		--
+local shareDrag, unitClickTeam, unitClickTime
+local sliderTravel = 39
 
 local dblclickPeriod = 0.4
 local backgroundMargin = 7
@@ -310,10 +303,9 @@ local drawList       	= {}
 local drawListOffset 	= {}
 local backgroundDirty = true
 local mainListDirty = true
-local shareSliderDirty = true
 local HasActiveMainListEffects
 local teamN	
-local prevClickTime  	= os.clock()
+local prevClickTime = -1
 local specListShow = true
 
 --------------------------------------------------
@@ -912,9 +904,6 @@ function widget:Shutdown()
 	widgetHandler:DeregisterGlobal('FpsEvent')
 	widgetHandler:DeregisterGlobal('GpuMemEvent')
 	widgetHandler:DeregisterGlobal('SystemEvent')
-	if ShareSlider then
-		gl_DeleteList(ShareSlider)
-	end
 	if MainList then
 		gl_DeleteList(MainList)
 	end
@@ -983,14 +972,9 @@ function GetAllPlayers()
 		end
 		playerSpecs[i] = true		-- (this isnt correct when team consists of only AI)
 	end
-	specPlayers = Spring_GetTeamList()
-	for _,playerID in ipairs(specPlayers) do
-		local active,_,spec = Spring_GetPlayerInfo(playerID)
-		if spec == true then
-			if active == true then
-				player[playerID] = CreatePlayer(playerID)
-			end
-		end
+	for _, playerID in ipairs(Spring_GetPlayerList(-1, true)) do
+		local _, active, spec = Spring_GetPlayerInfo(playerID)
+		if active and spec then player[playerID] = CreatePlayer(playerID) end
 	end
 end
 
@@ -1014,7 +998,7 @@ function round(num, idp)
 end
 
 function GetSkill(playerID)
-	local customtable = select(11,Spring_GetPlayerInfo(playerID)) -- player custom table
+	local customtable = select(11,Spring_GetPlayerInfo(playerID)) or {}
 	local tsMu = customtable.skill
 	local tsSigma = customtable.skilluncertainty
 	local tskill = ""
@@ -1078,10 +1062,8 @@ function CreatePlayer(playerID)
 	if aliveAllyTeams[tallyteam] ~= nil  and  (mySpecStatus or myAllyTeamID == tallyteam) then
 		energy, energyStorage,_, energyIncome = Spring_GetTeamResources(tteam, "energy")
 		metal, metalStorage,_, metalIncome = Spring_GetTeamResources(tteam, "metal")
-		energy = math.floor(energy)
-		metal = math.floor(metal)
-		if energy < 0 then energy = 0 end
-		if metal < 0 then metal = 0 end
+		energy, metal = math.max(0, math.floor(energy or 0)), math.max(0, math.floor(metal or 0))
+		energyStorage, metalStorage = energyStorage or 0, metalStorage or 0
 	end
 	
 	return {
@@ -1105,8 +1087,10 @@ function CreatePlayer(playerID)
 		ai               = false,
 		energy           = energy,
 		energyStorage    = energyStorage,
+		energyIncome     = energyIncome,
 		metal            = metal,
 		metalStorage     = metalStorage,
+		metalIncome      = metalIncome,
 	}
 	
 end
@@ -1117,23 +1101,15 @@ function CreatePlayerFromTeam(teamID) -- for when we don't have a human player o
 	
 	local _,_, isDead, isAI, tside, tallyteam = Spring_GetTeamInfo(teamID)
 	local tred, tgreen, tblue                 = Spring_GetTeamColor(teamID)
-	local tname, ttotake, tskill
+	local tname, ttotake, tskill, tai
 	local tdead = true
 
 	if isAI then
-	
-		local version
-		
-		_,_,_,_, tname, version = Spring_GetAIInfo(teamID)
-		
-		if type(version) == "string" then
-			tname = "AI:" .. tname .. "-" .. version
-		else
-			tname = "AI:" .. tname
-		end
-		
+		local _, name, _, shortName = Spring_GetAIInfo(teamID)
+		if not name or name == "" or name == "UNKNOWN" then name = shortName end
+		tname = "AI: " .. (name or tostring(teamID))
 		ttotake = false
-		tdead = false
+		tdead = isDead
 		tai = true
 		
 	else
@@ -1158,12 +1134,10 @@ function CreatePlayerFromTeam(teamID) -- for when we don't have a human player o
 	-- resources
 	local energy, energyStorage, energyIncome, metal, metalStorage, metalIncome = 0,1,0,1,0,0
 	if aliveAllyTeams[tallyteam] ~= nil  and  (mySpecStatus or myAllyTeamID == tallyteam) then
-		energy, energyStorage,_, energyIncome = Spring_GetTeamResources(teamID, "energy") or 0
-		metal, metalStorage,_, metalIncome = Spring_GetTeamResources(teamID, "metal") or 0
-		energy = math.floor(energy)
-		metal = math.floor(metal)
-		if energy < 0 then energy = 0 end
-		if metal < 0 then metal = 0 end
+		energy, energyStorage, _, energyIncome = Spring_GetTeamResources(teamID, "energy")
+		metal, metalStorage, _, metalIncome = Spring_GetTeamResources(teamID, "metal")
+		energy, metal = math.max(0, math.floor(energy or 0)), math.max(0, math.floor(metal or 0))
+		energyStorage, metalStorage = energyStorage or 0, metalStorage or 0
 	end
 	
 	return{
@@ -1183,8 +1157,10 @@ function CreatePlayerFromTeam(teamID) -- for when we don't have a human player o
 		ai 							 = tai,
 		energy           = energy,
 		energyStorage    = energyStorage,
+		energyIncome     = energyIncome,
 		metal            = metal,
 		metalStorage     = metalStorage,
+		metalIncome      = metalIncome,
 	}
 	
 end
@@ -1322,7 +1298,6 @@ function SortList()
 	end
 	backgroundDirty = true
 	mainListDirty = true
-	shareSliderDirty = true
 	
 end
 
@@ -1504,7 +1479,7 @@ local function drawRoster()
 	gl.Translate(-widgetPosX, -widgetPosY, 0)
 	gl_CallList(Background)
 	gl_CallList(MainList)
-	if ShareSlider and (energyPlayer or metalPlayer) then gl_CallList(ShareSlider) end
+	if shareDrag then DrawShareSlider() end
 	gl.PopMatrix()
 end
 
@@ -1520,12 +1495,12 @@ function widget:DrawScreen()
 		and mouseY <= widgetPosY + widgetHeight * widgetScale
 	if not Background then CreateBackground() end
 	local moved = mouseX ~= roster.mouseX or mouseY ~= roster.mouseY
-	if not MainList or (moved and (hovering or drawTipText)) then
+	if not MainList or (not shareDrag and moved and (hovering or drawTipText)) then
 		CreateMainList()
 	end
 
 	-- Tooltips can extend beyond the roster and sliders follow the pointer.
-	if hovering or drawTipText or energyPlayer or metalPlayer then
+	if hovering or drawTipText or shareDrag then
 		return drawRoster()
 	end
 	if roster.dirty then
@@ -1548,11 +1523,6 @@ function CreateLists()
 	UpdateAlliances()
 	GetAliveAllyTeams()
 	
-	if m_resources.active then
-		if UpdateResources() then
-			shareSliderDirty = true
-		end
-	end
 	if UpdatePlayerResources() then
 		mainListDirty = true
 	end
@@ -1568,10 +1538,6 @@ function CreateLists()
 	if mainListDirty or not MainList then
 		CreateMainList()
 		mainListDirty = false
-	end
-	if shareSliderDirty or not ShareSlider or energyPlayer ~= nil or metalPlayer ~= nil then
-		CreateShareSlider()
-		shareSliderDirty = false
 	end
 end
 
@@ -1677,36 +1643,6 @@ end
 ---------------------------------------------------------------------------------------------------
 
 
-function UpdateResources()
-	local oldAmountEM = amountEM
-	local oldAmountEMMax = amountEMMax
-	if energyPlayer ~= nil then
-		if energyPlayer.team == myTeamID then
-			local current,storage = Spring_GetTeamResources(myTeamID,"energy")
-			amountEMMax = storage - current
-			amountEM = amountEMMax*sliderPosition/39
-			amountEM = amountEM-(amountEM%1)			
-		else
-			amountEMMax = Spring_GetTeamResources(myTeamID,"energy")
-			amountEM = amountEMMax*sliderPosition/39
-			amountEM = amountEM-(amountEM%1)
-		end
-	end
-	if metalPlayer ~= nil then
-		if metalPlayer.team == myTeamID then
-			local current, storage = Spring_GetTeamResources(myTeamID,"metal")
-			amountEMMax = storage - current
-			amountEM = amountEMMax*sliderPosition/39
-			amountEM = amountEM-(amountEM%1)			
-		else
-			amountEMMax = Spring_GetTeamResources(myTeamID,"metal")
-			amountEM = amountEMMax*sliderPosition/39
-			amountEM = amountEM-(amountEM%1)
-		end
-	end
-	return oldAmountEM ~= amountEM or oldAmountEMMax ~= amountEMMax
-end
-
 function CheckTime()
 	local period = 0.5
 	now = os.clock()
@@ -1749,7 +1685,7 @@ function CreateMainList(tip)
 		gl_DeleteList(MainList)
 	end
 	MainList = gl_CreateList(function()
-		drawTipText = nil
+		drawTipText, tipText = nil, nil
 		for i, drawObject in ipairs(drawList) do
 			if drawObject == -5 then
 				specsLabelOffset = drawListOffset[i]
@@ -1778,6 +1714,7 @@ function CreateMainList(tip)
 				leader = true
 			else
 				DrawPlayer(drawObject, leader, drawListOffset[i], mouseX, mouseY)
+				leader = false
 			end
 			
 			-- draw player tooltip later so they will be on top of players drawn below
@@ -1786,7 +1723,7 @@ function CreateMainList(tip)
 			end
 			
 		end
-		if drawTipText ~= nil then 
+		if drawTipText and not shareDrag then
 			tipText = drawTipText
 			DrawTip(mouseX, mouseY)
 		end
@@ -1919,7 +1856,7 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 					end
 					if m_share.active == true and dead ~= true then
 						DrawShareButtons(posY, needm, neede)
-						if tipY == true then ShareTip(mouseX, playerID) end
+						if tipY == true then ShareTip(mouseX, team) end
 					end
 				end
 				if drawAllyButton and dead ~= true then 
@@ -1966,7 +1903,7 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 				local m = player[playerID].metal
 				local ms = player[playerID].metalStorage
 				local mi = player[playerID].metalIncome
-				if es > 0 then
+				if es and es > 0 then
 					DrawResources(e, es, m, ms, posY, dead)
 					if tipY == true then ResourcesTip(mouseX, e, es, ei, m, ms, mi) end
 				end
@@ -2017,7 +1954,6 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 		end
 		
 	end
-	leader = false
 	gl_Texture(false)
 end
 
@@ -2071,6 +2007,8 @@ function DrawResources(energy, energyStorage, metal, metalStorage, posY, dead)
 	local paddingLeft = 2
 	local paddingRight = 2
 	local barWidth = m_resources.width - paddingLeft - paddingRight
+	local metalWidth = metalStorage and metalStorage > 0 and barWidth * math.min(1, metal / metalStorage) or 0
+	local energyWidth = energyStorage and energyStorage > 0 and barWidth * math.min(1, energy / energyStorage) or 0
 	local y1Offset = 7
 	local y2Offset = 5
 	if dead then
@@ -2082,17 +2020,17 @@ function DrawResources(energy, energyStorage, metal, metalStorage, posY, dead)
 	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + barWidth, posY + y2Offset)
 	gl_Color(1,1,1,1)
 	gl_Texture(pics["resbarPic"])
-	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + ((barWidth/metalStorage)*metal), posY + y2Offset)
+	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + metalWidth, posY + y2Offset)
 
-    if ((barWidth/metalStorage)*metal) > 0.8 then
+    if metalWidth > 0.8 then
         local glowsize = 12
         gl_Color(1,1,1.2,0.033)
         gl_Texture(pics["barGlowCenterPic"])
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + ((barWidth/metalStorage)*metal), posY + y2Offset-glowsize)
+        DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + metalWidth, posY + y2Offset-glowsize)
 
         gl_Texture(pics["barGlowEdgePic"])
         DrawRect(m_resources.posX + widgetPosX + paddingLeft-(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft, posY + y2Offset-glowsize)
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft + ((barWidth/metalStorage)*metal)+(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + ((barWidth/metalStorage)*metal), posY + y2Offset-glowsize)
+        DrawRect(m_resources.posX + widgetPosX + paddingLeft + metalWidth+(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + metalWidth, posY + y2Offset-glowsize)
     end
 
 	if not dead then
@@ -2107,17 +2045,17 @@ function DrawResources(energy, energyStorage, metal, metalStorage, posY, dead)
 	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + barWidth, posY + y2Offset)
 	gl_Color(1,1,0,1)
 	gl_Texture(pics["resbarPic"])
-	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + ((barWidth/energyStorage)*energy), posY + y2Offset)
+	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + energyWidth, posY + y2Offset)
 
-    if ((barWidth/energyStorage)*energy) > 0.8 then
+    if energyWidth > 0.8 then
         local glowsize = 12
         gl_Color(1,1,0.2,0.033)
         gl_Texture(pics["barGlowCenterPic"])
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + ((barWidth/energyStorage)*energy), posY + y2Offset-glowsize)
+        DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + energyWidth, posY + y2Offset-glowsize)
 
         gl_Texture(pics["barGlowEdgePic"])
         DrawRect(m_resources.posX + widgetPosX + paddingLeft-(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft, posY + y2Offset-glowsize)
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft + ((barWidth/energyStorage)*energy)+(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + ((barWidth/energyStorage)*energy), posY + y2Offset-glowsize)
+        DrawRect(m_resources.posX + widgetPosX + paddingLeft + energyWidth+(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + energyWidth, posY + y2Offset-glowsize)
     end
 end
 
@@ -2485,26 +2423,17 @@ function TakeTip(mouseX)
 	end
 end
 
-function ShareTip(mouseX, playerID)
-	if playerID == myPlayerID then
-		if mouseX >= widgetPosX + (m_share.posX  + 1) * widgetScale  and  mouseX <= widgetPosX + (m_share.posX + 17) * widgetScale then
-			tipText = "Double click to ask for Unit support"
-		elseif mouseX >= widgetPosX + (m_share.posX + 19) * widgetScale  and  mouseX <= widgetPosX + (m_share.posX + 35) * widgetScale then
-			tipText = "Click and drag to ask for Energy"
-		elseif mouseX >= widgetPosX + (m_share.posX + 37) * widgetScale  and  mouseX <= widgetPosX + (m_share.posX + 53) * widgetScale then
-			tipText = "Click and drag to ask for Metal"
-		end
+function ShareTip(mouseX, team)
+	local dx = (mouseX - widgetPosX) / widgetScale - m_share.posX
+	local own = team == myTeamID
+	if dx < 1 or dx > 49 then return end
+	if dx <= 17 then
+		tipText = own and "Double click to ask for Unit support" or "Double click to share Units"
 	else
-		if mouseX >= widgetPosX + (m_share.posX + 1) * widgetScale  and  mouseX <= widgetPosX + (m_share.posX + 17) * widgetScale then
-			tipText = "Double click to share Units"
-		elseif mouseX >= widgetPosX + (m_share.posX + 19) * widgetScale  and  mouseX <= widgetPosX + (m_share.posX + 35) * widgetScale then
-			tipText = "Click and drag to share Energy"
-		elseif mouseX >= widgetPosX + (m_share.posX + 37) * widgetScale  and  mouseX <= widgetPosX + (m_share.posX + 53) * widgetScale then
-			tipText = "Click and drag to share Metal"
-		end
+		local action = own and "Drag up to ask for " or "Drag up to share "
+		tipText = action .. (dx <= 33 and "Energy" or "Metal")
 	end
 end
-
 
 function AllyTip(mouseX, playerID)
 	if mouseX >= widgetPosX + (m_alliance.posX  + 1) * widgetScale and mouseX <=  widgetPosX + (m_alliance.posX + 11) * widgetScale then		
@@ -2529,12 +2458,8 @@ function ResourcesTip(mouseX, e, es, ei, m, ms, mi)
 		else
 			m = math.floor(m / 10) * 10
 		end
-		if ei == nil then
-			ei = 0
-			mi = 0
-		end
-		ei = math.floor(ei)
-		mi = math.floor(mi)
+		ei = math.floor(ei or 0)
+		mi = math.floor(mi or 0)
 		if ei > 1000 then
 			ei = math.floor(ei / 100) * 100
 		elseif ei > 100 then
@@ -2544,9 +2469,9 @@ function ResourcesTip(mouseX, e, es, ei, m, ms, mi)
 			mi = math.floor(mi / 10) * 10
 		end
 		if e >= 10000 then e = math.floor(e/1000).."k" end
-		if m >= 10000 then e = math.floor(m/1000).."k" end
+		if m >= 10000 then m = math.floor(m/1000).."k" end
 		if ei >= 10000 then ei = math.floor(ei/1000).."k" end
-		if mi >= 10000 then ei = math.floor(mi/1000).."k" end
+		if mi >= 10000 then mi = math.floor(mi/1000).."k" end
 		tipText = "\255\255\255\000+"..ei.."\n\255\255\255\000"..e.."\n\255\255\255\255"..m.."\n\255\255\255\255+"..mi
 	end
 end
@@ -2602,14 +2527,14 @@ function DrawTip(mouseX, mouseY)
 	
 	local scaleDiffX = -((widgetPosX*widgetScale)-widgetPosX)/widgetScale
 	local scaleDiffY = -((widgetPosY*widgetScale)-widgetPosY)/widgetScale
-	local scaleReset = widgetScale / widgetScale / widgetScale
+	local scaleReset = 1 / widgetScale
 	gl.Translate(-scaleDiffX,-scaleDiffY,0)
 	gl.Scale(scaleReset,scaleReset,0)
 	
 	text = tipText --this is needed because we're inside a gllist
 	if text ~= nil then
 		local fontSize = 14*widgetScale
-		local tw = fontSize*gl_GetTextWidth(text) + (20*widgetScale)
+		local tw = ui.Width(text, fontSize) + (20*widgetScale)
 		local _, lines = string.gsub(text, "\n", "")
 		lines = lines + 1
 		
@@ -2667,53 +2592,58 @@ function DrawTip(mouseX, mouseY)
 end
 
 ---------------------------------------------------------------------------------------------------
---  Share slider gllist
+-- The slider changes with the mouse. Draw it directly over the cached roster.
 ---------------------------------------------------------------------------------------------------
 
-function CreateShareSlider()
-
-	if ShareSlider then
-		gl_DeleteList(ShareSlider)
+local function updateShare(drag, y)
+	local stock, storage = Spring_GetTeamResources(myTeamID, drag.kind)
+	local available = stock or 0
+	if drag.team == myTeamID then
+		available = (storage or 0) - available
 	end
-	
-	ShareSlider = gl_CreateList(function()
-
-	local posY
-	if energyPlayer ~= nil then
-		posY = widgetPosY + widgetHeight - energyPlayer.posY
-		gl_Texture(pics["barPic"])
-		DrawRect(m_share.posX + widgetPosX  + 16,posY-3,m_share.posX + widgetPosX  + 34,posY+58)
-		gl_Texture(pics["energyPic"])
-		DrawRect(m_share.posX + widgetPosX  + 17,posY+sliderPosition,m_share.posX + widgetPosX  + 33,posY+16+sliderPosition)
-		gl_Texture(pics["amountPic"])
-		if right == true then
-			DrawRect(m_share.posX + widgetPosX  - 28,posY-1+sliderPosition, m_share.posX + widgetPosX  + 19,posY+17+sliderPosition)
-			gl_Texture(false)
-			gl_Text(amountEM.."", m_share.posX + widgetPosX  - 5,posY+3+sliderPosition)
-		else
-			DrawRect(m_share.posX + widgetPosX  + 76,posY-1+sliderPosition, m_share.posX + widgetPosX  + 31,posY+17+sliderPosition)
-			gl_Texture(false)
-			gl_Text(amountEM.."", m_share.posX + widgetPosX  + 55,posY+3+sliderPosition)				
-		end
-	elseif metalPlayer ~= nil then
-		posY = widgetPosY + widgetHeight - metalPlayer.posY
-		gl_Texture(pics["barPic"])
-		DrawRect(m_share.posX + widgetPosX  + 32,posY-3,m_share.posX + widgetPosX  + 50,posY+58)
-		gl_Texture(pics["metalPic"])
-		DrawRect(m_share.posX + widgetPosX  + 33, posY+sliderPosition,m_share.posX + widgetPosX  + 49,posY+16+sliderPosition)
-		gl_Texture(pics["amountPic"])
-		if right == true then
-			DrawRect(m_share.posX + widgetPosX  - 12,posY-1+sliderPosition, m_share.posX + widgetPosX  + 35,posY+17+sliderPosition)
-			gl_Texture(false)
-			gl_Text(amountEM.."", m_share.posX + widgetPosX  + 11,posY+3+sliderPosition)
-		else
-			DrawRect(m_share.posX + widgetPosX  + 88,posY-1+sliderPosition, m_share.posX + widgetPosX  + 47,posY+17+sliderPosition)
-			gl_Texture(false)
-			gl_Text(amountEM.."", m_share.posX + widgetPosX  + 71,posY+3+sliderPosition)
+	local position = math.max(0, math.min(sliderTravel, (y - drag.origin) / widgetScale))
+	-- Keep the displayed amount when releasing without further movement.
+	if position ~= drag.position then
+		drag.position = position
+		drag.amount = math.floor(available * position / sliderTravel)
+	end
+	if drag.team ~= myTeamID then
+		-- Match game_prevent_excessive_share.lua without changing synced rules.
+		local current, capacity, _, _, _, threshold = Spring_GetTeamResources(drag.team, drag.kind)
+		if current and capacity and threshold then
+			available = math.min(available, capacity * threshold - current)
 		end
 	end
-	
-	end)
+	drag.amount = math.max(0, math.min(drag.amount, math.floor(available)))
+end
+
+local function startShare(target, kind, y)
+	shareDrag = {
+		sender = myTeamID, team = target.team, target = target, kind = kind,
+		origin = y, position = 0, amount = 0,
+	}
+	if drawTipText then CreateMainList() end
+end
+
+function DrawShareSlider()
+	local drag = shareDrag
+	local energy = drag.kind == "energy"
+	local x = widgetPosX + m_share.posX + (energy and 17 or 33)
+	local y = widgetPosY + widgetHeight - drag.target.posY
+	gl_Color(1, 1, 1, 1)
+	gl_Texture(pics.barPic)
+	DrawRect(x - 1, y - 3, x + 17, y + sliderTravel + 19)
+	y = y + drag.position
+	gl_Texture(energy and pics.energyPic or pics.metalPic)
+	DrawRect(x, y, x + 16, y + 16)
+	gl_Texture(false)
+	local label = tostring(drag.amount)
+	local width = math.max(44, ui.Width(label, 14) + 10)
+	local left = right and x - width or x + 16
+	gl_Color(0.03, 0.04, 0.05, 0.95)
+	gl_Rect(left, y - 1, left + width, y + 17)
+	gl_Color(1, 1, 1, 1)
+	gl_Text(label, left + width / 2, y + 8, 14, "cv")
 end
 
 function GetCpuLvl(cpuUsage)
@@ -2770,11 +2700,11 @@ function widget:MousePress(x,y,button) --super ugly code here
 	local t = false       -- true if the object is a team leader
 	local clickedPlayer
 	local posY
-	local clickTime = os.clock()
+	local clickTime = totalTime
 	if button == 1 then
 		local alt,ctrl,meta,shift = Spring.GetModKeyState() 
-		sliderPosition = 0
-		amountEM = 0
+		local doubleClickTeam = unitClickTeam
+		unitClickTeam = nil
 		-- spectators label onclick
 		posY = widgetPosY + widgetHeight - specsLabelOffset
 		if numberOfSpecs > 0 and IsOnRect(x, y, widgetPosX + 2, posY+2, widgetPosX + widgetWidth - 2, posY+20) then
@@ -2828,7 +2758,7 @@ function widget:MousePress(x,y,button) --super ugly code here
 							LockCamera(i)
 							prevClickedName = ''
 							if not clickedPlayer.spec then 
-								Spring_SendCommands{"specteam "..i}
+								Spring_SendCommands{"specteam "..clickedPlayer.team}
 							end
 							SortList()
 							CreateLists()
@@ -2858,33 +2788,28 @@ function widget:MousePress(x,y,button) --super ugly code here
 						end
 						if m_share.active == true and clickedPlayer.dead ~= true then
 							if IsOnRect(x, y, m_share.posX + widgetPosX +1, posY, m_share.posX + widgetPosX +17,posY+16) then       -- share units button
-								if release ~= nil then                                                                                --
-									if release >= now then                                                                            --
-										if clickedPlayer.team == myTeamID then                                                        --
-											Spring_SendCommands("say a: I need unit support!")                                        -- (ask)
-										else                                                                                          --
-											local suc = Spring.GetSelectedUnitsCount()
-											Spring_SendCommands("say a: I gave "..suc.." units to "..clickedPlayer.name..".")
-											local su = Spring.GetSelectedUnits()
-											for _,uid in ipairs(su) do
-												local ux,uy,uz = Spring.GetUnitPosition(uid)
-												Spring.MarkerAddPoint(ux,uy,uz)
-											end
-											Spring_ShareResources(clickedPlayer.team, "units")                                                            --
-										end
+								if doubleClickTeam ~= clickedPlayer.team or clickTime - unitClickTime > dblclickPeriod then
+									unitClickTeam, unitClickTime = clickedPlayer.team, clickTime
+								elseif clickedPlayer.team == myTeamID then
+									Spring_SendCommands("say a: I need unit support!")
+								else
+									local units = Spring.GetSelectedUnits()
+									if #units == 0 then return true end
+									Spring_SendCommands("say a: I gave "..#units.." units to "..clickedPlayer.name..".")
+									for _, uid in ipairs(units) do
+										local ux, uy, uz = Spring.GetUnitPosition(uid)
+										Spring.MarkerAddPoint(ux, uy, uz)
 									end
-									release = nil
-								else	
-									firstclick = now+1
+									Spring_ShareResources(clickedPlayer.team, "units")
 								end
 								return true
 							end
 							if IsOnRect(x, y, m_share.posX + widgetPosX +17, posY, m_share.posX + widgetPosX +33,posY+16) then      -- share energy button (initiates the slider)
-								energyPlayer = clickedPlayer
+								startShare(clickedPlayer, "energy", y)
 								return true
 							end
 							if IsOnRect(x, y, m_share.posX + widgetPosX +33, posY, m_share.posX + widgetPosX +49,posY+16) then      -- share metal button (initiates the slider)
-								metalPlayer = clickedPlayer
+								startShare(clickedPlayer, "metal", y)
 								return true
 							end
 						end
@@ -2938,7 +2863,7 @@ function widget:MousePress(x,y,button) --super ugly code here
 								return true 
 							end
 							if (mySpecStatus or player[i].allyteam == myAllyTeamID) and clickTime - prevClickTime < dblclickPeriod and clickedName == prevClickedName then 
-								LockCamera(clickedPlayer.team)
+								LockCamera(i)
 								prevClickedName = ''
 								if not clickedPlayer.spec then
 									Spring_SendCommands{"specteam "..clickedPlayer.team}
@@ -2957,71 +2882,38 @@ function widget:MousePress(x,y,button) --super ugly code here
 	prevClickTime = clickTime
 end
 
-local mouseX, mouseY = 0,0
-function widget:MouseMove(x,y,dx,dy,button)
-  mouseX, mouseY = x, y
-  local moveStartX, moveStartY
-	if energyPlayer ~= nil or metalPlayer ~= nil then                            -- move energy/metal share slider
-		if sliderOrigin == nil then
-			sliderOrigin = y
+function widget:MouseMove(x, y)
+	if not shareDrag then return end
+	local previous = shareDrag.amount
+	updateShare(shareDrag, y)
+	if playSounds and previous ~= shareDrag.amount then
+		if not shareDrag.lastSound or totalTime - shareDrag.lastSound > 0.05 then
+			shareDrag.lastSound = totalTime
+			Spring.PlaySoundFile(sliderdrag, 0.3, "ui")
 		end
-		sliderPosition = (y-sliderOrigin) * (1/widgetScale)
-		if sliderPosition < 0 then sliderPosition = 0 end
-		if sliderPosition > 39 then sliderPosition = 39 end
-        local prevAmountEM = amountEM
-		UpdateResources()
-        if playSounds and (lastSliderSound == nil or os.clock() - lastSliderSound > 0.05) and amountEM ~= prevAmountEM then
-            lastSliderSound = os.clock()
-            Spring.PlaySoundFile(sliderdrag, 0.3, 'ui')
-        end
 	end
 end
 
-function widget:MouseRelease(x,y,button)
-	if button == 1 then
-		if firstclick ~= nil then                                                  -- double click system for share units
-			release = firstclick
-			firstclick = nil
-		else
-			release = nil
+function widget:MouseRelease(x, y, button)
+	if button ~= 1 or not shareDrag then return end
+	local drag = shareDrag
+	shareDrag = nil
+	roster.mouseX = nil
+	if mySpecStatus or drag.sender ~= Spring_GetMyTeamID() or drag.target.dead
+		or drag.target.spec or drag.team ~= drag.target.team then return end
+	-- A fast drag can deliver only press and release, without a move event.
+	updateShare(drag, y)
+	if drag.team == myTeamID then
+		local label = drag.kind == "energy" and "Energy" or "Metal"
+		local quantity = drag.amount > 0 and (drag.amount .. " ") or ""
+		Spring_SendCommands("say a: I need " .. quantity .. label .. "!")
+	elseif drag.position > 0 and Spring_AreTeamsAllied(myTeamID, drag.team) then
+		if drag.amount == 0 then
+			Echo("No " .. drag.kind .. " to share. Check your stock and the ally's sharing threshold.")
+			return
 		end
-		if energyPlayer ~= nil then                                                -- share energy/metal mouse release
-			if energyPlayer.team == myTeamID then
-				if amountEM == 0 then
-					Spring_SendCommands("say a: I need Energy!")
-				else
-					Spring_SendCommands("say a: I need "..amountEM.." Energy!")
-				end
-			elseif amountEM > 0 then
-				Spring_ShareResources(energyPlayer.team, "energy", amountEM)
-				Spring_SendCommands("say a: I sent "..amountEM.." energy to "..energyPlayer.name)
-			end
-			sliderOrigin = nil
-			amountEMMax = nil
-			sliderPosition = nil
-			amountEM = nil
-			energyPlayer = nil
-			CreateShareSlider()
-		end
-		
-		if metalPlayer ~= nil then
-			if metalPlayer.team == myTeamID then
-				if amountEM == 0 then
-					Spring_SendCommands("say a: I need Metal!")
-				else
-					Spring_SendCommands("say a: I need "..amountEM.." Metal!")
-				end
-			elseif amountEM > 0 then
-				Spring_ShareResources(metalPlayer.team, "metal", amountEM)
-				Spring_SendCommands("say a: I sent "..amountEM.." metal to "..metalPlayer.name)
-			end
-			sliderOrigin = nil
-			amountEMMax = nil
-			sliderPosition = nil
-			amountEM = nil
-			metalPlayer = nil
-			CreateShareSlider()
-		end
+		Spring_ShareResources(drag.team, drag.kind, drag.amount)
+		Spring_SendCommands("say a: Sending "..drag.amount.." "..drag.kind.." to "..drag.target.name)
 	end
 end
 
@@ -3128,7 +3020,7 @@ function widget:TweakDrawScreen()
 	CreateMainList()
 	CreateBackground()
 	
-	local scaleReset = widgetScale / widgetScale / widgetScale
+	local scaleReset = 1 / widgetScale
 	gl.Translate(-scaleDiffX,-scaleDiffY,0)
 	gl.Scale(scaleReset,scaleReset,0)
 end
@@ -3418,7 +3310,7 @@ function CheckPlayersChange()
 		if active == false then
 			if player[i].name ~= nil then                                             -- NON SPEC PLAYER LEAVING
 				if player[i].spec==false then
-					if table.maxn(Spring_GetPlayerList(player[i].team,true)) == 0 then
+					if player[i].team and #Spring_GetPlayerList(player[i].team, true) == 0 then
 						player[player[i].team + 64] = CreatePlayerFromTeam(player[i].team)
 						sorting = true
 					end
@@ -3430,7 +3322,7 @@ function CheckPlayersChange()
 		elseif active == true and name ~= nil then
 			if spec ~= player[i].spec then                                           -- PLAYER SWITCHING TO SPEC STATUS
 				if spec == true then
-					if table.maxn(Spring_GetPlayerList(player[i].team,true)) == 0 then   -- (update the no players team)
+					if player[i].team and #Spring_GetPlayerList(player[i].team, true) == 0 then   -- (update the no players team)
 						player[player[i].team + 64] = CreatePlayerFromTeam(player[i].team)
 					end
 					player[i].team = nil                                                 -- remove team
@@ -3439,7 +3331,7 @@ function CheckPlayersChange()
 				sorting = true
 			end
 			if teamID ~= player[i].team then                                               -- PLAYER CHANGING TEAM
-				if table.maxn(Spring_GetPlayerList(player[i].team,true)) == 0 then           -- check if there is no more player in the team + update
+				if player[i].team and #Spring_GetPlayerList(player[i].team, true) == 0 then           -- check if there is no more player in the team + update
 					player[player[i].team + 64] = CreatePlayerFromTeam(player[i].team)         
 				end
 				player[i].team = teamID
@@ -3511,7 +3403,7 @@ local tookFrame = -120
 
 function updateTake(allyTeamID)
 	for i = 0,teamN-1 do
-		if player[i + 64].allyTeam == allyTeamID then
+		if player[i + 64].allyteam == allyTeamID then
 			player[i + 64] = CreatePlayerFromTeam(i)
 		end
 	end
@@ -3578,10 +3470,6 @@ function widget:Update(delta) --handles takes & related messages
 
 	if lockPlayerID ~= nil then
 		Spring.SetCameraState(Spring.GetCameraState(), transitionTime)
-	end
-	
-	if energyPlayer ~= nil or metalPlayer ~= nil then
-		CreateShareSlider()
 	end
 	
 	if curFrame >= 30 + tookFrame then
@@ -3718,7 +3606,6 @@ function widget:ViewResize(viewSizeX, viewSizeY)
 	ClampWidgetToView()
 	backgroundDirty = true
 	mainListDirty = true
-	shareSliderDirty = true
 	if player[myPlayerID] and player[myPlayerID].name then
 		CreateLists()
 	end
