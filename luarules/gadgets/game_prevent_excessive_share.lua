@@ -22,42 +22,20 @@ end
 ----------------------------------------------------------------
 -- Callins
 ----------------------------------------------------------------
-local pendingShare
-local floatEpsilon = 2 ^ -23
+-- Player requests use short names and the Take Manager uses full names.
+local resourceNames = {m = "metal", e = "energy", metal = "metal", energy = "energy"}
 
 function gadget:AllowResourceTransfer(senderTeamId, receiverTeamId, resourceType, amount)
-    
-    -- Spring uses 'm' and 'e' instead of the full names that we need, so we need to convert the resourceType
-    -- We also check for 'metal' or 'energy' incase Spring decides to use those in a later version
-    local resourceName
-    if (resourceType == 'm') or (resourceType == 'metal') then
-        resourceName = 'metal'
-    elseif (resourceType == 'e') or (resourceType == 'energy') then
-        resourceName = 'energy'
-    else
-        -- We don't handle whatever this resource is, allow it
-        return true
+    local resourceName = resourceNames[resourceType]
+    if not resourceName then return true end
+
+    local current, storage, _, _, _, threshold = Spring.GetTeamResources(receiverTeamId, resourceName)
+    local maxShare = storage * threshold - current
+    if amount <= maxShare then return true end
+
+    -- Replace an oversized request with one direct transfer, then deny the original.
+    if maxShare > 0 then
+        Spring.ShareTeamResource(senderTeamId, receiverTeamId, resourceName, maxShare)
     end
-    
-    -- Calculate the maximum amount the receiver can receive
-    local rCur, rStor, rPull, rInc, rExp, rShare = Spring.GetTeamResources(receiverTeamId, resourceName)
-    local maxShare = rStor * rShare - rCur
-    
-    if amount > maxShare then
-        -- Recoil 2025 checks the capped share synchronously. A float rounding
-        -- up must not start another transfer. Other gadgets still run their checks.
-        if pendingShare then
-            return pendingShare.from == senderTeamId and pendingShare.to == receiverTeamId
-                and pendingShare.kind == resourceName and amount <= maxShare * (1 + floatEpsilon)
-        end
-        if maxShare > 0 then
-            pendingShare = {from = senderTeamId, to = receiverTeamId, kind = resourceName}
-            Spring.ShareTeamResource(senderTeamId, receiverTeamId, resourceName, maxShare)
-            pendingShare = nil
-        end
-        return false
-    end
-    
-    -- Allow anything we don't explictly block
-    return true
+    return false
 end

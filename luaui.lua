@@ -16,22 +16,6 @@ LUAUI_DIRNAME = 'LuaUI/'
 VFS.DEF_MODE = VFS.RAW_FIRST
 local STARTUP_FILENAME = LUAUI_DIRNAME .. 'main.lua'
 
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-do
-  -- use a versionned directory name if it exists
-  local sansslash = string.sub(LUAUI_DIRNAME, 1, -2)
-  local versiondir = sansslash .. '-' .. Engine.version .. '/'
-  if (VFS.FileExists(versiondir  .. 'main.lua', VFS.ZIP)) then
-    LUAUI_DIRNAME = versiondir
-  end
-end
-
-Spring.Echo('Using LUAUI_DIRNAME = ' .. LUAUI_DIRNAME)
-
-
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 --

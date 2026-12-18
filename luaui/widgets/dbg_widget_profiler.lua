@@ -49,7 +49,7 @@ local callinStats = {}
 local highres
 local spGetTimer = Spring.GetTimer
 
-if Spring.GetTimerMicros and  Spring.GetConfigInt("UseHighResTimer", 0) == 1 then
+if Spring.GetConfigInt("UseHighResTimer", 0) == 1 then
 	spGetTimer = Spring.GetTimerMicros
 	highres = true
 end

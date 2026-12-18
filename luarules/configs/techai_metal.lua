@@ -31,11 +31,7 @@ end
 
 function M.Scan(spawnPositions, existingSpots)
 	local spots = copySpots(existingSpots)
-	if not Spring.GetMetalAmount then return spots end
-	local width,height
-	if Spring.GetMetalMapSize then width,height=Spring.GetMetalMapSize() end
-	width = width or math.floor((Game.mapSizeX or 0)/CELL)
-	height = height or math.floor((Game.mapSizeZ or 0)/CELL)
+	local width, height = Spring.GetMetalMapSize()
 	if width<=0 or height<=0 then return spots end
 
 	local sampled, cells, order = {}, {}, {}
@@ -139,13 +135,10 @@ local function finishPatch(job,node)
 end
 
 function M.Start(existingSpots)
-	local width,height
-	if Spring.GetMetalMapSize then width,height=Spring.GetMetalMapSize() end
-	width=width or math.floor((Game.mapSizeX or 0)/CELL)
-	height=height or math.floor((Game.mapSizeZ or 0)/CELL)
+	local width, height = Spring.GetMetalMapSize()
 	return {spots=copySpots(existingSpots),width=width,height=height,x=0,z=0,
 		previous={},current={},active={},phase='scan',
-		done=not Spring.GetMetalAmount or width<=0 or height<=0}
+		done=width<=0 or height<=0}
 end
 
 function M.Step(job,maxCells)

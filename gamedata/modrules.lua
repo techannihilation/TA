@@ -1,7 +1,4 @@
 --------------------------- TechA Config ---------------------------
--- Retrieve the current engine version
--- local engineVersionString = Engine.version
--- local engineVersion = tonumber(string.match(engineVersionString, "%-(%d+)"))
 
 local expEnabled = Spring.GetModOptions().expscaleenabled or 1
 local flankDefaultMin = Spring.GetModOptions().exp_flankdefaultmin or 0.9

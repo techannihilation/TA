@@ -148,7 +148,6 @@ local SpGetUnitTransporter = Spring.GetUnitTransporter
 local SpUseUnitResource = Spring.UseUnitResource
 local GetUnitTeam = Spring.GetUnitTeam
 local SpRemoveUnitCmdDesc = Spring.RemoveUnitCmdDesc
-local SpGetTeamInfo = Spring.GetTeamInfo
 local spGetUnitRulesParam = Spring.GetUnitRulesParam
 
 local CMD_GUARD = CMD.GUARD
@@ -1286,11 +1285,6 @@ else
 --------------------------------------------------------------------------------
 --  UNSYNCED
 --------------------------------------------------------------------------------
-
---// 75b2 compability (removed it in the next release)
-if (Spring.GetTeamColor==nil) then
-  Spring.GetTeamColor = function(teamID) local _,_,_,_,_,_,r,g,b = SpGetTeamInfo(teamID); return r,g,b end
-end
 
 --
 -- speed-ups

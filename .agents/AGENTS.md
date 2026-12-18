@@ -8,7 +8,7 @@ Project facts:
 
 - Game: Tech Annihilation (TechA), six factions ARM / CORE / TLL / TALON / GOK /
   RUMAD.
-- Engine: Recoil RTS (Spring fork), target release 2025.06.05.
+- Engine: Recoil RTS (Spring fork), release 2026.11.10 or newer.
 - The AI is a **synced LuaRules gadget**, not a native C++ AI. It abuses
   `gadget:GameFrame` and `Spring.*` calls the same way a LuaAI would, driven by
   `RegisterAITeam` found through `Spring.GetTeamLuaAI` (e.g. `TechAI: Easy`).

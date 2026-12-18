@@ -1,6 +1,6 @@
 # Tech Annihilation ![CI Status](https://img.shields.io/github/actions/workflow/status/techannihilation/TA/validate-game.yml?branch=master)
 
-The same checkout runs on [Recoil 2026.11.10](https://github.com/beyond-all-reason/RecoilEngine/releases/tag/2026.11.10) and [Recoil 2025.06.05](https://github.com/beyond-all-reason/RecoilEngine/releases/tag/2025.06.05). The game selects the matching rendering, keyboard, headless and resource-sharing behavior automatically. All players in a match need matching engine and game versions.
+Tech Annihilation requires [Recoil 2026.11.10](https://github.com/beyond-all-reason/RecoilEngine/releases/tag/2026.11.10) or newer. All players in a match need matching engine and game versions.
 This Mode looks like to Balanced Annihilation with more units and a morph system.
 
 ## Getting Started
@@ -13,16 +13,15 @@ The game uses a rapid tool with springlobby. All commits update the game in real
 To install the game, 3 options:  
   
   1. Download [skylobby of tizbac](https://github.com/tizbac/skylobby/releases) . then you will find a battleroom with Tech-annihilation mention. You can enter in the battleroom and maps and last version will be automatically download.  
-  2. On Linux x86-64, run one of the commands below from this checkout. The launcher downloads the selected engine and Techno Lands Final 17.0, then starts the local game. Use a dedicated directory outside the checkout because the launcher writes its own settings and start script there. Run `./start.sh --help` for map and repository options.
-  3. For a manual installation, place this checkout in `games/TA.sdd` under your Spring data directory. Select either supported Recoil version and the local Tech Annihilation game in your lobby.
+  2. On Linux x86-64, run the command below from this checkout. The launcher downloads the selected engine and Techno Lands Final 17.0, then starts the local game. Use a dedicated directory outside the checkout because the launcher writes its own settings and start script there. Run `./start.sh --help` for map and repository options.
+  3. For a manual installation, place this checkout in `games/TA.sdd` under your Spring data directory. Select a supported Recoil release and the local Tech Annihilation game in your lobby.
 
 ```bash
 # Default engine, Recoil 2026.11.10
 ./start.sh run "$HOME/.local/share/techa-run"
-
-# Recoil 2025.06.05
-./start.sh run "$HOME/.local/share/techa-run-2025" --recoil-version=2025.06.05
 ```
+
+To select a newer release, append `--recoil-version=YYYY.MM.DD` with its exact [release tag](https://github.com/beyond-all-reason/RecoilEngine/releases). The launcher checks the built-in SHA-256 digest for the default engine download only.
 
 ### Testing a checkout
 
@@ -36,7 +35,7 @@ lua5.1 tests/terraform/run.lua
 for test in tests/hud/*.lua; do lua5.1 "$test" || exit 1; done
 ```
 
-The command `./start.sh headless "$HOME/.local/share/techa-test"` also loads the checkout in Recoil, runs five game seconds and checks the log for Lua errors. Both `headless` and `full` accept the same engine selection as `run`. Use `full` to exercise the graphics driver and shaders. CI runs the headless test on both releases.
+The command `./start.sh headless "$HOME/.local/share/techa-test"` also loads the checkout in Recoil, runs five game seconds and checks the log for Lua errors. Both `headless` and `full` accept the same engine selection as `run`. Use `full` to exercise the graphics driver and shaders. CI runs the headless test with the minimum supported release.
 
 For startup comparisons, use the same map, engine, graphics settings and archive cache. In `infolog.txt`, the local player's `finished loading and is now ingame` timestamp excludes the match countdown. The `finalized PFS` entry shows how long Recoil spent building pathfinding layers. The game places large movement footprints first to distribute that work across the engine's workers. Refer to movement classes by name because their numeric indices depend on that order.
 

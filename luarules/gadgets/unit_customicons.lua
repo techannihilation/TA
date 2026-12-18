@@ -28,13 +28,6 @@ end
 if gadgetHandler:IsSyncedCode() then return false end
 --------------------------------------------------------------------------------
 function gadget:Initialize()
-  -- Recoil 2026 already loaded these through gamedata/icontypes.lua.
-  if Engine.version == "2025.06.05" then
-    for name, icon in pairs(VFS.Include("gamedata/unit_icons.lua")) do
-      Spring.AddUnitIcon(name, icon.bitmap, icon.size or 1)
-    end
-  end
-
   for udid, ud in pairs(UnitDefs) do
     if ud ~= nil then
       if ud.origIconType == nil then

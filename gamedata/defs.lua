@@ -12,6 +12,14 @@
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
+-- Script.IsEngineMinVersion checks the commit count, not the release patch.
+local major = tonumber(Engine.versionMajor)
+local minor = tonumber(Engine.versionMinor)
+local patch = tonumber(Engine.versionPatchSet)
+if major < 2026 or (major == 2026 and (minor < 11 or (minor == 11 and patch < 10))) then
+  error("Tech Annihilation requires Recoil 2026.11.10 or newer. Running " .. Engine.version .. ".", 0)
+end
+
 DEFS = {}
 
 --------------------------------------------------------------------------------

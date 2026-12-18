@@ -1,16 +1,14 @@
 -- Run from the repository root with lua5.1 tests/sharing/run.lua.
 -- Load the real gadget handler, option normalization and sharing gadgets.
 local function noop() end
-local function run(disabled, recheckTransfers)
+local function run(disabled)
 	local activity, commands = {}, {}
 	local balances = {
 		[0] = {metal = 70, energy = 15}, -- inactive ally
 		[1] = {metal = 60, energy = 15}, -- active player
 		[2] = {metal = 30, energy = 70}, -- active enemy
 	}
-	local transfers, calls, depth = 0, 0, 0
-	local roundUp, denyRecheck = false, false
-	Engine = {version = recheckTransfers and "2025.06.05" or "2026.11.10"}
+	local transfers = 0
 	Game = {gameVersion = "$VERSION", gameSpeed = 30, textColorCodes = {}}
 	LOG = {INFO = "info", ERROR = "error"}
 	SendToUnsynced = noop
@@ -29,6 +27,7 @@ local function run(disabled, recheckTransfers)
 		GetGaiaTeamID = function() return 3 end,
 		GetTeamList = function(ally) return ally and {0, 1} or {0, 1, 2, 3, 4, 5} end,
 		GetTeamInfo = function(id) return id, 0, false, id >= 4, "arm", id < 2 and 0 or id end,
+		GetTeamAllyTeamID = function(id) return id < 2 and 0 or id end,
 		GetTeamLuaAI = function(id)
 			if id == 4 then return "TechAI: Normal" end
 		end,
@@ -42,27 +41,12 @@ local function run(disabled, recheckTransfers)
 		GetTeamResources = function(id, kind) return balances[id][kind], 100, 0, 0, 0, 0.8 end,
 		ShareTeamResource = function(from, to, kind, amount)
 			assert(amount > 0 and amount <= balances[from][kind], "invalid transfer")
-			calls = calls + 1
-			-- 2025.06.05 calls back with a one-letter resource type. 2026.11.10 transfers directly.
-			if recheckTransfers then
-				depth = depth + 1
-				assert(depth <= 2, "the capped amount triggered another transfer")
-				if roundUp then
-					-- The nearest single-precision value to 7.4 is slightly higher.
-					assert(amount < 7.400000095367432)
-					amount = 7.400000095367432
-				end
-				if denyRecheck then activity[to] = 0 end
-				local allowed = AllowResourceTransfer(from, to, kind:sub(1, 1), amount)
-				depth = depth - 1
-				if not allowed then return end
-			end
 			balances[from][kind] = balances[from][kind] - amount
 			balances[to][kind] = balances[to][kind] + amount
 			transfers = transfers + 1
 		end,
 	}
-	System = {Spring = Spring, Game = Game, Engine = Engine, math = math, ipairs = ipairs, pairs = pairs,
+	System = {Spring = Spring, Game = Game, math = math, ipairs = ipairs, pairs = pairs,
 		select = select, tonumber = tonumber, string = string}
 	VFS = {
 		Include = function(path)
@@ -105,11 +89,7 @@ local function run(disabled, recheckTransfers)
 	assert(transfers == 0, "unauthorized transfer")
 
 	commands.take2("take2", "0", {"0"}, 1)
-	if recheckTransfers then
-		assert(calls == (disabled and 2 or 3), "legacy engine must check both original requests")
-	else
-		assert(calls == (disabled and 0 or 2), "direct transfers must be checked before sending")
-	end
+	assert(transfers == (disabled and 0 or 2), "direct transfers must be checked before sending")
 	assert(balances[1].metal == (disabled and 60 or 80), "capped metal")
 	assert(balances[1].energy == (disabled and 15 or 30), "uncapped energy")
 	balances[1].metal = 90
@@ -123,23 +103,15 @@ local function run(disabled, recheckTransfers)
 	assert(balances[0].metal == (disabled and 70 or 42.5), "incorrect debit")
 	assert(transfers == (disabled and 0 or 3), "duplicate player transfer")
 
-	if recheckTransfers and not disabled then
-		balances[1].metal = 72.6
-		roundUp = true
-		local before = calls
-		assert(not AllowResourceTransfer(0, 1, "m", 40))
-		assert(calls == before + 1 and transfers == 4, "rounded cap must transfer once")
-		assert(math.abs(balances[1].metal - 80) < 1e-6, "rounded balance")
-
-		balances[1].metal = 72.6
-		denyRecheck = true
-		assert(not AllowResourceTransfer(0, 1, "m", 30))
-		assert(calls == before + 2 and transfers == 4, "idle policy must run on reentry")
-	end
+	-- Energy uses a separate engine resource code and its own remaining capacity.
+	balances[0].energy = 15
+	balances[1].energy = 75
+	assert(not AllowResourceTransfer(0, 1, "e", 15), "uncapped energy transfer")
+	assert(balances[1].energy == (disabled and 75 or 80), "energy threshold")
+	assert(balances[0].energy == (disabled and 15 or 10), "incorrect energy debit")
+	assert(transfers == (disabled and 0 or 4), "duplicate energy transfer")
 end
 
-for _, disabled in ipairs({false, true}) do
-	run(disabled, true)
-	run(disabled, false)
-end
+run(false)
+run(true)
 print("Sharing regression checks passed")
