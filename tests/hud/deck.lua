@@ -99,6 +99,11 @@ mx, my = 15, 270
 refresh()
 assert(WG.hoverID == -1 and widget:GetTooltip(mx, my) == "Build 1")
 assert(widget:GetTooltip(mx, 280) == "Previous page")
+for _, y in ipairs({292, 313}) do
+    assert(widget:GetTooltip(17, y) == "Previous page" and widget:GetTooltip(177, y) == "Next page")
+    assert(widget:GetTooltip(40, y) ~= "Previous page" and widget:GetTooltip(154, y) ~= "Next page",
+        "arrow highlights must stop before the divider lines")
+end
 assert(firstTop and firstTop + 448 <= 280 and firstTop + 448 > 279,
     "first portrait must stop at the construction pager")
 assert(widget:MousePress(mx, my, 3))
@@ -132,6 +137,16 @@ refresh()
 assert(drawn["LuaUI/Images/oldunitpics/unit1.png"], "old portrait was not drawn")
 assert(drawn["#2"] and not drawn["#1"], "a missing old portrait should use the current art")
 assert(labels["x4"] and not labels["75"] and widget:GetConfigData().oldUnitpics)
+scale = 0.50
+mx, my = 10, 421
+widget:ViewResize()
+refresh()
+assert(not widget:IsAbove(98, my), "the previous deck still captures clicks")
+assert(WG.hoverID == -1 and widget:MousePress(mx, my, 1) and clicks[#clicks][1] == 1999,
+    "scaled deck did not target the first construction icon")
+local shrunk = created
+for i = 1, 100 do refresh() end
+assert(created == shrunk, "scaled deck was rebuilt without changes")
 scale = 1.05
 widget:ViewResize()
 refresh()

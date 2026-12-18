@@ -93,17 +93,11 @@ function widget:IsAbove(x,y)
   end 
   rightClickUpgradeParams = nil 
   
-  if GetActiveCommand() ~= 0 then 
-    return false 
-  end 
-  
-  local selectedUnits = GetSelectedUnits() 
-  
-  if #selectedUnits ~= 1 then 
-    return false 
-  end 
-  
-  local builderID = selectedUnits[1] 
+  if GetActiveCommand() ~= 0 or Spring.GetSelectedUnitsCount() ~= 1 then
+    return false
+  end
+
+  local builderID = GetSelectedUnits()[1]
   local upgradePairs = builderDefs[GetUnitDefID(builderID)] 
 
   if not upgradePairs then 

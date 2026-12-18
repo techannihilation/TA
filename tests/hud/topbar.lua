@@ -2,9 +2,10 @@
 local function noop() end
 local function exercise(useTexture)
     local widget, WG = {}, {}
-    local mx, my, width = 0, 0, 1024
+    local mx, my, width, scale = 0, 0, 1024, 1
     local wind, stock, share, coms = 5, 21000, 0.5, 1
     local angles, labels, live, warmed = {}, {}, {}, {}
+    local batching, submissions = false, 0
     local function allocate()
         local id = {}
         live[id] = true
@@ -14,11 +15,16 @@ local function exercise(useTexture)
     local gl = setmetatable({
         GetViewSizes = function() return width, 576 end,
         GetTextWidth = function(s) return #s * 0.57 end,
-        Text = function(s) labels[s] = (labels[s] or 0) + 1 end,
+        BeginText = function() assert(not batching) batching = true end,
+        EndText = function() assert(batching) batching, submissions = false, submissions + 1 end,
+        Text = function(s)
+            assert(batching, "unbatched top bar label")
+            labels[s] = (labels[s] or 0) + 1
+        end,
         Rotate = function(a) angles[#angles+1] = a end,
         TextureInfo = function(t) warmed[t] = true end,
         Texture = function(t) assert(not t or warmed[t] or live[t]) end,
-        CreateList = function(fn) fn() return allocate() end,
+        CreateList = function(fn, ...) fn(...) return allocate() end,
         DeleteList = release,
         CallList = function(id) assert(live[id]) end,
         CreateTexture = allocate,
@@ -33,7 +39,7 @@ local function exercise(useTexture)
         Game = {windMin = 1, windMax = 15},
         Spring = setmetatable({
             GetGameFrame = function() return 0 end,
-            GetConfigFloat = function(_, default) return default end,
+            GetConfigFloat = function(key, default) return key == "TechaHUDScale" and scale or default end,
             GetMouseState = function() return mx, my end,
             GetModOptions = function() return {} end,
             GetWind = function() return 0, 0, 0, wind end,
@@ -60,6 +66,7 @@ local function exercise(useTexture)
     assert(not labels.Wind, "no offscreen drawing during initialization")
     widget:DrawScreen()
     assert(labels["21k"] and labels["1,300"] and labels["3k"])
+    assert(not batching and submissions == 2, "one text batch per top bar panel")
     stock, wind = stock + 1, wind + 0.04
     for frame = 1, 50 do
         widget:GameFrame(frame)
@@ -73,6 +80,7 @@ local function exercise(useTexture)
     widget:Update(0)
     widget:DrawScreen()
     assert(labels.Wind == 2 and labels.Quit == 1 and labels["22k"] and labels["3"])
+    assert(not batching and submissions == 3, "economy refresh should submit only the readouts")
 
     mx, my = 390.5, 552
     widget:DrawScreen()
@@ -91,6 +99,16 @@ local function exercise(useTexture)
     widget:ViewResize()
     widget:DrawScreen()
     assert(labels.Wind == 5 and labels.Quit == 2 and WG.topbar.IsMenuAt(1190, 560))
+    -- At minimum scale the share pin is only two pixels wide. A grab
+    -- inside the expanded hit target should still drag it normally.
+    scale = 0.50
+    widget:ViewResize()
+    widget:DrawScreen()
+    local x = WG.topbar.GetPosition()[1] + 27 * scale
+    mx, my = x + 0.75 * 147 * scale + 3, 564
+    assert(widget:MousePress(mx, my, 1))
+    widget:MouseRelease(x + 0.25 * 147 * scale, my, 1)
+    assert(math.abs(share - 0.25) < 0.0001)
     widget:Shutdown()
     assert(not next(live), "top bar leaked a texture or list")
 end

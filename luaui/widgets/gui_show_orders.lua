@@ -16,11 +16,9 @@ end
 -- Config
 -----------------------------------------------------
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
-local borderWidth = 2 * ui.iconFrame
-local iconSize = 42 - borderWidth
+local borderWidth, iconSize, fontSize
 local maxColumns = 4
 local maxRows = 2
-local fontSize = 16
 
 -----------------------------------------------------
 -- Globals
@@ -65,8 +63,15 @@ local function GetAlliedTeams()
 	end
 end
 
+function widget:ViewResize()
+	local scale = ui.ScaleFactor()
+	borderWidth = 2 * ui.iconFrame * scale
+	iconSize = 42 * scale - borderWidth
+	fontSize = 16 * scale
+end
+
 function widget:Initialize()
-	
+	self:ViewResize()
 	for uDefID, uDef in pairs(UnitDefs) do
 		if uDef.isFactory then
 			isFactory[uDefID] = true
@@ -167,7 +172,7 @@ function widget:DrawScreen()
 							
 							if (cell.text) then
 								
-								glText(cell.text, cx + borderWidth + 2, cy - iconSize, fontSize, 'ob')
+								glText(cell.text, cx + borderWidth + fontSize / 8, cy - iconSize, fontSize, 'ob')
 							end
 						end -- columns
 					end -- rows

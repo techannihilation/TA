@@ -215,56 +215,28 @@ local otypes = {
 }
 -------------------------
 
-local function processEffects(o)
-	local e = o.effects
-	
-	if (o.active ~= false) then
-		if (e.fadein_at_activation) then
-			if (o.justactivated) then
-				if (o.alphamult == nil) then
-					o.alphamult = 0
-				end
-				o.fadein_at_activation_start = elapsed --effect start
-			end
-			if (o.alphamult~=nil) then
-				local start = o.fadein_at_activation_start
-				o.alphamult = (elapsed-start)/e.fadein_at_activation
-				if (o.alphamult > 1) then
-					o.alphamult = nil
-					o.fadein_at_activation_start = nil
-				else
-					--useless here [x] maby
-					o.tempactive = true --force object to be active
-				end
-			end
+-- Only transitions need a clock. A settled object keeps its normal alpha.
+local function processEffects(o, active)
+	if o.wasActive ~= active then
+		if o.wasActive ~= nil then
+			o.fadeStart = elapsed
 		end
-	else
-		o.fadein_at_activation_start = nil
+		o.wasActive = active
 	end
-	
-	if (o.active == false) then
-		if (e.fadeout_at_deactivation) then
-			if (o.justdeactivated) then
-				if (o.alphamult == nil) then
-					o.alphamult = 0
-				end
-				o.fadeout_at_deactivation_start = elapsed --effect start
-			end
-			if (o.alphamult~=nil) then
-				local start = o.fadeout_at_deactivation_start
-				if (start~=nil) then
-					o.alphamult = 1-(elapsed-start)/e.fadeout_at_deactivation
-					if (o.alphamult <= 0) then
-						o.alphamult = nil
-						o.fadeout_at_deactivation_start = nil
-					else
-						o.tempactive = true --force object to be active
-					end
-				end
-			end
-		end
+	if not o.fadeStart then return end
+
+	local duration
+	if active then
+		duration = o.effects.fadein_at_activation
 	else
-		o.fadeout_at_deactivation_start = nil
+		duration = o.effects.fadeout_at_deactivation
+	end
+	local age = elapsed - o.fadeStart
+	if not duration or age >= duration then
+		o.fadeStart, o.alphamult = nil, nil
+	else
+		local fraction = age / duration
+		o.alphamult = active and fraction or 1 - fraction
 	end
 end
 
@@ -309,96 +281,74 @@ function widget:MousePress(mx,my,mb)
 	return dropClick
 end
 
-local LastMouseState = {sGetMouseState()}
-local CurMouseState = {}
+local lastButtons = {}
+do
+	-- A button already held during a UI reload is not a new press.
+	local _, _, left, middle, right = sGetMouseState()
+	lastButtons[1], lastButtons[2], lastButtons[3] = left, middle, right
+end
+local clearRelease = false
 local function handleMouse()
-	--reset status
-	dropClick = false
-	dropWheel = false
-	useDefaultMouseCursor = false
-	----
-	
-	CurMouseState[1], CurMouseState[2], CurMouseState[3], CurMouseState[4], CurMouseState[5] = sGetMouseState()
-	CurMouseState[2] = vsy-CurMouseState[2] --make 0,0 top left
-	
-	Mouse.hoverunused = true --used in mouseover
-	Mouse.x = CurMouseState[1]
-	Mouse.y = CurMouseState[2]
-	
-	if (WheelState ~= nil) then
-		Mouse.wheel = WheelState
-	else
-		Mouse.wheel = nil
+	dropClick, dropWheel, useDefaultMouseCursor = false, false, false
+	local x, y, left, middle, right = sGetMouseState()
+	Mouse.x, Mouse.y = x, vsy - y
+	Mouse.hoverunused = true
+	Mouse.wheel, WheelState = WheelState, nil
+
+	-- Keep hover and wheel live without rewriting three button tables at rest.
+	if not (left or middle or right or clearRelease or lastButtons[1] or lastButtons[2] or lastButtons[3]) then
+		return
 	end
-	WheelState = nil
-	
-	for i=3,5 do
-		local n=i-2
-		Mouse[n][1] = nil
-		Mouse[n][2] = nil
-		Mouse[n][3] = nil
-		
-		if (CurMouseState[i] and LastMouseState[i]) then 
-			Mouse[n][1] = true --isheld
-		elseif (CurMouseState[i] and (not LastMouseState[i])) then
-			Mouse[n][2] = true --waspressed
-			Mouse[n][4][1] = Mouse.x
-			Mouse[n][4][2] = Mouse.y
-		elseif ((not CurMouseState[i]) and LastMouseState[i]) then
-			Mouse[n][3] = true --wasreleased
-			Mouse[n][5][1] = Mouse.x
-			Mouse[n][5][2] = Mouse.y
+	clearRelease = false
+	for i = 1, 3 do
+		local down = (i == 1 and left) or (i == 2 and middle) or (i == 3 and right)
+		local wasDown = lastButtons[i]
+		local button = Mouse[i]
+		button[1], button[2], button[3] = nil, nil, nil
+		if down and wasDown then
+			button[1] = true
+		elseif down then
+			button[2] = true
+			button[4][1], button[4][2] = Mouse.x, Mouse.y
+		elseif wasDown then
+			button[3] = true
+			button[5][1], button[5][2] = Mouse.x, Mouse.y
+			clearRelease = true
 		end
+		lastButtons[i] = down
 	end
-	LastMouseState[1] = CurMouseState[1]
-	LastMouseState[2] = CurMouseState[2]
-	LastMouseState[3] = CurMouseState[3]
-	LastMouseState[4] = CurMouseState[4]
-	LastMouseState[5] = CurMouseState[5]
 end
 
-local function mouseEvent(t,e,o)
-	if (t) then
-		for i=1,#t do
-			local m = Mouse[t[i][1]]
-			if (m[e]) then
-				if (not o.checkedformouse) then
-					if (isInRect(Mouse.x,Mouse.y,o)) then
-						o.checkedformouse = true 
-					else
-						return true
-					end
-				end
-				
-				if ((e==1) and (not isInRect(m[4][1],m[4][2],o))) then --last click was not in same area
-					--nuthin'
-				else
-					m[e] = nil --so only topmost area will get the event
-					t[i][2](Mouse.x,Mouse.y,o)
-				end
-			end
+local function mouseEvent(handlers, event, o)
+	if not handlers then return end
+	for i = 1, #handlers do
+		local button = Mouse[handlers[i][1]]
+		if button[event] and (event ~= 1 or isInRect(button[4][1], button[4][2], o)) then
+			button[event] = nil -- only the topmost object receives this event
+			handlers[i][2](Mouse.x, Mouse.y, o)
 		end
 	end
 end
 
 local function processMouseEvents(o)
-	o.checkedformouse = nil
-	
 	if (o[2] == 2) then --text
 		o.sx = o.getwidth()
 		o.sy = o.getheight()
 	end
 	
-	if (o.movable) then
+	-- Hit-test once, after movement for an active drag.
+	local dragging = o.wasclicked
+	if not dragging and not isInRect(Mouse.x, Mouse.y, o) then
+		if o.mousenotover then o.mousenotover(Mouse.x, Mouse.y, o) end
+		return
+	end
+
+	if o.movable then
 		for i=1,#o.movable do
-			if (not o.wasclicked) then
-				if (Mouse[o.movable[i]][2]) then
-					if (isInRect(Mouse.x,Mouse.y,o)) then
-						o.checkedformouse = true
-						
-						o.wasclicked = {o.px - Mouse.x,o.py - Mouse.y}
-						Mouse[o.movable[i]][2] = nil --so only topmost area will get the event
-					end
+			if not o.wasclicked then
+				if Mouse[o.movable[i]][2] then
+					o.wasclicked = {o.px - Mouse.x, o.py - Mouse.y}
+					Mouse[o.movable[i]][2] = nil
 				end
 			else
 				local newpx = Mouse.x + o.wasclicked[1]
@@ -468,61 +418,23 @@ local function processMouseEvents(o)
 		end
 	end
 	
-	if (o.mousenotover) then
-		if (isInRect(Mouse.x,Mouse.y,o)) then
-			o.checkedformouse = true
-		else
-			o.mousenotover(Mouse.x,Mouse.y,o)
-			return
-		end
+	if dragging and not isInRect(Mouse.x, Mouse.y, o) then
+		if o.mousenotover then o.mousenotover(Mouse.x, Mouse.y, o) end
+		return
 	end
-	
-	if (o.overridecursor) then
-		if (not o.checkedformouse) then
-			if (isInRect(Mouse.x,Mouse.y,o)) then o.checkedformouse = true else return end
-		end
-		useDefaultMouseCursor = true
-	end
-	if (o.overrideclick) then
-		if (not o.checkedformouse) then
-			if (isInRect(Mouse.x,Mouse.y,o)) then o.checkedformouse = true else return end
-		end
-		dropClick = o.overrideclick
-	end
-	if (o.overridewheel) then
-		if (not o.checkedformouse) then
-			if (isInRect(Mouse.x,Mouse.y,o)) then o.checkedformouse = true else return end
-		end
-		dropWheel = true
-	end
-	
-	if (o.mouseover and Mouse.hoverunused) then
-		if (not o.checkedformouse) then
-			if (isInRect(Mouse.x,Mouse.y,o)) then
-				o.checkedformouse = true
-			else
-				return
-			end
-		end
+
+	if o.overridecursor then useDefaultMouseCursor = true end
+	if o.overrideclick then dropClick = o.overrideclick end
+	if o.overridewheel then dropWheel = true end
+	if o.mouseover and Mouse.hoverunused then
 		Mouse.hoverunused = false
-		o.mouseover(Mouse.x,Mouse.y,o)
+		o.mouseover(Mouse.x, Mouse.y, o)
 	end
-	
-	if mouseEvent(o.mouseclick,2,o)
-	or mouseEvent(o.mouseheld,1,o)
-	or mouseEvent(o.mouserelease,3,o) then return end
-	
-	if (o.mousewheel) then
-		if (not o.checkedformouse) then
-			if (isInRect(Mouse.x,Mouse.y,o)) then
-				o.checkedformouse = true
-			else
-				return
-			end
-		end
-		if (Mouse.wheel ~= nil) then
-			o.mousewheel(Mouse.wheel,Mouse.x,Mouse.y,o)
-		end
+	mouseEvent(o.mouseclick, 2, o)
+	mouseEvent(o.mouseheld, 1, o)
+	mouseEvent(o.mouserelease, 3, o)
+	if o.mousewheel and Mouse.wheel ~= nil then
+		o.mousewheel(Mouse.wheel, Mouse.x, Mouse.y, o)
 	end
 end
 -------------------------
@@ -618,6 +530,56 @@ end
 local hookedtodrawing = false
 local fc = 0 --framecount
 local deletionLists = {}
+-- Pointer-only panels can sleep outside their bounds once fades and
+-- drags have settled. Other widgets retain regular per-frame updates.
+local function processWidget(j, objlst, owner)
+	if owner.RedUIIdle and owner.RedUIIdle(Mouse.x, Mouse.y) then return end
+	-- GetInfo constructs a fresh table. The handler already stored the name.
+	LastProcessedWidget = owner.whInfo.name
+	WG[DrawingTN].LastWidget = LastProcessedWidget
+
+	local dellst = deletionLists[j]
+	if (dellst == nil) then
+		dellst = {}
+		deletionLists[j] = dellst
+	end
+	local dellstCount = 0
+
+	for i=1,#objlst do
+		local o = objlst[i]
+		if o.scheduledfordeletion then
+			dellstCount = dellstCount + 1
+			dellst[dellstCount] = i
+		else
+			local active = o.active ~= false
+			if o.effects then processEffects(o, active) end
+			if o.draw ~= false and o[2] ~= 3 and (active or o.fadeStart) then
+				F[o[2]](o)
+			end
+		end
+
+		--process mouseevents backwards, so topmost drawn objects get to mouseevents first
+		local ro = objlst[#objlst-i+1]
+		if (not ro.scheduledfordeletion) then
+			if (ro.active ~= false) then
+				if (ro.onupdate) then
+					ro.onupdate(ro)
+				end
+				if (ro.movable or ro.mousenotover or ro.overridecursor or ro.overrideclick
+				or ro.overridewheel or ro.mouseover or ro.mouseclick or ro.mouseheld
+				or ro.mouserelease or ro.mousewheel or ro[2] == 2) then
+					processMouseEvents(ro)
+				end
+			end
+		end
+	end
+
+	for i=dellstCount,1,-1 do
+		table.remove(objlst,dellst[i])
+		dellst[i] = nil
+	end
+end
+
 function widget:Update(dt)
 	elapsed = elapsed + dt
 	Main.tooltip = nil
@@ -654,69 +616,7 @@ function widget:Update(dt)
 	else --process widgets
 		local wl = Main[1]
 		for j=#wl,1,-1 do --iterate backwards
-			-- GetInfo constructs a fresh table. The handler already stored the name.
-			LastProcessedWidget = WidgetList[j].whInfo.name
-			WG[DrawingTN].LastWidget = LastProcessedWidget
-
-			local dellst = deletionLists[j]
-			if (dellst == nil) then
-				dellst = {}
-				deletionLists[j] = dellst
-			end
-			local dellstCount = 0
-			local objlst = wl[j]
-			
-			for i=1,#objlst do
-				local o = objlst[i]
-				o.tempactive = nil
-				if (o.scheduledfordeletion) then
-					dellstCount = dellstCount + 1
-					dellst[dellstCount] = i
-				else
-					if (o.active ~= false) then
-						o.notfirstprocessing = true
-						if (o.lastactivestate == false) then
-							o.justactivated = true
-						else
-							o.justactivated = nil
-						end
-					else
-						if ((o.lastactivestate ~= false) and o.notfirstprocessing) then
-							o.justdeactivated = true
-						else
-							o.justdeactivated = nil
-						end
-					end
-					o.lastactivestate = o.active
-					
-					if (o.effects) then
-						processEffects(o)
-					end
-					if ((o.active ~= false) or o.tempactive) then
-						F[o[2]](o) --object draw function
-					end
-				end
-				
-				--process mouseevents backwards, so topmost drawn objects get to mouseevents first
-				local ro = objlst[#objlst-i+1]
-				if (not ro.scheduledfordeletion) then
-					if (ro.active ~= false) then
-						if (ro.onupdate) then
-							ro.onupdate(ro)
-						end
-						if (ro.movable or ro.mousenotover or ro.overridecursor or ro.overrideclick
-						or ro.overridewheel or ro.mouseover or ro.mouseclick or ro.mouseheld
-						or ro.mouserelease or ro.mousewheel or ro[2] == 2) then
-							processMouseEvents(ro)
-						end
-					end
-				end
-			end
-			
-			for i=dellstCount,1,-1 do
-				table.remove(objlst,dellst[i])
-				dellst[i] = nil
-			end
+			processWidget(j, wl[j], WidgetList[j])
 		end
 	end
 end

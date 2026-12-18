@@ -59,6 +59,7 @@ local function panel()
         local pad = 2 * ui.iconFrame
         ui.IconRect(d.icon, 6 + pad, 7 + pad, 65 - pad, 66 - pad)
     end
+    gl.BeginText()
     if d.lines then
         local x = d.icon and 73 or 8
         local step = min(14, 63 / #d.lines)
@@ -70,31 +71,46 @@ local function panel()
         end
     else
         local x = d.icon and 73 or 8
+        -- With health on the second row, keep the role in the heading.
+        -- Give long roles their own line instead of shrinking the unit name.
+        local titleEnd = d.owner and 241 - min(51, ui.Width(d.owner, 11.5)) or 247
+        local role = d.hp and d.description
+        local roleX = role and x + ui.Width(d.name, 14) + 6
+        local stacked = role and roleX + ui.Width(role, 10.5) > titleEnd
+        local titleY = stacked and 63 or 59
         color(ui.text)
-        fit(d.name, x, 59, 14, (d.owner and 191 or 246) - x)
+        fit(d.name, x, titleY, 14, titleEnd - x)
         if d.owner then
             color(d.r, d.g, d.b, 1)
-            fit(d.owner, 247, 59, 11.5, 51, "rv")
+            fit(d.owner, 247, titleY, 11.5, 51, "rv")
         end
         color(ui.muted)
+        if stacked then
+            fit(role, x, 50, 11.5, 247 - x)
+        elseif role then
+            fit(role, roleX, titleY, 11.5, titleEnd - roleX)
+        end
         if d.hp then
+            local y = stacked and 37 or 42
             local barEnd = min(178, 240 - ui.Width(d.hp, 11))
             color(0.026, 0.044, 0.048, 1)
-            rect(x, 40, barEnd, 45)
+            rect(x, y - 2, barEnd, y + 3)
             color(d.fraction > 0.55 and ui.green or d.fraction > 0.25 and ui.accent or ui.red)
-            rect(x, 40, x + (barEnd - x) * d.fraction, 45)
+            rect(x, y - 2, x + (barEnd - x) * d.fraction, y + 3)
             color(ui.text)
-            text(d.hp, 247, 42, 11, "rv")
+            text(d.hp, 247, y, 11, "rv")
         else
             fit(d.description, x, 43, 11.8, 247 - x)
         end
         color(ui.muted)
-        fit(d.detail, x, 27, 11.2, 247 - x)
+        fit(d.detail, x, stacked and 24 or 27, 11.2, 247 - x)
         if d.m then
-            resource(metal, x, 12, d.m)
-            resource(energy, x + 88, 12, d.e)
+            local y = stacked and 10 or 12
+            resource(metal, x, y, d.m)
+            resource(energy, x + 88, y, d.e)
         end
     end
+    gl.EndText()
     color(1, 1, 1, 1)
     gl.PopMatrix()
 end
@@ -230,8 +246,8 @@ function widget:SelectionChanged(units)
 end
 
 function widget:ViewResize(vsx, vsy)
-    scale = ui.Scale(vsx, vsy)
-    cachedKey, summary, elapsed = nil, nil, 1
+    scale = ui.Scale(vsx, vsy) * 0.75
+    cachedKey, elapsed = nil, 1
 end
 
 function widget:Initialize()

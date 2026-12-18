@@ -1,5 +1,5 @@
 --------------------------------------------------------------------------------
---  Team Com Ends  (AI-aware, echo-verbose, 2025-ready)
+--  Team Com Ends
 --  deathmode == "com"      ->  ally-team loses when its LAST commander dies
 --  deathmode == "own_com"  ->  a team resigns when *its* last commander dies,
 --                                even if allied commanders survive
@@ -22,23 +22,17 @@ end
 if not gadgetHandler:IsSyncedCode() then return end
 
 --------------------------------------------------------------------------------
---  Helpers & API shims
+--  Helpers
 --------------------------------------------------------------------------------
 local echo = function(...) Spring.Echo("\255\255\180\000[ComEnds]\008", ...) end
 
--- 2025: GetTeamInfo(teamID)  -> table
--- old  : GetTeamInfo(teamID)  -> 10 separate returns
-local function TeamInfo(teamID)
-  local t = Spring.GetTeamInfo(teamID)
-  if type(t) == "table" then return t end       -- new format
-  local leader, _, isDead, isAiTeam, _, allyTeam = Spring.GetTeamInfo(teamID)
-  return { leader = leader, isDead = isDead, isAiTeam = isAiTeam, allyTeam = allyTeam }
+local GetAllyTeamID = Spring.GetTeamAllyTeamID
+local deathmode = Spring.GetModOptions().deathmode
+
+local function TeamIsDead(teamID)
+  local _, _, isDead = Spring.GetTeamInfo(teamID, false)
+  return isDead
 end
-
-local GetAllyTeamID = Spring.GetTeamAllyTeamID or
-  function(teamID) return TeamInfo(teamID).allyTeam end
-
-local function TeamIsDead(teamID) return TeamInfo(teamID).isDead end
 
 
 --------------------------------------------------------------------------------
@@ -62,10 +56,6 @@ local function commanderDeath(teamID, x, z)
   local ally = GetAllyTeamID(teamID)
   aliveComCount    [ally]  = aliveComCount    [ally]  - 1
   aliveTeamComCount[teamID] = aliveTeamComCount[teamID] - 1
-
-  local deathmode = (Spring.GetModOption and Spring.GetModOption("deathmode"))
-                 or (Spring.GetModOptions and Spring.GetModOptions().deathmode)
-                 or "com"
 
   ----------------------------------------------------------------------
   --  own_com  ->  eliminate *this* team if it lost every commander
@@ -145,10 +135,8 @@ end
 --  Initialise / reload safety
 --------------------------------------------------------------------------------
 function gadget:Initialize()
-  local dm = (Spring.GetModOption and Spring.GetModOption("deathmode"))
-           or (Spring.GetModOptions and Spring.GetModOptions().deathmode)
-  if dm ~= "com" and dm ~= "own_com" then
-    echo("Disabled (deathmode = \""..tostring(dm) .."\")")
+  if deathmode ~= "com" and deathmode ~= "own_com" then
+    echo("Disabled (deathmode = " .. tostring(deathmode) .. ")")
     gadgetHandler:RemoveGadget(self)
     return
   end

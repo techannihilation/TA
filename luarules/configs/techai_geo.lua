@@ -27,15 +27,15 @@ end
 
 function M.Scan(existingSpots)
 	local spots = copySpots(existingSpots)
-	if not Spring.GetAllFeatures then return spots end
 	local features = Spring.GetAllFeatures()
 	if type(features) ~= 'table' then return spots end
 	for _, featureID in ipairs(features) do
-		local def = FeatureDefs[Spring.GetFeatureDefID(featureID)]
+		local defID = Spring.GetFeatureDefID(featureID)
+		local def = FeatureDefs[defID]
 		if def and def.geoThermal then
 			local x, y, z = Spring.GetFeaturePosition(featureID)
 			if type(x) == 'number' and type(z) == 'number' then
-				append(spots, { x = x, y = y or 0, z = z, defID = Spring.GetFeatureDefID(featureID), name = def.name, featureID = featureID })
+				append(spots, { x = x, y = y or 0, z = z, defID = defID, name = def.name, featureID = featureID })
 			end
 		end
 	end

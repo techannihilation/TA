@@ -37,10 +37,7 @@
 ##### Config
 
 RECOIL_VERSION=2026.11.10
-declare -A RECOIL_LINUX_SHA256=(
-    [2026.11.10]=1057f69f54efb1da0f4c6b08fed778e8b7bee97af6ba9c1e9dd08990e9d0e478
-    [2025.06.05]=7a704de8f5b1dd518080a8efbfdd974cfb33816e257db67a3143f246e040832f
-)
+RECOIL_LINUX_SHA256=1057f69f54efb1da0f4c6b08fed778e8b7bee97af6ba9c1e9dd08990e9d0e478
 
 # springsettings.cfg contents
 RECOIL_SETTINGS=${RECOIL_SETTINGS:-"AllowDeferredMapRendering = 1
@@ -363,7 +360,14 @@ recoil_print_errors() {
 }
 
 recoil_version() {
-    printf "%s" "${1:-$RECOIL_VERSION}"
+    local version="${1-$RECOIL_VERSION}"
+    local LC_ALL=C
+    # Fixed-width release tags sort in version order.
+    if [[ ! "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ || "$version" < "$RECOIL_VERSION" ]]; then
+        __log_error "Tech Annihilation requires Recoil ${RECOIL_VERSION} or newer (YYYY.MM.DD)"
+        return 1
+    fi
+    printf "%s" "$version"
 }
 
 #
@@ -373,7 +377,8 @@ recoil_download_engine() {
     __require_cmd curl 7z
 
     local work_dir="$1"
-    local version="$2"
+    local version
+    version=$(recoil_version "$2") || return 1
 
     local url="https://github.com/beyond-all-reason/RecoilEngine/releases/download/${version}/recoil_${version}_amd64-linux.7z"
     local engine_dir="${work_dir}/engine/recoil_${version}"
@@ -386,9 +391,9 @@ recoil_download_engine() {
 
         __log "Downloading Recoil ${version}: ${url}"
         curl --fail --show-error --silent --location "${url}" -o recoil.7z
-        if [[ -n "${RECOIL_LINUX_SHA256[$version]:-}" ]]; then
+        if [[ "$version" == "$RECOIL_VERSION" ]]; then
             __require_cmd sha256sum
-            printf '%s  recoil.7z\n' "${RECOIL_LINUX_SHA256[$version]}" | sha256sum --check --status || {
+            printf '%s  recoil.7z\n' "$RECOIL_LINUX_SHA256" | sha256sum --check --status || {
                 __log_error "Recoil ${version} archive failed SHA-256 verification"
                 return 1
             }
@@ -674,7 +679,7 @@ Modes:
     - run            : Interactive w/o the widget (\"spring\")
 
 Options:
-    --recoil-version : Recoil release (default: ${RECOIL_VERSION})
+    --recoil-version : Recoil release (minimum and default: ${RECOIL_VERSION})
     --repo           : git repo or rapid tag (default: this checkout)
     --git-branch     : The branch (default: __DEFAULT_GAME_BRANCH__)
     --game           : The game/mod (default: __DEFAULT_GAME__)
@@ -703,9 +708,6 @@ Examples:
 
     # Run headless with a local git repo and the pinned engine
     $ __cmd__ headless ../techa-run-local --repo=../some-path-to-ta-git-checkout
-
-    # Test the earlier supported release
-    $ __cmd__ headless ../techa-run --recoil-version=2025.06.05
 "
 
 __main() {
@@ -726,7 +728,7 @@ __main() {
     local version=false
     local quiet=false
     local no_inject=false
-    local rversion=""
+    local rversion="$RECOIL_VERSION"
     local repo=""
     local branch="master"
     local script_game="Tech Annihilation \$VERSION"
@@ -833,8 +835,7 @@ __main() {
         no_inject=true
     fi
 
-    mkdir -p "${work_dir}"
-    work_dir=$(realpath "${work_dir}")
+    work_dir=$(realpath -m "${work_dir}") || return 1
 
     if [[ "${quiet}" == false ]]; then
         recoil_enable_log
@@ -842,7 +843,6 @@ __main() {
 
     # Prepare
     set -e
-    rversion=$(recoil_version "${rversion}")
     local checkout
     checkout=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
     if [[ -z "${repo}" && "${work_dir}/" == "${checkout}/"* ]]; then

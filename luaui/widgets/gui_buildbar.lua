@@ -56,6 +56,8 @@ local pressedBOpt     = -1
 local waypointFac     = -1
 local waypointMode    = 0   -- 0 = off; 1=lazy; 2=greedy (greedy means: you have to left click once before leaving waypoint mode and you can have units selected)
 local sec             = 0
+local layoutDirty = true
+local prevHover, prevRepeat, prevPressed = -1, false, false
 
 -- factory icon rectangle
 local facRect  = {-1,-1,-1,-1}
@@ -69,7 +71,6 @@ local fac_inext  = {0,0}
 local bopt_inext = {0,0}
 
 local myTeamID = 0
-local inTweak  = 0
 
 -- a nice blur shader
 local useBlurShader   = false   -- it has a fallback, if the gfx don't support glsl
@@ -102,14 +103,7 @@ local startTimer = Spring.GetTimer()
 local msx = Game.mapX * 512
 local msz = Game.mapY * 512
 
-local teamColors = {}
-local GetTeamColor = Spring.GetTeamColor or function (teamID)
-  local color = teamColors[teamID]
-  if (color) then return unpack(color) end
-  local _,_,_,_,_,_,r,g,b = Spring.GetTeamInfo(teamID)
-  teamColors[teamID] = {r,g,b}
-  return r,g,b
-end
+local GetTeamColor = Spring.GetTeamColor
 
 -------------------------------------------------------------------------------
 -- SCREENSIZE FUNCTIONS
@@ -125,6 +119,7 @@ local vsx, vsy   = widgetHandler:GetViewSizes()
 
 
 local function SetupNewScreenAlignment()
+  layoutDirty = true
   bar_horizontal = (bar_side>1)
   if bar_side==0 then      -- left
     fac_inext  = {0,-iconSizeY}
@@ -143,7 +138,8 @@ end
 
 
 local function UpdateIconSizes()
-  iconSizeX = math.floor(bar_iconSizeBase+((vsx-800)/35))
+  -- Keep the player's custom factory size relative to the HUD.
+  iconSizeX = math.max(4, math.floor((bar_iconSizeBase + (vsx-800)/35) * ui.ScaleFactor()))
   iconSizeY = math.floor(iconSizeX * 0.95)
   fontSize  = iconSizeY * 0.31
   repIcoSize = math.floor(iconSizeY*0.4)
@@ -151,11 +147,14 @@ end
 
 
 function widget:ViewResize(viewSizeX, viewSizeY)
-  vsx = viewSizeX
-  vsy = viewSizeY
-
+  local oldWidth, oldHeight, oldSize = vsx, vsy, iconSizeX
+  vsx, vsy = viewSizeX, viewSizeY
   UpdateIconSizes()
-  SetupNewScreenAlignment()
+  if layoutDirty or vsx ~= oldWidth or vsy ~= oldHeight or iconSizeX ~= oldSize then
+    SetupNewScreenAlignment()
+    SetupDimensions(#facs)
+    SetupSubDimensions()
+  end
 end
 
 
@@ -167,7 +166,6 @@ local GetMouseState     = Spring.GetMouseState
 local GetUnitHealth     = Spring.GetUnitHealth
 local GetUnitStates     = Spring.GetUnitStates
 local DrawUnitCommands  = Spring.DrawUnitCommands
-local GetSelectedUnits  = Spring.GetSelectedUnits
 local GetFullBuildQueue = Spring.GetFullBuildQueue
 local GetUnitIsBuilding = Spring.GetUnitIsBuilding
 local glText      = gl.Text
@@ -419,19 +417,13 @@ local function DrawButton(rect, unitDefID, options, iconResize, isFac)
   end
   DrawTexRect(imgRect, unitIcon(unitDefID), {1,1,1,iconAlpha})
 
-  -- loop status?
-  if options['repeat'] then
-    local color = {1,1,1,0.8}
-    if (options.hovered_repeat) then
-      color = {1,1,1,0.65}
-    end
-    DrawTexRect({imgRect[3]-repIcoSize-4,imgRect[2]-4,imgRect[3]-4,imgRect[2]-repIcoSize-4}, repeatPic, color)
-  elseif isFac then
-    local color = {1,1,1,0.35}
-    if (options.hovered_repeat) then
-      color = {1,1,1,0.5}
-    end
-    DrawTexRect({imgRect[3]-repIcoSize-4,imgRect[2]-4,imgRect[3]-4,imgRect[2]-repIcoSize-4}, repeatPic, color)
+  -- Keep the repeat marker inside its clickable corner at every scale.
+  if isFac then
+    local alpha = options['repeat'] and 0.8 or 0.35
+    if options.hovered_repeat then alpha = options['repeat'] and 0.65 or 0.5 end
+    local pad = repIcoSize * 0.1
+    DrawTexRect({rect[3]-repIcoSize+pad,rect[2]-pad,rect[3]-pad,rect[2]-repIcoSize+pad},
+      repeatPic, {1,1,1,alpha})
   end
 
   -- amount
@@ -451,105 +443,74 @@ local function DrawButton(rect, unitDefID, options, iconResize, isFac)
   end]]--
 end
 
-function widget:Update(dt)
+-- Poll production periodically. Static factories keep their display lists
+-- across polls and moving between icons only updates the affected buttons.
+local function refreshFactory(i, force, hover, overRepeat, pressed)
+  local fac = facs[i]
+  local build = GetUnitIsBuilding(fac.unitID)
+  local id = build and GetUnitDefID(build) or fac.unitDefID
+  local progress
+  if build or unfinished_facs[fac.unitID] then
+    progress = select(5, GetUnitHealth(build or fac.unitID))
+    if not build and progress and progress >= 1 then
+      progress, unfinished_facs[fac.unitID] = nil, nil
+    end
+  end
+  local state = GetUnitStates(fac.unitID)
+  local repeating = state and state["repeat"]
+  local hovered = i == hover + 1
+  overRepeat, pressed = hovered and overRepeat, hovered and pressed
+  if not force and fac.iconID == id and fac.progress == progress and fac["repeat"] == repeating
+     and fac.hovered == hovered and fac.hovered_repeat == overRepeat and fac.pressed == pressed then return end
 
-  if myTeamID~=Spring.GetMyTeamID() then
+  fac.iconID, fac.progress, fac["repeat"] = id, progress, repeating
+  fac.hovered, fac.hovered_repeat, fac.pressed = hovered, overRepeat, pressed
+  if dlists[i] then gl.DeleteList(dlists[i]) end
+  gl.TextureInfo(unitIcon(id))
+  dlists[i] = gl.CreateList(DrawButton, {GetFacIconRect(i-1)}, id, fac, true, true)
+end
+
+function widget:Update(dt)
+  if myTeamID ~= Spring.GetMyTeamID() then
     myTeamID = Spring.GetMyTeamID()
     UpdateFactoryList()
   end
-  inTweak = widgetHandler:InTweakMode()
+  if #facs == 0 and not layoutDirty then return end
 
+  local force = layoutDirty or oldIcons ~= WG.OtaIcons
+  if layoutDirty then
+    SetupDimensions(#facs)
+    SetupSubDimensions()
+    for i = #dlists, #facs+1, -1 do
+      gl.DeleteList(dlists[i])
+      dlists[i] = nil
+    end
+    layoutDirty = false
+  end
+  oldIcons = WG.OtaIcons
 
-  local icon,mx,my,lb,mb,rb = -1,-1,-1,false,false,false
-  if (not inTweak) then
-    mx,my,lb,mb,rb = GetMouseState()
+  local hover, overRepeat, pressed = -1, false, false
+  if hoveredFac >= 0 and hoveredFac < #facs then
+    local mx, my, lb, mb, rb = GetMouseState()
+    if MouseOverIcon(mx, my) == hoveredFac then
+      hover = hoveredFac
+      local _, top, right = GetFacIconRect(hover)
+      overRepeat = mx >= right-repIcoSize and my >= top-repIcoSize
+      pressed = lb or mb or rb or overRepeat
+    end
   end
 
   sec = sec + dt
-  local doupdate = false
-  if sec > 0.5 or oldIcons ~= WG.OtaIcons then
-    oldIcons = WG.OtaIcons
-    doupdate = true
-  end
-  if factoriesArea ~= nil then
-    if IsInRect(mx,my, {factoriesArea[1],factoriesArea[2],factoriesArea[3],factoriesArea[4]}) then
-      doupdate = true
-      factoriesAreaHovered = true
-    elseif factoriesAreaHovered then
-      factoriesAreaHovered = nil
-      doupdate = true
-    end
-  end
-  if doupdate then
+  if force or sec >= 0.5 then
     sec = 0
-    SetupDimensions(#facs)
-    SetupSubDimensions()
-    for i=1, #dlists do
-      gl.DeleteList(dlists[i])
+    for i = 1, #facs do refreshFactory(i, force, hover, overRepeat, pressed) end
+  elseif hover ~= prevHover or overRepeat ~= prevRepeat or pressed ~= prevPressed then
+    if prevHover >= 0 and prevHover ~= hover then
+      refreshFactory(prevHover+1, false, hover, overRepeat, pressed)
     end
-    dlists = {}
-    factoriesArea = nil
-
-
-
-  -- draw factory list
-  local fac_rec = RectWH(facRect[1],facRect[2], iconSizeX, iconSizeY)
-  for i,facInfo in ipairs(facs) do
-
-    local unitDefID = facInfo.unitDefID
-    local options   = {}
-
-    local unitBuildDefID = -1
-    local unitBuildID    = -1
-
-    -- determine options -------------------------------------------------------------------
-     -- building?
-     local iconResize = true
-      unitBuildID      = GetUnitIsBuilding(facInfo.unitID)
-      if unitBuildID then
-        unitBuildDefID = GetUnitDefID(unitBuildID)
-        _, _, _, _, options.progress = GetUnitHealth(unitBuildID)
-        unitDefID      = unitBuildDefID
-        iconResize = true
-      elseif (unfinished_facs[facInfo.unitID]) then
-        _, _, _, _, options.progress = GetUnitHealth(facInfo.unitID)
-        if (options.progress>=1) then
-          options.progress = -1
-          unfinished_facs[facInfo.unitID] = nil
-        end
-      end
-     -- repeat mode?
-      local ustate   = GetUnitStates(facInfo.unitID)
-      if ustate ~= nil then
-        options['repeat'] = ustate["repeat"]
-      else
-        options['repeat'] = false
-      end
-     -- hover or pressed?
-      if (i==hoveredFac+1) then
-        options.hovered_repeat = IsInRect(mx,my, {fac_rec[3]-repIcoSize,fac_rec[2],fac_rec[3],fac_rec[2]-repIcoSize})
-        options.pressed = (lb or mb or rb)or(options.hovered_repeat)
-        options.hovered = true
-      end
-     -- border
-      options.waypoint = (waypointMode>1)and(i==waypointFac+1)
-      options.selected = (i==openedMenu+1)
-    -----------------------------------------------------------------------------------------
-          --DrawButton(fac_rec,unitDefID,options, iconResize, true)
-
-      -- Upload the factory or production picture before recording its display list.
-      gl.TextureInfo(unitIcon(unitDefID))
-      dlists[#dlists+1] = gl.CreateList(DrawButton,fac_rec,unitDefID,options, iconResize, true)
-      if factoriesArea == nil then
-        factoriesArea = {fac_rec[1],fac_rec[2],fac_rec[3],fac_rec[4]}
-      else
-        factoriesArea[4] = fac_rec[4]
-      end
-
-      -- setup next icon pos
-      OffsetRect(fac_rec, fac_inext[1],fac_inext[2])
-    end
+    if hover >= 0 then refreshFactory(hover+1, false, hover, overRepeat, pressed) end
   end
+  prevHover, prevRepeat, prevPressed = hover, overRepeat, pressed
 end
 
 -------------------------------------------------------------------------------
@@ -557,21 +518,14 @@ end
 -------------------------------------------------------------------------------
 
 function widget:DrawScreen()
-
-  local icon,mx,my,lb,mb,rb = -1,-1,-1,false,false,false
-  if (not inTweak) then
-    mx,my,lb,mb,rb = GetMouseState()
-  end
-
+  if #dlists == 0 or Spring.IsGUIHidden() then return end
   for i=1, #dlists do
     gl.CallList(dlists[i])
   end
 
-  -- draw factory list
-  if  (factoriesArea ~= nil and IsInRect(mx,my, {factoriesArea[1],factoriesArea[2],factoriesArea[3],factoriesArea[4]})) or
-      (buildoptionsArea ~= nil and IsInRect(mx,my, {buildoptionsArea[1],buildoptionsArea[2],buildoptionsArea[3],buildoptionsArea[4]})) then
+  local mx,my,lb,mb,rb = GetMouseState()
+  if IsInRect(mx,my,facRect) or (openedMenu >= 0 and IsInRect(mx,my,boptRect)) then
     local fac_rec = RectWH(facRect[1],facRect[2], iconSizeX, iconSizeY)
-    buildoptionsArea = nil
     for i,facInfo in ipairs(facs) do
 
     -- draw build list
@@ -587,8 +541,8 @@ function widget:DrawScreen()
         local options   = {}
         -- determine options -------------------------------------------------------------------
          -- building?
-          if unitDefID==unitBuildDefID then
-            _, _, _, _, options.progress = GetUnitHealth(unitBuildID)
+          if unitDefID == facInfo.iconID then
+            options.progress = facInfo.progress
           end
          -- amount
           options.amount = buildQueue[unitDefID]
@@ -607,11 +561,6 @@ function widget:DrawScreen()
           options.alpha = 0.85
         -----------------------------------------------------------------------------------------
         DrawButton(bopt_rec,unitDefID,options, true)
-        if buildoptionsArea == nil then
-          buildoptionsArea = {bopt_rec[1],bopt_rec[2],bopt_rec[3],bopt_rec[4]}
-        else
-          buildoptionsArea[1] = bopt_rec[1]
-        end
         -- setup next icon pos
         OffsetRect(bopt_rec, bopt_inext[1],bopt_inext[2])
 
@@ -653,8 +602,6 @@ function widget:DrawScreen()
     -- setup next icon pos
     OffsetRect(fac_rec, fac_inext[1],fac_inext[2])
   end
-  else
-    buildoptionsArea = nil
   end
   -- draw border around factory list
   --if (#facs>0) then DrawLineRect(facRect, { 0, 0, 0, 1 },borderSize+2) end
@@ -814,7 +761,10 @@ end
 -- UNIT INITIALIZTION FUNCTIONS
 -------------------------------------------------------------------------------
 function UpdateFactoryList()
-  facs = {}
+  layoutDirty = true
+  openedMenu, hoveredFac, hoveredBOpt = -1, -1, -1
+  waypointFac, waypointMode = -1, 0
+  facs, unfinished_facs = {}, {}
   local count = 0
 
   local teamUnits = Spring.GetTeamUnits(myTeamID)
@@ -843,9 +793,10 @@ function widget:UnitCreated(unitID, unitDefID, unitTeam)
   end
 
   if UnitDefs[unitDefID].isFactory and #UnitDefs[unitDefID].buildOptions>0 then
+    layoutDirty = true
     facs[#facs+1] = { unitID=unitID, unitDefID=unitDefID, buildList=UnitDefs[unitDefID].buildOptions }
+    unfinished_facs[unitID] = true
   end
-  unfinished_facs[unitID] = true
 end
 
 function widget:UnitGiven(unitID, unitDefID, unitTeam, oldTeam)
@@ -860,12 +811,20 @@ function widget:UnitDestroyed(unitID, unitDefID, unitTeam)
   if UnitDefs[unitDefID].isFactory and #UnitDefs[unitDefID].buildOptions>0 then
     for i,facInfo in ipairs(facs) do
       if unitID==facInfo.unitID then
-        if (openedMenu+1==i)and(openedMenu > #facs-2) then
-          openedMenu = openedMenu-1
-          if (openedMenu<0) then
-            menuHovered = false
-          end
+        -- Indices are zero-based. Keep the menu and waypoints on the same
+        -- factory if a preceding row disappears before the next layout.
+        if openedMenu == i-1 then
+          openedMenu, menuHovered = -1, false
+        elseif openedMenu >= i then
+          openedMenu = openedMenu - 1
         end
+        if waypointFac == i-1 then
+          waypointFac, waypointMode = -1, 0
+        elseif waypointFac >= i then
+          waypointFac = waypointFac - 1
+        end
+        layoutDirty = true
+        hoveredFac, hoveredBOpt = -1, -1
         table.remove(facs,i)
         unfinished_facs[unitID] = nil
         return
@@ -889,8 +848,6 @@ end
 -- MOUSE PRESS FUNCTIONS
 -------------------------------------------------------------------------------
 function widget:MousePress(x, y, button)
-  if (inTweak) then return false end
-
   pressedFac = hoveredFac
   pressedBOpt= hoveredBOpt
 
@@ -906,7 +863,7 @@ function widget:MousePress(x, y, button)
     if waypointMode>1 then
       -- greedy waypointMode
       return (button~=2) -- we allow middle click scrolling in greedy waypoint mode
-    elseif (button==3) and (openedMenu>=0) and (#GetSelectedUnits()==0) then
+    elseif (button==3) and (openedMenu>=0) and (Spring.GetSelectedUnitsCount() == 0) then
       -- lazy waypointMode
       waypointMode = 1   -- lazy mode
       waypointFac  = openedMenu
@@ -931,14 +888,10 @@ end
 
 
 function widget:MouseRelease(x, y, button)
-  if ( pressedFac == hoveredFac )and
-     (pressedBOpt == hoveredBOpt)and
-     (waypointMode<1)and
-     (not inTweak)
-  then
-    if (hoveredFac>=0)and(waypointMode<1) then
+  if pressedFac == hoveredFac and pressedBOpt == hoveredBOpt and waypointMode < 1 then
+    if hoveredFac >= 0 then
       MenuHandler(x,y,button)
-    else
+    elseif hoveredBOpt >= 0 and openedMenu >= 0 then
       BuildHandler(button)
     end
   elseif (waypointMode>0)and(waypointFac>=0) then
@@ -975,6 +928,7 @@ function MenuHandler(x,y,button)
       else
         menuHovered= false
         openedMenu = pressedFac
+        SetupSubDimensions()
         Spring.PlaySoundFile(sound_click, 0.75, 'ui')
       end
     end
@@ -1130,11 +1084,9 @@ end
 
 
 function widget:IsAbove(x,y)
-  if (not inTweak) then
-    local _,_,lb,mb,rb = GetMouseState()
-    if ((lb or mb or rb)and(openedMenu==-1))or(waypointMode==2) then
-      return false
-    end
+  local _,_,lb,mb,rb = GetMouseState()
+  if ((lb or mb or rb)and(openedMenu==-1))or(waypointMode==2) then
+    return false
   end
 
   hoveredFac  = MouseOverIcon(x,y)
@@ -1142,12 +1094,12 @@ function widget:IsAbove(x,y)
 
   if hoveredFac>=0 then
     --factory icon
-    if (not bar_openByClick)and
-       ((openedMenu<0)or(menuHovered))and
-       (not inTweak)
-    then
+    if not bar_openByClick and (openedMenu < 0 or menuHovered) then
       menuHovered= true
-      openedMenu = hoveredFac
+      if openedMenu ~= hoveredFac then
+        openedMenu = hoveredFac
+        SetupSubDimensions()
+      end
     end
     if not blured then
       Spring.PlaySoundFile(sound_hover, 0.8, 'ui')
@@ -1178,147 +1130,6 @@ function widget:IsAbove(x,y)
     Spring.PlaySoundFile(sound_hover, 0.8, 'ui')
     --blurFullscreen(false)
     blured = false
-  end
-  return false
-end
-
-
--------------------------------------------------------------------------------
--- TWEAK MODE
--------------------------------------------------------------------------------
-local TweakMousePressed = false
-local TweakMouseMoved   = false
-local TweakPressedPos_X, TweakPressedPos_Y = 0,0
-local TweakAbove        = false
-
-function widget:TweakDrawScreen()
-  local mx,my,lb,mb,rb = GetMouseState()
-  if IsInRect(mx,my, facRect) then
-    DrawRect(facRect, { 0, 0, 1, 0.35 })  -- hover
-  else
-    DrawRect(facRect, { 0, 0, 0, 0.45 })
-    DrawRect(facRect, { 0, 0, 1, 0.2 })
-    DrawLineRect(facRect, { 0.4, 0.4, 1, 0.5 })
-  end
-
-  -- draw alignment line (red)
-  local rect = {}
-  if bar_horizontal then
-    if bar_align==0 then         -- centered line
-      rect = {(facRect[1]+facRect[3])/2, facRect[2], (facRect[1]+facRect[3])/2, facRect[4]}
-    elseif (bar_align>0) then    -- left line
-      rect = {facRect[1], facRect[2], facRect[1], facRect[4]}
-    else --if (bar_align<0) then -- right line
-      rect = {facRect[3], facRect[2], facRect[3], facRect[4]}
-    end
-  else
-    if bar_align==0 then         -- centered line
-      rect = {facRect[1], (facRect[2]+facRect[4])/2, facRect[3], (facRect[2]+facRect[4])/2}
-    elseif (bar_align>0) then    -- bottom line
-      rect={facRect[1], facRect[4], facRect[3], facRect[4]}
-    else --if (bar_align<0) then -- top line
-      rect={facRect[1], facRect[2], facRect[3], facRect[2]}
-    end
-  end
-  DrawLineRect(rect, { 1, 0, 0, 0.5 })
-end
-
-function widget:TweakIsAbove(x,y)
-  TweakAbove = self:IsAbove(x,y)
-  return TweakAbove
-end
-
-function widget:TweakGetTooltip(x,y)
-  return 'Click + Drag:  move\n\n'..
-         'Mouse wheel:  in-/decrease iconsize\n' ..
-         'Single Middle Click:  change alignment\n'..
-         'Single Left\\Right  Click:  raise\\lower\n'
-end
-
-function widget:TweakMousePress(x, y, button)
-  if (TweakAbove) then
-    TweakMousePressed = true
-    TweakPressedPos_X, TweakPressedPos_Y = x,y
-    return true
-  end
-  return false
-end
-
-function widget:TweakMouseRelease(x, y, button)
-  TweakPressedPos_X, TweakPressedPos_Y = 0,0
-  if (TweakMousePressed)and(TweakAbove) then
-    TweakMousePressed = false
-    if not TweakMouseMoved then
-      TweakMouseMoved = false
-      if (button == 1) then
-        widgetHandler:RaiseWidget()
-        Spring.Echo("widget raised")
-        return true
-      elseif (button == 3) then
-        widgetHandler:LowerWidget()
-        Spring.Echo("widget lowered")
-        return true
-      elseif (button == 2) then
-        bar_align=bar_align+1
-        if bar_align>1 then bar_align=-1 end
-      end
-    else
-    end
-  end
-  TweakMousePressed = false
-  TweakMouseMoved   = false
-  return false
-end
-
-function widget:TweakMouseMove(x, y, dx, dy, button)
-  if TweakMousePressed then
-    TweakMouseMoved = true
-    if bar_horizontal then
-      bar_offset = bar_offset + dx
-
-      if math.abs(TweakPressedPos_Y-y)>100 then
-        local bar_center = (facRect[1] + facRect[3])/2
-        if bar_center>0.5*vsx then
-          bar_side=1
-        else
-          bar_side=0
-        end
-        TweakPressedPos_X = x
-        TweakPressedPos_Y = 0
-        bar_offset = y - 0.5*vsy
-        SetupNewScreenAlignment()
-      end
-    else
-      bar_offset = bar_offset + dy
-      if math.abs(TweakPressedPos_X-x)>100 then
-        local bar_center = (facRect[2] + facRect[4])/2
-        if bar_center>0.5*vsy then
-          bar_side=3
-        else
-          bar_side=2
-        end
-        TweakPressedPos_X = 0
-        TweakPressedPos_Y = y
-        bar_offset = x - 0.5*vsx
-        SetupNewScreenAlignment()
-      end
-    end
-  end
-end
-
-function widget:TweakMouseWheel(up,value)
-  -- you can resize the icons with the mousewheel
-  if (hoveredFac+hoveredBOpt>=-1) then
-    if up then
-      bar_iconSizeBase = math.max(bar_iconSizeBase + 3,40)
-    else
-      bar_iconSizeBase = math.max(bar_iconSizeBase - 3,40)
-    end
-
-    UpdateIconSizes()
-    SetupNewScreenAlignment()
-
-    return true
   end
   return false
 end

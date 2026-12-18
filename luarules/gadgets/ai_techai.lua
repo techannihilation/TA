@@ -74,6 +74,7 @@ local spIsPosInLos            = Spring.IsPosInLos
 local spIsPosInRadar          = Spring.IsPosInRadar
 local spGetUnitLosState       = Spring.GetUnitLosState
 local spGetTeamInfo           = Spring.GetTeamInfo
+local spGetTeamAllyTeamID     = Spring.GetTeamAllyTeamID
 local spAreTeamsAllied        = Spring.AreTeamsAllied
 local spGetUnitRulesParam     = Spring.GetUnitRulesParam
 local spGetFeaturesInCylinder = Spring.GetFeaturesInCylinder
@@ -88,11 +89,10 @@ local CMD_ATTACK      = CMD.ATTACK
 local CMD_PATROL      = CMD.PATROL
 local CMD_REPAIR      = CMD.REPAIR
 local CMD_RECLAIM     = CMD.RECLAIM
-local CMD_RESURRECT   = CMD.RESURRECT or 125
+local CMD_RESURRECT   = CMD.RESURRECT
 local CMD_DGUN        = CMD.DGUN
 local CMD_GUARD       = CMD.GUARD
 local CMD_STOP        = CMD.STOP
-local CMD_ONOFF       = CMD.ONOFF or 27
 local CMD_MORPH       = 31410 -- Base generic morph command ID from unit_morph.lua
 
 local MAP_SIZE_X = Game.mapSizeX
@@ -1200,7 +1200,6 @@ local function ManageEnergyConverters(ai, teamID, currentFrame)
 	ai.lastConverterCheckFrame = currentFrame
 	-- TechA's conversion gadget controls makers through a team energy reserve,
 	-- not CMD.ONOFF. Leave the actual conversion and efficiency ordering to it.
-	if not Spring.SetTeamRulesParam then return end
 	local energy, storage, _, income, expense = spGetTeamResources(teamID, 'energy')
 	if not energy or not storage or storage <= 0 then return end
 	local metal, metalStorage = spGetTeamResources(teamID, 'metal')
@@ -1695,8 +1694,7 @@ local cx, cy, cz = spGetUnitPosition(unitID)
 	elseif meta.role == "scout" then
 		table.insert(ai.scoutUnits, unitID)
 		ai.scoutCount = ai.scoutCount + 1
-		local tInfo = spGetTeamInfo(unitTeam)
-		local allyTeam = (type(tInfo) == "table") and tInfo.allyTeam or select(6, spGetTeamInfo(unitTeam))
+		local allyTeam = spGetTeamAllyTeamID(unitTeam)
 		local target = PickBestReconTarget(ai, allyTeam, Spring.GetGameFrame())
 		if target then
 			local ty = spGetGroundHeight(target.x, target.z)
@@ -1789,14 +1787,7 @@ local function RegisterAITeam(teamID, aiTypeStr)
 
 	if not aiTeams[teamID] then
 		local initFaction = nil
-		local tInfo = spGetTeamInfo(teamID)
-		local sideStr
-		if type(tInfo) == "table" then
-			sideStr = tInfo.side
-		else
-			local _, _, _, _, s = spGetTeamInfo(teamID)
-			sideStr = s
-		end
+		local _, _, _, _, sideStr = spGetTeamInfo(teamID, false)
 		if sideStr and sideStr ~= "" and FactionUnitCatalog[string.lower(sideStr)] then
 			initFaction = string.lower(sideStr)
 		end
@@ -1897,28 +1888,19 @@ local function GetAITypeForTeam(teamID)
 		end
 		return luaAI
 	end
-	if Spring.GetAIInfo then
-		local info = { Spring.GetAIInfo(teamID) }
-		if #info > 0 then
-			for _, val in ipairs(info) do
-				if type(val) == "string" and val ~= "" then
-					local lower = string.lower(val)
-					if string.find(lower, "null") then return nil end
-					if string.find(lower, "tech") or string.find(lower, "barb") or string.find(lower, "hard") or string.find(lower, "easy") or string.find(lower, "normal") or string.find(lower, "bot") then
-						return val
-					end
-				end
-			end
-			return "TechAI: Hard"
+	-- In synced Lua, GetAIInfo exposes the AI name but hides the short name and version.
+	local aiID, name = Spring.GetAIInfo(teamID)
+	if aiID then
+		local lower = string.lower(name or "")
+		if string.find(lower, "null") then return nil end
+		if string.find(lower, "tech") or string.find(lower, "barb") or string.find(lower, "hard")
+			or string.find(lower, "easy") or string.find(lower, "normal") or string.find(lower, "bot") then
+			return name
 		end
+		return "TechAI: Hard"
 	end
-	local tInfo = spGetTeamInfo(teamID)
-	if type(tInfo) == "table" then
-		if tInfo.isAI then return "TechAI: Hard" end
-	else
-		local _, _, _, isAI = spGetTeamInfo(teamID)
-		if isAI then return "TechAI: Hard" end
-	end
+	local _, _, _, isAI = spGetTeamInfo(teamID, false)
+	if isAI then return "TechAI: Hard" end
 	return nil
 end
 
@@ -2025,31 +2007,29 @@ local function ManageBuilder(ai, builderID, bDefID, teamID, allyTeamID, currentF
 	if meta.role == "rezzer" and not isCommander then
 		if q == 0 then
 			-- A. Resurrect nearby wrecks (both friendly and enemy) to bolster AI army
-			if spGetFeaturesInCylinder then
-				local nearbyFeatures = spGetFeaturesInCylinder(bx, bz, 1200)
-				if nearbyFeatures and #nearbyFeatures > 0 then
-					local bestWreck = nil
-					local bestMetal = 15
-					for _, featID in ipairs(nearbyFeatures) do
-						local fDefID = spGetFeatureDefID(featID)
-						local fDef = fDefID and FeatureDefs[fDefID]
-						local isRez = false
-						if spGetFeatureResurrect and spGetFeatureResurrect(featID) then
-							isRez = true
-						elseif fDef and fDef.resurrectable and fDef.resurrectable ~= 0 then
-							isRez = true
-						end
-						if isRez and fDef and fDef.metal and fDef.metal >= bestMetal then
-							bestMetal = fDef.metal
-							bestWreck = featID
-						end
+			local nearbyFeatures = spGetFeaturesInCylinder(bx, bz, 1200)
+			if nearbyFeatures and #nearbyFeatures > 0 then
+				local bestWreck = nil
+				local bestMetal = 15
+				for _, featID in ipairs(nearbyFeatures) do
+					local fDefID = spGetFeatureDefID(featID)
+					local fDef = fDefID and FeatureDefs[fDefID]
+					local isRez = false
+					if spGetFeatureResurrect(featID) then
+						isRez = true
+					elseif fDef and fDef.resurrectable and fDef.resurrectable ~= 0 then
+						isRez = true
 					end
-					if bestWreck and spGetFeaturePosition then
-						local fx, fy, fz = spGetFeaturePosition(bestWreck)
-						if fx then
-							spGiveOrderToUnit(builderID, CMD_RESURRECT, { fx, fy, fz, 80 }, 0)
-							return
-						end
+					if isRez and fDef and fDef.metal and fDef.metal >= bestMetal then
+						bestMetal = fDef.metal
+						bestWreck = featID
+					end
+				end
+				if bestWreck then
+					local fx, fy, fz = spGetFeaturePosition(bestWreck)
+					if fx then
+						spGiveOrderToUnit(builderID, CMD_RESURRECT, { fx, fy, fz, 80 }, 0)
+						return
 					end
 				end
 			end
@@ -2262,11 +2242,10 @@ end
 --------------------------------------------------------------------------------
 -- Factory Production Logic (Tech Levels 1 through 5)
 --------------------------------------------------------------------------------
-local function UpdateIncomingThreatProfile(ai, teamID, currentFrame)
+local function UpdateIncomingThreatProfile(ai, teamID, allyTeamID, currentFrame)
 	if currentFrame - (ai.threatProfile.lastScanFrame or -90) < 90 then return end
 	local profile = {air=0,heavy=0,raider=0,artillery=0,sea=0,lastScanFrame=currentFrame}
 	local enemy = {air=0,ground=0,heavy=0,raider=0,artillery=0,defense=0,sea=0}
-	local allyTeamID = select(6,spGetTeamInfo(teamID))
 	local bx = ai.spawnPos and ai.spawnPos.x or MAP_SIZE_X/2
 	local bz = ai.spawnPos and ai.spawnPos.z or MAP_SIZE_Z/2
 	ai.intel.contacts = ai.intel.contacts or {}
@@ -2605,14 +2584,7 @@ local function ManageResourceCheating(ai, teamID, currentFrame)
 	-- Cheat evaluates every 30 frames (exactly once per second) staggered by team
 	if currentFrame % 30 ~= (teamID % 30) then return end
 
-	local tInfo = spGetTeamInfo(teamID)
-	local isDead = false
-	if type(tInfo) == "table" then
-		isDead = tInfo.isDead
-	else
-		local _, _, d = spGetTeamInfo(teamID)
-		isDead = d
-	end
+	local _, _, isDead = spGetTeamInfo(teamID, false)
 	if isDead then return end
 
 	-- Grace period: First 45 seconds (1350 frames) allow natural opening
@@ -2649,18 +2621,16 @@ local function ManageResourceCheating(ai, teamID, currentFrame)
 		if desiredExtraStorage > (ai.lastCheatStorageBonus or 0) then
 			local addedM = desiredExtraStorage - (ai.lastCheatStorageBonus or 0)
 			ai.lastCheatStorageBonus = desiredExtraStorage
-			if spSetTeamResource then
-				spSetTeamResource(teamID, "ms", mstor + addedM)
-				spSetTeamResource(teamID, "es", estor + (addedM * 5))
-			end
+			spSetTeamResource(teamID, "ms", mstor + addedM)
+			spSetTeamResource(teamID, "es", estor + (addedM * 5))
 		end
 	end
 
 	-- Inject cheated resources
-	if bonusMetal > 0 and bonusMetal < math.huge and spAddTeamResource then
+	if bonusMetal > 0 and bonusMetal < math.huge then
 		spAddTeamResource(teamID, "metal", bonusMetal)
 	end
-	if bonusEnergy > 0 and bonusEnergy < math.huge and spAddTeamResource then
+	if bonusEnergy > 0 and bonusEnergy < math.huge then
 		spAddTeamResource(teamID, "energy", bonusEnergy)
 	end
 end
@@ -2748,18 +2718,7 @@ function gadget:GameFrame(n)
 			ManageResourceCheating(ai, teamID, n)
 
 			if (n % ai.difficulty.orderDelay == (i * 3) % ai.difficulty.orderDelay) then
-			local isDead, factionStr, allyTeamID
-			local tInfo = spGetTeamInfo(teamID)
-			if type(tInfo) == "table" then
-				isDead = tInfo.isDead
-				factionStr = tInfo.side
-				allyTeamID = tInfo.allyTeam
-			else
-				local _, _, d, _, s, a = spGetTeamInfo(teamID)
-				isDead = d
-				factionStr = s
-				allyTeamID = a
-			end
+			local _, _, isDead, _, factionStr, allyTeamID = spGetTeamInfo(teamID, false)
 			if not isDead then
 				if not ai.faction then
 					if ai.commanderID then
@@ -2778,7 +2737,7 @@ function gadget:GameFrame(n)
 				end
 
 				PurgeIntelIfMissing(ai, allyTeamID)
-				UpdateIncomingThreatProfile(ai, teamID, n)
+				UpdateIncomingThreatProfile(ai, teamID, allyTeamID, n)
 				GetProductionSnapshot(ai)
 				BuilderPlanner.Refresh(ai, teamID, n)
 				ManageUnitMorphs(ai, teamID, n)
@@ -2917,7 +2876,7 @@ end
 function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID, projectileID, attackerID, attackerDefID, attackerTeam)
 	local ai=aiTeams[unitTeam]
 	if not ai or not attackerID or not attackerTeam or spAreTeamsAllied(unitTeam,attackerTeam) then return end
-	local _,_,_,_,_,allyTeamID = spGetTeamInfo(unitTeam)
+	local allyTeamID = spGetTeamAllyTeamID(unitTeam)
 	local los = allyTeamID and spGetUnitLosState(attackerID, allyTeamID)
 	if los and los.los then
 		local x,_,z=spGetUnitPosition(attackerID)
@@ -2948,7 +2907,7 @@ end
 
 function gadget:UnitEnteredLos(unitID, unitTeam, allyTeam, unitDefID)
 	for _,ai in pairs(aiTeams) do
-		local _,_,_,_,_,myAllyTeamID = spGetTeamInfo(ai.teamID)
+		local myAllyTeamID = spGetTeamAllyTeamID(ai.teamID)
 		if myAllyTeamID == allyTeam and not spAreTeamsAllied(ai.teamID,unitTeam) then
 			RecordEnemyBuildingInLOS(ai,unitID,unitDefID)
 			local x,_,z=spGetUnitPosition(unitID)
@@ -2971,7 +2930,7 @@ end
 
 function gadget:UnitEnteredRadar(unitID, unitTeam, allyTeam, unitDefID)
 	for _, ai in pairs(aiTeams) do
-		local _, _, _, _, _, myAllyTeamID = spGetTeamInfo(ai.teamID)
+		local myAllyTeamID = spGetTeamAllyTeamID(ai.teamID)
 		if myAllyTeamID == allyTeam and not spAreTeamsAllied(ai.teamID, unitTeam) then
 			local rx, _, rz = spGetUnitPosition(unitID)
 			if rx then

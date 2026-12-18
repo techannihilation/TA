@@ -23,6 +23,7 @@ end
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local TOOL_TIPS = true
 local showSelf	= true
 
@@ -52,40 +53,20 @@ local teamPic				= imageDirectory.."team.png"
 local teamHighlightPic		= imageDirectory.."highlight.png"
 local barBg					= imageDirectory.."barbg.png"
 local bar					= imageDirectory.."bar.png"
-local bgcorner				= "LuaUI/Images/bgcorner.png"
-local bgcornerSize			= 8
-
-local bordercolor = {1,1,1,0.022}
 local displayList
 local staticList
 local vsx, vsy = 0,0
 local xPercentage      = 85
 local yPercentage      = 85
-local sizeMultiplier   = 1
-
 local customScale = 1
 
--- nevermind these vars now, they are defined in widget:ViewResize
-local BAR_HEIGHT       = 4		-- dont edit
-local BAR_SPACER       = 3		-- dont edit
-local BAR_WIDTH        = 64		-- dont edit
-local BAR_GAP          = 12		-- dont edit
-local BAR_MARGIN       = 4		-- dont edit
-local TOTAL_BAR_HEIGHT = (BAR_SPACER + BAR_HEIGHT + BAR_HEIGHT)
-local TOP_HEIGHT       = (BAR_GAP)
-local BAR_OFFSET       = (TOP_HEIGHT + BAR_SPACER + BAR_GAP)
-local START_HEIGHT     = (TOTAL_BAR_HEIGHT + BAR_GAP + TOP_HEIGHT)
-local FULL_BAR         = (BAR_WIDTH + BAR_GAP + BAR_GAP + BAR_SPACER)
-local w                = (BAR_WIDTH + BAR_OFFSET + BAR_GAP)
-local h                = START_HEIGHT
-
-
-local selfXoffset = -3
+local BAR_HEIGHT, BAR_SPACER, BAR_WIDTH, BAR_GAP
+local TOTAL_BAR_HEIGHT, TOP_HEIGHT, BAR_OFFSET
+local w, h, selfXoffset
 local x1,y1
 local mx, my
 local sentSomething = false
 local enabled       = false
-local doUpdate      = false
 local transferring  = false
 local transferTeam
 local transferType
@@ -104,9 +85,7 @@ local sentEnergy = 0
 local sentMetal  = 0
 local gameFrame  = 0
 local lastFrame  = -1
-local prevHeight = nil
 local myID
-local posLoaded = false
 
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
@@ -130,23 +109,13 @@ local function updateGuishader()
 	if not enabled then
 		WG['guishader_api'].RemoveRect('allyres')
 	else
-		WG['guishader_api'].InsertRect(
-			x1-(BAR_MARGIN/1.75)+(bgcornerSize*0.2),
-			y1-BAR_MARGIN+(bgcornerSize*0.2),
-			x1+w+(BAR_MARGIN/1.75)-(bgcornerSize*0.2),
-			y1+h+BAR_MARGIN-(bgcornerSize*0.2),
-			'allyres'
-		)
+		WG['guishader_api'].InsertRect(x1, y1, x1+w, y1+h, 'allyres')
 	end
   end
 end
 
 function widget:Initialize()
-  vsx, vsy = gl.GetViewSizes()
-  if not posLoaded then
-    percentage2Coords()
-  end
-  myID = GetMyTeamID()
+  self:ViewResize(gl.GetViewSizes())
 end
 
 function widget:Shutdown()
@@ -154,6 +123,13 @@ function widget:Shutdown()
     if (staticList) then gl.DeleteList(staticList) end
     enabled = false
     updateGuishader()
+end
+
+local function layoutRows()
+  h = TOP_HEIGHT + #teamList * (TOTAL_BAR_HEIGHT + BAR_GAP)
+  x1 = math.max(0, math.min(vsx - w, math.floor(vsx * xPercentage / 100 + 0.5)))
+  y1 = math.max(0, math.min(vsy - h, math.floor(vsy * yPercentage / 100 + 0.5)))
+  hoveredTeam, labelText[1], labelText[2] = nil, nil, nil
 end
 
 local function setUpTeam()
@@ -177,48 +153,20 @@ local function setUpTeam()
     local r,g,b = Spring.GetTeamColor(teamID)
     teamColors[teamID] = {r=r,g=g,b=b}
   end
-  if (teamCount > 1 and showSelf) or (showSelf == false and teamCount > 0) then
-    enabled = true
-  else
-    enabled = false
+  enabled = teamCount > (showSelf and 1 or 0)
+  layoutRows()
+  if transferTeam and (not enabled or deadTeams[transferTeam]) then
+    transferring, transferTeam = false, nil
   end
+  if not enabled then updateGuishader() end
   return enabled
-end
-
-function RectRound(px,py,sx,sy,cs)
-	
-	local px,py,sx,sy,cs = math.floor(px),math.floor(py),math.floor(sx),math.floor(sy),math.floor(cs)
-	
-	gl.Rect(px+cs, py, sx-cs, sy)
-	gl.Rect(sx-cs, py+cs, sx, sy-cs)
-	gl.Rect(px+cs, py+cs, px, sy-cs)
-	
-	if py <= 0 or px <= 0 then gl.Texture(false) else gl.Texture(bgcorner) end
-	gl.TexRect(px, py+cs, px+cs, py)		-- top left
-	
-	if py <= 0 or sx >= vsx then gl.Texture(false) else gl.Texture(bgcorner) end
-	gl.TexRect(sx, py+cs, sx-cs, py)		-- top right
-	
-	if sy >= vsy or px <= 0 then gl.Texture(false) else gl.Texture(bgcorner) end
-	gl.TexRect(px, sy-cs, px+cs, sy)		-- bottom left
-	
-	if sy >= vsy or sx >= vsx then gl.Texture(false) else gl.Texture(bgcorner) end
-	gl.TexRect(sx, sy-cs, sx-cs, sy)		-- bottom right
-	
-	gl.Texture(false)
 end
 
 local function updateStatics()
   if (staticList) then gl.DeleteList(staticList) end
   staticList = gl.CreateList( function()
 	gl.PushMatrix()
-    gl.Color(0.0, 0.0, 0.0, 0.6)
-    RectRound(x1-(BAR_MARGIN/1.75), y1-BAR_MARGIN, x1+w+(BAR_MARGIN/1.75), y1+h+BAR_MARGIN, bgcornerSize)
-    
-    local padding = bgcornerSize*0.5
-    gl.Color(bordercolor)
-    RectRound(x1-(BAR_MARGIN/1.75)+padding, y1-BAR_MARGIN+padding, x1+w+(BAR_MARGIN/1.75)-padding, y1+h+BAR_MARGIN-padding, padding)
-    
+    ui.Panel(x1, y1, x1 + w, y1 + h)
     local height = h - TOP_HEIGHT
     local teamNames = getTeamNames()
     teamIcons = {}
@@ -236,7 +184,7 @@ local function updateStatics()
 		end
 		local extraSize = 0
 		if not active and gameFrame > 0 then
-			extraSize = -3
+			extraSize = -math.min(3, BAR_HEIGHT)
 		end
 		gl.Color(teamColors[teamID].r,teamColors[teamID].g,teamColors[teamID].b,1*opacityMultiplier)
 		gl.Texture(teamPic)
@@ -262,6 +210,12 @@ local function updateStatics()
   updateGuishader()
 end
 
+
+-- Keep the display list until a resource change moves a visible pixel.
+local function filledPixels(stock, storage)
+  if storage <= 0 or stock <= 0 then return 0 end
+  return mathMin(BAR_WIDTH, math.floor(BAR_WIDTH * stock / storage + 0.5))
+end
 
 local function updateBars()
   if (myID ~= GetMyTeamID()) then
@@ -299,12 +253,12 @@ local function updateBars()
       local ex1 = xoffset
       local ey1 = y1+height
       local ex2 = xoffset+BAR_WIDTH
-      local ex2b = xoffset+(BAR_WIDTH * (eCur / eMax))
+      local ex2b = xoffset + filledPixels(eCur, eMax)
       local ey2 = y1+height-BAR_HEIGHT
       local mx1 = xoffset
       local my1 = y1+height-BAR_HEIGHT-BAR_SPACER
       local mx2 = xoffset+BAR_WIDTH
-      local mx2b = xoffset+(BAR_WIDTH * (mCur / mMax))
+      local mx2b = xoffset + filledPixels(mCur, mMax)
       local my2 = y1+height-TOTAL_BAR_HEIGHT
       local wasERec = defs.eRec
       local wasMRec = defs.mRec
@@ -332,17 +286,6 @@ local function updateBars()
       changed = changed or wasERec ~= defs.eRec or wasMRec ~= defs.mRec
       height = (height - TOTAL_BAR_HEIGHT - BAR_GAP)
     end
-  end
-  if (height ~= 0) then
-    h = (h - height)
-    if prevHeight then
-      --y1 = y1 - (h-prevHeight)
-      prevHeight = nil
-    else
-      --y1 = (y1 + height)
-    end
-    changed = true
-    updateStatics()
   end
   if not changed and displayList then
     return false
@@ -437,19 +380,18 @@ local function transferResources(n)
 end
 
 function widget:GameFrame(n)
-	gameFrame = n
-    if n == 1 then
-        enabled = true
-        setUpTeam()
-        updateStatics()
-    end
+  gameFrame = n
+  if n == 1 and setUpTeam() then
+    updateStatics()
+    updateBars()
+  end
 end
 
 function widget:Update()
 	
-  if (gameFrame ~= lastFrame or doUpdate) then
+  if gameFrame ~= lastFrame then
+    lastFrame = gameFrame
     if enabled then
-	  lastFrame = gameFrame
 	  updateBars()
 	  if transferTeam then
 	    transferResources(gameFrame)
@@ -474,7 +416,7 @@ function widget:Update()
 	    if (mx ~= x) or (my ~= y) or transferring or ((gameFrame % 15) == 0) then
 		  mx = x
 		  my = y
-		  if (x > x1 + BAR_GAP) and (y > y1 + (BAR_GAP/2)) and (x < (x1 + FULL_BAR)) and (y < (y1 + h - TOP_HEIGHT) + (BAR_GAP/2)) then
+		  if (x > x1 + BAR_GAP) and (y > y1 + (BAR_GAP/2)) and (x < (x1 + w)) and (y < (y1 + h - TOP_HEIGHT) + (BAR_GAP/2)) then
 		    local tooltipHandled = false
 		    for teamID,defs in pairs(teamIcons) do
 			  if (y < defs.iy1) and (y >= defs.iy2) then
@@ -487,13 +429,13 @@ function widget:Update()
 			      mRec = mRec + (trnsMetal[teamID] or 0)      
 			      labelText[1] = labelText[1] or {}
 			      labelText[1].label = "\255\255\255\255"..defs.name
-			      labelText[1].x = x1-BAR_GAP-BAR_MARGIN
+			      labelText[1].x = x1-BAR_GAP
 			      labelText[1].y = defs.iy1-BAR_SPACER
 			      labelText[1].size = TOTAL_BAR_HEIGHT*1.55
 			      labelText[1].config = "orn"
 			      labelText[2] = labelText[2] or {}
 			      labelText[2].label = "\255\255\255\000E  + "..math.floor(sF("%.1f",eInc+eRec)).."\n\255\255\255\000      "..math.floor(sF("%.2f",eCur)).."\n\255\210\210\210M  + "..math.floor(sF("%.2f",mInc+mRec)).."\n\255\210\210\210     "..math.floor(sF("%.2f",mCur))
-			      labelText[2].x = x1-BAR_GAP-BAR_MARGIN
+			      labelText[2].x = x1-BAR_GAP
 			      labelText[2].y = defs.iy1-BAR_SPACER-(TOTAL_BAR_HEIGHT*1.5)
 			      labelText[2].size = TOTAL_BAR_HEIGHT*1.4
 			      labelText[2].config = "orn"
@@ -513,13 +455,11 @@ function widget:Update()
 		  end
 	    end
 	  end
-    elseif (#GetTeamList(GetMyAllyTeamID()) > 1) then
-	  setUpTeam()
+    elseif myID ~= GetMyTeamID() and setUpTeam() then
 	  updateStatics()
 	  updateBars()
     end
   end
-  doUpdate = false
 end
 
 
@@ -540,88 +480,31 @@ function widget:DrawScreen()
   end
 end
 
-
-function widget:TweakMouseMove(x, y, dx, dy, button)
-	if (enabled) then
-		x1 = x1 + dx
-		y1 = y1 + dy
-
-		coords2Percentage()
-		updateGuishader()
-		updateBars()
-		updateStatics()
-	end
-end
-
-function widget:MouseMove(x, y, dx, dy, button)
-  if (enabled and button == 1) then
-    if transferring then
-      transferTeam = nil
-      if (x > (x1+BAR_OFFSET)) and (x < (x1+BAR_OFFSET+BAR_WIDTH)) then
-        if (transferType == "energy") then
-          for teamID,defs in pairs(teamRes) do
-            if (y < defs.ey1) and (y > defs.ey2) then
-              transferTeam = teamID
-              return
-            end
-          end
-        else
-          for teamID,defs in pairs(teamRes) do
-            if (y < defs.my1) and (y > defs.my2) then
-              transferTeam = teamID
-              return
-            end
-          end
-        end
-      end      
+-- Reuse the painted coordinates, including each team's horizontal offset.
+-- A one-pixel bar must be reachable on both press and drag.
+local function resourceAt(x, y, resource)
+  for teamID, d in pairs(teamRes) do
+    if teamID ~= myID and x >= d.ex1 and x < d.ex2 then
+      if resource ~= "metal" and y >= d.ey2 and y < d.ey1 then
+        return teamID, "energy"
+      elseif resource ~= "energy" and y >= d.my2 and y < d.my1 then
+        return teamID, "metal"
+      end
     end
   end
 end
 
-function widget:TweakMousePress(x, y, button)
-
-  if Spring.IsGUIHidden() then return end
-  
-  if (enabled and (button == 2 or button == 3)) 
-	  and (x > x1+BAR_GAP-BAR_MARGIN-(bgcornerSize*0.75))
-	  and (y > y1+BAR_GAP-BAR_MARGIN-(bgcornerSize*0.75)) 
-	  and (x < x1+(w-BAR_GAP+BAR_MARGIN+(bgcornerSize*0.75))) 
-	  and (y < y1+(h-BAR_GAP+BAR_MARGIN+(bgcornerSize*0.75))) 
-  then
-      return true
+function widget:MouseMove(x, y, dx, dy, button)
+  if enabled and transferring and button == 1 then
+    transferTeam = resourceAt(x, y, transferType)
   end
 end
 
 function widget:MousePress(x, y, button)
-
-  if Spring.IsGUIHidden() then return end
-  
-  if (enabled and button == 1) 
-	  and (x > x1+BAR_GAP-BAR_MARGIN-(bgcornerSize*0.75))
-	  and (y > y1+BAR_GAP-BAR_MARGIN-(bgcornerSize*0.75)) 
-	  and (x < x1+(w-BAR_GAP+BAR_MARGIN+(bgcornerSize*0.75))) 
-	  and (y < y1+(h-BAR_GAP+BAR_MARGIN+(bgcornerSize*0.75))) 
-  then
-    if GetSpectatingState() or IsReplay() then
-      return false
-    end
-    if (x > (x1+BAR_OFFSET)) and (x < (x1+BAR_OFFSET+BAR_WIDTH)) then
-      for teamID,defs in pairs(teamRes) do
-        if (y < defs.ey1) and (y >= defs.ey2) then
-          transferTeam = teamID
-          transferType = "energy"
-          transferring = true
-          return true
-        elseif (y < defs.my1) and (y >= defs.my2) then
-          transferTeam = teamID
-          transferType = "metal"
-          transferring = true
-          return true
-        end
-      end
-    end
-  end
-  return false
+  if button ~= 1 or not self:IsAbove(x,y) or GetSpectatingState() or IsReplay() then return false end
+  transferTeam, transferType = resourceAt(x, y)
+  transferring = transferTeam ~= nil
+  return transferring
 end
 
 function widget:MouseRelease(x, y, button)
@@ -629,86 +512,39 @@ function widget:MouseRelease(x, y, button)
   transferTeam = nil
 end
 
-function percentage2Coords()
-    x1 = (vsx * xPercentage) / 100
-    y1 = (vsy * yPercentage) / 100
-    correctPosition()
-end 
-
-function coords2Percentage()
-	xPercentage = (((x1 - vsx) / vsx) * 100) + 100
-	yPercentage = (((y1 - vsy) / vsy) * 100) + 100
-	correctPosition()
-end
-
-function correctPosition()
-	if (x1 < 0) then x1 = 0 elseif ((x1+w) > vsx) then x1 = (vsx-w) end
-	if (y1 < 0) then y1 = 0 elseif ((y1+h) > vsy) then y1 = (vsy-h) end
-	xPercentage = (((x1 - vsx) / vsx) * 100) + 100
-	yPercentage = (((y1 - vsy) / vsy) * 100) + 100
-end
-
-
 function widget:IsAbove(mx, my)
-	if not enabled then
-		return false
-	end
-	local xPos = x1+BAR_GAP-BAR_MARGIN-(bgcornerSize*0.75)
-	local yPos = y1+BAR_GAP-BAR_MARGIN-(bgcornerSize*0.75)
-	local x2Pos = x1+(w-BAR_GAP+BAR_MARGIN+(bgcornerSize*0.75))
-	local y2Pos = y1+(h-BAR_GAP+BAR_MARGIN+(bgcornerSize*0.75))
-	return mx > xPos and my > yPos and mx < x2Pos and my < y2Pos
+  return enabled and not IsGUIHidden() and mx >= x1 and mx < x1+w and my >= y1 and my < y1+h
 end
 
 function widget:GetTooltip(mx, my)
 	if widget:IsAbove(mx,my) then
-		return string.format("In CTRL+F11 mode: Hold \255\255\255\1middle mouse button\255\255\255\255 to drag this display.\n\n"..
-			"The current selected player is extruded to the left. (YOU)")
+		return "Your resource bars are offset to the left."
 	end
 end
 
 
-function processScaling()
-  vsx,vsy = Spring.GetViewGeometry()
-  if customScale == nil then
-	customScale = 1
+local function processScaling()
+  local size = (2.6 + vsx * vsy / 2330000 * customScale) * ui.ScaleFactor()
+  BAR_HEIGHT = math.max(1, math.floor(size))
+  BAR_SPACER = BAR_HEIGHT
+  BAR_WIDTH = math.floor(14 * size)
+  BAR_GAP = math.max(3, math.floor(3 * size))
+  selfXoffset = -BAR_HEIGHT
+  TOTAL_BAR_HEIGHT = BAR_SPACER + 2 * BAR_HEIGHT
+  TOP_HEIGHT = BAR_GAP
+  BAR_OFFSET = TOP_HEIGHT + BAR_SPACER + BAR_GAP
+  w = BAR_WIDTH + BAR_OFFSET + BAR_GAP
+  if myID ~= GetMyTeamID() then setUpTeam() else layoutRows() end
+  if enabled then
+    updateStatics()
+    updateBars()
   end
-  sizeMultiplier   = 2.6 + (vsx*vsy / 2330000) * customScale
-  
-  selfXoffset	   = -math.floor(sizeMultiplier)
-  
-  BAR_HEIGHT       = math.floor(1*sizeMultiplier)
-  BAR_SPACER       = math.floor(1*sizeMultiplier)
-  BAR_WIDTH        = math.floor(14*sizeMultiplier)
-  BAR_GAP          = math.floor(3*sizeMultiplier)
-  BAR_MARGIN       = 0 --math.floor(1*sizeMultiplier)
-  bgcornerSize     = math.floor(2*sizeMultiplier)
-  
-  TOTAL_BAR_HEIGHT = (BAR_SPACER + BAR_HEIGHT + BAR_HEIGHT)
-  TOP_HEIGHT       = (BAR_GAP)
-  BAR_OFFSET       = (TOP_HEIGHT + BAR_SPACER + BAR_GAP)
-  START_HEIGHT     = (TOTAL_BAR_HEIGHT + BAR_GAP + TOP_HEIGHT)
-  FULL_BAR         = (BAR_WIDTH + BAR_GAP + BAR_GAP + BAR_SPACER)
-  w                = (BAR_WIDTH + BAR_OFFSET + BAR_GAP)
-  h                = START_HEIGHT
-  
-  updateBars()  -- to calculate height
-  
-  percentage2Coords()
-  
-  doUpdate = true
-  
-  setUpTeam()
-  updateBars()
-  updateStatics()
-  updateGuishader()
 end
 
 function widget:ViewResize(viewSizeX, viewSizeY)
   vsx, vsy = viewSizeX, viewSizeY
   processScaling()
 end
-
 
 function widget:TextCommand(command)
     if (string.find(command, "allyresbars_sizeup") == 1  and  string.len(command) == 18) then 
@@ -732,11 +568,7 @@ function widget:SetConfigData(data) --load config
   if (data.xPercentage) and (data.yPercentage) and (data.h) then
     xPercentage = data.xPercentage
     yPercentage = data.yPercentage
-    customScale = data.customScale  
-    vsx, vsy = gl.GetViewSizes()
-    percentage2Coords()
-    prevHeight = data.h
-    posLoaded = true
+    customScale = data.customScale or 1
   end
 end
 

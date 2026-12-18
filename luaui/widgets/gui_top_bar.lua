@@ -121,8 +121,11 @@ local function movePin(r, pin, fraction)
 	if pin.x == x then return end
 	pinsDirty = true
 	pin.x = x
-	pin[1], pin[2] = pin.x - 6*scale, r.bottom - 4*scale
-	pin[3], pin[4] = pin.x + 6*scale, r.top + 4*scale
+	-- Keep the thin handles draggable on very small HUDs.
+	local half = max(4, 6*scale)
+	local y = (r.top + r.bottom) / 2
+	pin[1], pin[2] = x - half, y - half
+	pin[3], pin[4] = x + half, y + half
 end
 
 -- Compare the visible labels and bar length. Above 10k, a stock change
@@ -173,7 +176,11 @@ end
 local function pinAt(r, x, y)
 	local a, b = r.share, r.convert
 	if b and b.x and contains(b, x, y) then
-		if not contains(a, x, y) or y > height - 24*scale then return b end
+		if not contains(a, x, y) then return b end
+		if abs(a.x - b.x) < 8*scale then
+			return y > height - 24*scale and b or a
+		end
+		return abs(x - b.x) < abs(x - a.x) and b or a
 	end
 	if contains(a, x, y) then return a end
 end
@@ -258,13 +265,16 @@ local function setupMenu()
 	end
 	local w = min(220*s, sum + (14 * count + 6)*s)
 	menu = {width - w, height - 31*s, width, height}
-	local fontSize = min(11*s, 11*s * (w - (7*count + 6)*s) / sum)
+	-- Reclaim padding for the labels at the smallest scales.
+	local compact = s < 0.9
+	local available = w - ((compact and 4 or 7)*count + 6)*s
+	local fontSize = min((compact and 13 or 11)*s, 11*s * available / sum)
 	local pad = (w - 6*s - sum * fontSize / (11*s)) / count
 	local x = menu[1] + 3*s
 	for _, item in ipairs(menuItems) do
 		if item.enabled then
 			local stop = x + ui.Width(item[2], fontSize) + pad
-			buttons[#buttons + 1] = {x, menu[2] + 2*s, stop, height - 2*s,
+			buttons[#buttons + 1] = {x, menu[2], stop, height,
 				key = item[1], title = item[2], size = fontSize}
 			x = stop
 		end
@@ -279,15 +289,17 @@ local function drawReadouts()
 	panel(commanders)
 	color(ui.muted)
 	icon(LUAUI_DIRNAME .. "Images/pole.png", wind[1] + 8*s, height - 18*s, 3*s, 10*s)
-	label("Wind", wind[1] + 25*s, height - 22*s, 9.5*s, 22*s, "cv", ui.muted)
 	color(ui.green)
 	icon(LUAUI_DIRNAME .. "Images/comicon.png", commanders[1] + 10*s, height - 15.5*s, 12*s, 14*s)
+	gl.BeginText()
+	label("Wind", wind[1] + 25*s, height - 22*s, 9.5*s, 22*s, "cv", ui.muted)
 	drawStock(metal)
 	drawRates(metal)
 	drawStock(energy)
 	drawRates(energy)
 	drawCommanders()
 	drawWind()
+	gl.EndText()
 	if readouts.pins then
 		drawPins(metal, false)
 		drawPins(energy, false)
@@ -296,10 +308,12 @@ end
 
 local function drawMenu()
 	panel(menu)
+	gl.BeginText()
 	for _, b in ipairs(buttons) do
 		color(b.key == "options" and ui.accent or ui.text)
 		text(b.title, (b[1] + b[3])/2, height - 15.5*scale, b.size, "cv")
 	end
+	gl.EndText()
 end
 
 local function drawBlades()

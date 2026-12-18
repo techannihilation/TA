@@ -46,8 +46,7 @@ local activePress = false
 local mouseIcon = -1
 local unitCounts = {}
 local rectMinX, rectMaxX, rectMinY, rectMaxY
-local backgroundDimensions = {}
-local picList
+local pictures = {}
 
 local playSounds = true
 local leftclick = 'LuaUI/Sounds/buildbar_add.wav'
@@ -60,66 +59,77 @@ local oldIcons = WG.OtaIcons
 local checkSelectedUnits = spGetSelectedUnitsCount() > 0
 local sec = 0
 
--- Loading a new build picture while recording a display list can leave it white.
--- Resolve just the pictures this selection needs before recording the list.
-local function rebuildPicList()
-  if picList then gl.DeleteList(picList) end
-  unitCounts, unitTypes = spGetSelectedUnitsCounts()
-  unitDefIDs = {}
-  unitCounts.n = nil
-  for id in pairs(unitCounts) do
-    unitDefIDs[#unitDefIDs + 1] = id
-    gl.TextureInfo(ui.Icon(id))
+local vsx, vsy = widgetHandler:GetViewSizes()
+
+-- Keep hit testing current even before the next DrawScreen.
+local function layout()
+  if unitTypes == 0 then
+    ui.Release(pictures)
+    if not guishaderDisabled and WG.guishader_api then
+      WG.guishader_api.RemoveRect('selectionbuttons')
+      guishaderDisabled = true
+    end
+    return
   end
-  unitTypes = #unitDefIDs
-  table.sort(unitDefIDs)
-  -- Headless Recoil returns 0 without calling DrawPicList to set the hit bounds.
-  local list = gl.CreateList(DrawPicList)
-  picList = list ~= 0 and list or nil
+
+  rectMinX, rectMinY, rectMaxX, rectMaxY, columns, pitch = ui.UnitGridBounds(vsx, vsy, scale, unitTypes)
+  pictures.dirty = true
+  if WG.guishader_api then
+    WG.guishader_api.InsertRect(rectMinX, rectMinY, rectMaxX, rectMaxY, 'selectionbuttons')
+    guishaderDisabled = false
+  end
 end
 
--------------------------------------------------------------------------------
--------------------------------------------------------------------------------
+local function drawPictures()
+  ui.DrawUnitGrid(unitDefIDs, unitCounts, rectMinX, rectMinY, rectMaxX, rectMaxY, columns, pitch)
+end
 
-local function updateGuishader()
-  if (WG['guishader_api'] ~= nil) then
-    if not picList then
-      WG['guishader_api'].RemoveRect('selectionbuttons')
-      guishaderDisabled = true
-    else
-      if backgroundDimensions[1] ~= nil then
-        WG['guishader_api'].InsertRect(
-          backgroundDimensions[1],
-          backgroundDimensions[2],
-          backgroundDimensions[3],
-          backgroundDimensions[4],
-          'selectionbuttons'
-        )
-        guishaderDisabled = false
+local function refreshSelection()
+  local counts, n = spGetSelectedUnitsCounts()
+  -- A different group (or a death elsewhere) can leave every count unchanged.
+  if n == unitTypes and (pictures.list or pictures.ready) then
+    local unchanged = true
+    for i = 1, n do
+      local id = unitDefIDs[i]
+      if counts[id] ~= unitCounts[id] then
+        unchanged = false
+        break
       end
     end
+    if unchanged then return end
   end
+  oldIcons = WG.OtaIcons
+  unitDefIDs = {}
+  for id in pairs(counts) do
+    unitDefIDs[#unitDefIDs + 1] = id
+    -- Resolve new portraits before recording the panel.
+    gl.TextureInfo(ui.Icon(id))
+  end
+  unitCounts, unitTypes = counts, #unitDefIDs
+  table.sort(unitDefIDs)
+  layout()
 end
 
-local vsx, vsy = widgetHandler:GetViewSizes()
 function widget:ViewResize(viewSizeX, viewSizeY)
   vsx = viewSizeX
   vsy = viewSizeY
   
   scale = ui.Scale(vsx, vsy)
-  if picList then
-    rebuildPicList()
-    updateGuishader()
-  end
+  if unitTypes > 0 then layout() end
 end
 
 function widget:DrawScreen()
-  if picList then
+  if unitTypes > 0 then
     if Spring.IsGUIHidden() then return end
-    gl.CallList(picList)
+    -- Composite the whole selection once. Hover and presses stay live.
+    if pictures.dirty then
+      ui.Cache(pictures, drawPictures, rectMinX, rectMinY, rectMaxX - rectMinX, rectMaxY - rectMinY)
+      pictures.dirty = false
+    end
+    ui.DrawCached(pictures)
     local x,y,lb,mb,rb = spGetMouseState()
     mouseIcon = MouseOverIcon(x, y)
-    if not widgetHandler:InTweakMode() and mouseIcon >= 0 then
+    if mouseIcon >= 0 then
       local x1 = rectMinX + mouseIcon % columns * pitch
       local y1 = rectMinY + math.floor(mouseIcon / columns) * pitch
       if rb then gl.Color(1, 0.4, 0.35, 0.25)
@@ -140,12 +150,10 @@ end
 -- Command state changes do not affect the per-type selection counts.
 function widget:SelectionChanged()
   checkSelectedUnits = spGetSelectedUnitsCount() > 0
-  if not checkSelectedUnits and picList then
-    gl.DeleteList(picList)
-    picList = nil
-    unitTypes = 0
-    unitCounts = {}
-    if not guishaderDisabled then updateGuishader() end
+  if not checkSelectedUnits and unitTypes > 0 then
+    unitTypes, unitCounts = 0, {}
+    hoverClock, activePress = nil, false
+    layout()
   end
 end
 
@@ -156,15 +164,17 @@ end
 function widget:Update(dt)
   if oldIcons ~= WG.OtaIcons then
     oldIcons = WG.OtaIcons
-    checkSelectedUnits = true
+    if unitTypes > 0 then
+      for _, id in ipairs(unitDefIDs) do gl.TextureInfo(ui.Icon(id)) end
+      pictures.dirty = true
+    end
   end
   sec = sec + dt
   if checkSelectedUnits and sec > 0.09 then
     sec = 0
     checkSelectedUnits = false
     if spGetSelectedUnitsCount() > 0 then
-      rebuildPicList()
-      updateGuishader()
+      refreshSelection()
     else
       self:SelectionChanged()
     end
@@ -176,42 +186,8 @@ function widget:Initialize()
 end
 
 function widget:Shutdown()
-  if picList then
-    gl.DeleteList(picList)
-    picList = nil
-  end
-  updateGuishader()
-end
-
-function DrawPicList()
-  if unitTypes <= 0 then return end
-
-  -- Let broad mixed selections wrap without covering the unit or player panels.
-  local available = vsx - 576 * scale - 8
-  pitch = math.floor(math.min(41 * scale, math.sqrt(available * vsy * 0.4 / unitTypes)))
-  columns = math.min(unitTypes, math.max(1, math.floor(available / pitch)))
-  local rows = math.ceil(unitTypes / columns)
-  rectMinX = math.floor((vsx - columns * pitch) / 2)
-  rectMaxX = rectMinX + columns * pitch
-  rectMinY = math.floor(4 * scale)
-  rectMaxY = rectMinY + rows * pitch
-  backgroundDimensions = {rectMinX, rectMinY, rectMaxX, rectMaxY}
-  ui.Panel(rectMinX, rectMinY, rectMaxX, rectMaxY)
-  local pad = math.ceil(pitch * 0.095) * ui.iconFrame
-  for i, id in ipairs(unitDefIDs) do
-    local x = rectMinX + (i - 1) % columns * pitch
-    local y = rectMinY + math.floor((i - 1) / columns) * pitch
-    gl.Color(1, 1, 1, 1)
-    ui.IconRect(ui.Icon(id), x + pad, y + pad, x + pitch - pad, y + pitch - pad)
-    if unitCounts[id] > 1 then
-      local label, size = tostring(unitCounts[id]), pitch * 0.31
-      gl.Color(0.035, 0.048, 0.06, 0.95)
-      gl.Rect(x + pitch - ui.Width(label, size) - 6, y + 1, x + pitch - 1, y + size + 2)
-      gl.Color(ui.text)
-      ui.Text(label, x + pitch - 3, y + 2 + size * 0.5, size, "rv")
-    end
-  end
-  gl.Color(1, 1, 1, 1)
+  unitTypes = 0
+  layout()
 end
 
 function widget:MousePress(x, y, button)
@@ -291,13 +267,9 @@ function widget:MouseRelease(x, y, button)
   activePress = false
   local icon = MouseOverIcon(x, y)
 
-  local units = spGetSelectedUnitsSorted()
-
-  if (units.n ~= nil) then
-    units.n = nil
-  end
+  if icon < 0 then return -1 end
   local unitDefID = unitDefIDs[icon + 1]
-  local unitTable = units[unitDefID]
+  local unitTable = spGetSelectedUnitsSorted()[unitDefID]
   
   if unitTable == nil then
     return -1
@@ -315,7 +287,7 @@ function widget:MouseRelease(x, y, button)
 end
 
 function MouseOverIcon(x, y)
-  if not picList or unitTypes <= 0 then return -1 end
+  if not (pictures.list or pictures.ready) or unitTypes == 0 then return -1 end
   if x < rectMinX or x >= rectMaxX or y < rectMinY or y >= rectMaxY then return -1 end
   local index = math.floor((y - rectMinY) / pitch) * columns + math.floor((x - rectMinX) / pitch)
   return index < unitTypes and index or -1

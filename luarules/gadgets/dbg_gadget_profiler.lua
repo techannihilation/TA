@@ -52,7 +52,7 @@ local averageTime = 2.0
 local spGetTimer = Spring.GetTimer
 
 local spDiffTimers = Spring.DiffTimers
-local spGetLuaMemUsage = Spring.GetLuaMemUsage or function() return 0, 0, 0, 0, 0, 0, 0, 0 end
+local spGetLuaMemUsage = Spring.GetLuaMemUsage
 
 --------------------------------------------------------------------------------
 -- Default Value Helpers
@@ -118,7 +118,7 @@ if gadgetHandler:IsSyncedCode() then
 else
 	local t, s
 
-	if Spring.GetTimerMicros and  Spring.GetConfigInt("UseHighResTimer", 0) == 1 then
+	if Spring.GetConfigInt("UseHighResTimer", 0) == 1 then
 		spGetTimer = Spring.GetTimerMicros
 		highres = true
 	end

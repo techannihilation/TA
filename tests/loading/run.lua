@@ -3,6 +3,36 @@ local function loadIn(path, env)
     return setfenv(assert(loadfile(path)), setmetatable(env, {__index = _G}))()
 end
 
+-- Reject unsupported engines before parsing any game definitions.
+local function checkRelease(version, supported)
+    local major, minor, patch = version:match("^(%d+)%.(%d+)%.(%d+)")
+    local loaded = 0
+    local ok, result = pcall(loadIn, "gamedata/defs.lua", {
+        Engine = {
+            version = version, versionMajor = major,
+            versionMinor = minor, versionPatchSet = patch,
+        },
+        Spring = {TimeCheck = function(_, load) load() end},
+        VFS = {
+            Include = function() loaded = loaded + 1 return {} end,
+            FileExists = function() return false end,
+        },
+    })
+    if supported then
+        assert(ok and result.unitdefs and loaded == 5, tostring(result))
+    else
+        assert(not ok and loaded == 0 and result:find("requires Recoil 2026.11.10", 1, true), version)
+    end
+end
+checkRelease("2025.12.31", false)
+checkRelease("2026.10.31", false)
+checkRelease("2026.11.09", false)
+checkRelease("2026.11.10", true)
+checkRelease("2026.11.10-7-g123456", true)
+checkRelease("2026.11.11", true)
+checkRelease("2026.12.01", true)
+checkRelease("2027.01.01", true)
+
 -- QTPFS workers take the most expensive footprints first, with stable ties.
 local defs = dofile("gamedata/movedefs.lua")
 local seen = {}
@@ -16,24 +46,16 @@ for i, def in ipairs(defs) do
     end
 end
 
--- Only the 2026 startup atlas can supply textures for zoomed-out icons.
--- Keep runtime registration on 2025 so its built-in radar dot stays intact.
-local function checkIcons(version)
-    local legacy = version == "2025.06.05"
+-- Strategic icons must all be in the startup atlas before unit assignment.
+do
+    local icons = dofile("gamedata/icontypes.lua")
     local env = {
-        Engine = {version = version}, VFS = {Include = dofile},
         gadget = {}, gadgetHandler = {IsSyncedCode = function() return false end},
         UnitDefs = {{name = "armcom"}, {name = "armwin"}},
         UnitDefNames = setmetatable({}, {__index = function(_, name) return {id = name} end}),
     }
-    local icons = loadIn("gamedata/icontypes.lua", env)
-    assert((next(icons) == nil) == legacy, "wrong startup icons for " .. version)
     local assigned = {}
     env.Spring = {
-        AddUnitIcon = function(name, bitmap, size)
-            assert(legacy, "runtime registration bypasses the 2026 icon atlas")
-            icons[name] = {bitmap = bitmap, size = size}
-        end,
         SetUnitDefIcon = function(id, name)
             assert(icons[name], "unregistered icon " .. name)
             assigned[id] = name
@@ -47,8 +69,6 @@ local function checkIcons(version)
         assert(io.open(icon.bitmap, "rb")):close()
     end
 end
-checkIcons("2025.06.05")
-checkIcons("2026.11.10")
 
 -- Discovery of an inactive gadget must not need the unit or feature tables.
 local updated
@@ -103,6 +123,8 @@ local selectionEnv = {
     widgetHandler = {GetViewSizes = function() return 1440, 900 end},
     Spring = {
         GetConfigFloat = function(_, default) return default end,
+        IsGUIHidden = function() return false end,
+        GetMouseState = function() return 0, 0 end,
         GetSelectedUnitsCount = function() return #selection end,
         GetSelectedUnitsCounts = function()
             local counts, n = {}, 0
@@ -130,9 +152,11 @@ widget:SelectionChanged()
 widget:Update(0.1)
 assert(not widget:IsAbove(720, 10), "no hit target without a display list")
 widget:DrawScreen()
+assert(not widget:IsAbove(720, 10), "headless selection should not capture input")
 gl.CreateList = createList
 widget:SelectionChanged()
 widget:Update(0.1)
+widget:DrawScreen()
 assert(pictures == 2 and table.concat(drawn, ",") == "#3,#42", "one button per selected type")
 assert(widget:IsAbove(720, 10), "missing selection hit target")
 selection = {}

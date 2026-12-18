@@ -1,5 +1,4 @@
 -- modinclude("colors.h.lua")
-include("keysym.h.lua")
 
 local versionNumber = "6.32"
 
@@ -22,7 +21,7 @@ changelog:
 6.12: bugfix (BA Ambusher working)
 6.11: added missing water units to BA (torpLauncher/FHLT/FRocketTower)
 6.1: -XTA-support added (thx to manolo_)
-	 -tweak mode and load/save fixed
+	 -load/save fixed
 	 --]]
 	 
 -- CONFIGURATION
@@ -45,8 +44,8 @@ buttonConfig["baseColorAlly"] = { 0.0, 0.3, 0.0, 0.6 }
 buttonConfig["enabledColorAlly"] = { 0.0, .80, 0.0, 1.9 }
 buttonConfig["enabledColorEnemy"] = { 1.00, 0.0, 0.0, 0.95 }
 
-local rangeCircleList --glList for drawing range circles
-local _,oldcamy,_ = Spring.GetCameraPosition() --for tracking if we should change the alpha/linewidth based on camheight
+local rangeCircleList
+local refreshRanges = true
 
 local defences = {}	
 local currentModConfig = {}
@@ -57,10 +56,7 @@ updateTimes["remove"] = 0
 updateTimes["line"] = 0
 updateTimes["removeInterval"] = 1 --configurable: seconds for the ::update loop
 
-local lineConfig = {}
-lineConfig["lineWidth"] = 1.0 -- calcs dynamic now
-lineConfig["alphaValue"] = 0.0 --> dynamic behavior can be found in the function "widget:Update"
-lineConfig["circleDivs"] = 40.0 
+local circleDivs = 40
 
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
@@ -105,7 +101,7 @@ local spGetPositionLosState = Spring.GetPositionLosState
 local spGetUnitDefID        = Spring.GetUnitDefID
 local spGetUnitPosition     = Spring.GetUnitPosition
 local spTraceScreenRay      = Spring.TraceScreenRay
-local spGetCameraPosition   = Spring.GetCameraPosition
+
 local spGetMyTeamID			= Spring.GetMyTeamID
 local spGetGroundHeight 	= Spring.GetGroundHeight
 local spIsGUIHidden 		= Spring.IsGUIHidden
@@ -123,15 +119,13 @@ local UpdateButtons
 local AddButton
 local DetectMod
 local SetButtonOrigin
-local ResetGl
+
 local GetButton
 local ButtonAllyPressed
 local ButtonEnemyPressed
 local GetColorsByTypeAndDps
 local UnitDetected
 local GetColorByDps
-local CheckDrawTodo
-local DrawRanges
 
 local TooHigh = true
 local HighPing = false
@@ -162,6 +156,7 @@ function widget:TextCommand(command)
 			enabled=true
 		end
 		buttonConfig["enabled"][ally][rangetype]=enabled
+		refreshRanges = true
 		Spring.Echo("Range visibility of "..ally.." "..rangetype.." defenses set to",enabled)
 		return true
 	end
@@ -189,116 +184,53 @@ function widget:Initialize()
 	end
 end
 
-function widget:ShutDown()
-    widgetHandler:DeregisterGlobal('SetOpacity_Defense_Range', SetOpacity)
-    widgetHandler:DeregisterGlobal('DrawManager_defense_range', DrawStatus)
+function widget:Shutdown()
+	WG.defrange = nil
+	if rangeCircleList then glDeleteList(rangeCircleList) end
+	widgetHandler:DeregisterGlobal('SetOpacity_Defense_Range')
+	widgetHandler:DeregisterGlobal('DrawManager_defense_range')
 end
 
-function widget:UnitCreated( unitID,  unitDefID,  unitTeam)	
- UnitDetected( unitID, true )
+function widget:UnitCreated(unitID, unitDefID)
+	UnitDetected(unitID, true, unitDefID)
 end
 
-function widget:UnitEnteredLos(unitID, allyTeam)
-	UnitDetected( unitID, false, allyTeam )
+function widget:UnitEnteredLos(unitID)
+	UnitDetected(unitID, false)
 end
 
-function UnitDetected( unitID, allyTeam, teamId )
-	local tag
-	local tabValue = defences[unitID]
-	if ( tabValue ~= nil and tabValue[1] ~= allyTeam) then
-		--unit already known
-		return
-	end
-	
-	local udef = UnitDefs[spGetUnitDefID(unitID)]
-	local key = tostring(unitID)
+function UnitDetected(unitID, allyTeam, unitDefID)
+	if defences[unitID] then return end
+
+	local udef = UnitDefs[unitDefID or spGetUnitDefID(unitID)]
+	if not udef or udef.canMove then return end
+	local config = currentModConfig.unitList[udef.name]
+	if not config or not udef.weapons or #udef.weapons == 0 then return end
 	local x, y, z = spGetUnitPosition(unitID)
-					
-	local range = 0
-	local type = 0
-	local dps
-	local weaponDef
-	
-	if not udef.weapons or ( #udef.weapons == 0  ) then
-		--not interesting, has no weapons, lame
-		return
-	end
-
-	if udef.canMove then 
-		--not interesting, it moves
-		return
-	end
-	
-	printDebug( udef.name )
+	if not x then return end
 	local foundWeapons = {}
-			
-	for i=1, #udef.weapons do
-		if ( currentModConfig["unitList"][udef.name] == nil or currentModConfig["unitList"][udef.name]["weapons"][i] == nil ) then
-			printDebug("Weapon skipped! Name: "..  udef.name .. " weaponidx: " .. i )
-		else
-			--get definition from weapon table
-			weaponDef = weapTab[ udef.weapons[i].weaponDef ]
-
-			range = weaponDef.range --get normal weapon range
-			--printDebug("Weapon #" .. i .. " Range: " .. range .. " Type: " .. weaponDef.type )
-
-			type = currentModConfig["unitList"][udef.name]["weapons"][i]
-							
-			local dam = weaponDef.damages
+	for i = 1, #udef.weapons do
+		local kind = config.weapons[i]
+		if kind then
+			local weapon = weapTab[udef.weapons[i].weaponDef]
+			local range = kind == 3 and weapon.coverageRange or weapon.range
 			local dps
-			local damage
-				
-			--check if dps-depending colors should be used
-			if ( currentModConfig["armorTags"] ~= nil ) then
-				printDebug("DPS colors!")
-				if ( type == 1 or type == 4 ) then	 -- show combo units with ground-dps-colors
-					tag = currentModConfig["armorTags"] ["ground"]
-				elseif ( type == 2 ) then
-					tag = currentModConfig["armorTags"] ["air"]
-				elseif ( type == 3 ) then -- antinuke
-					range = weaponDef.coverageRange
-					dps = nil
-					tag = nil
-				end			
-						
-				if ( tag ~= nil ) then
-					--printDebug("Salvo: " .. weaponDef.salvoSize 	)
-					damage = dam[Game.armorTypes[tag]]
-					dps = damage * weaponDef.salvoSize / weaponDef.reload		
-					--printDebug("DPS: " .. dps 	)
-				end
-						
-				color1, color2 = GetColorsByTypeAndDps( dps, type, ( allyTeam == false ) )		
-			else
-				printDebug("Default colors!")
-				local team = "ally"
-				if ( allyTeam ) then
-					team = "enemy"
-				end
-				
-				if ( type == 1 or type == 4 ) then	 -- show combo units with ground-dps-colors
-					color1 = colorConfig[team]["ground"]["min"]
-					color2 = colorConfig[team]["air"]["min"]
-				elseif ( type == 2 ) then
-					color1 = colorConfig[team]["air"]["min"]
-				elseif ( type == 3 ) then -- antinuke
-					color1 = colorConfig[team]["nuke"]
-				end			
+			if kind ~= 3 then
+				local tag = currentModConfig.armorTags[kind == 2 and "air" or "ground"]
+				dps = weapon.damages[Game.armorTypes[tag]] * weapon.salvoSize / weapon.reload
 			end
-			
-			--add weapon to list
-			local rangeLines = CalcBallisticCircle(x,y,z,range, weaponDef )
-			local rangeLinesEx = CalcBallisticCircle(x,y,z,range + 3, weaponDef ) --calc a little bigger circle to display for combo-weapons (air and ground) to display both circles together (without overlapping)
-			foundWeapons[i] = { type = type, range = range, rangeLines = rangeLines, rangeLinesEx = rangeLinesEx, color1 = color1, color2 = color2 }
-			printDebug("Detected Weapon - Type: " .. type .. " Range: " .. range )
+			local color1, color2 = GetColorsByTypeAndDps(dps, kind, not allyTeam)
+			foundWeapons[#foundWeapons + 1] = {
+				type = kind, range = range, color1 = color1, color2 = color2,
+				rangeLines = CalcBallisticCircle(x, y, z, range, weapon),
+				-- Only dual-purpose weapons ever draw a second ring.
+				rangeLinesEx = kind == 4 and CalcBallisticCircle(x, y, z, range + 3, weapon),
+			}
 		end
 	end
-
-	printDebug("Adding UnitID " .. unitID .. " WeaponCount: " .. #foundWeapons ) --.. "W1: " .. foundWeapons[1]["type"])
-	defences[unitID] = { allyState = ( allyTeam == false ), pos = {x, y, z}, unitId = unitID }
-	defences[unitID]["weapons"] = foundWeapons
-	
-	UpdateCircleList()
+	if #foundWeapons == 0 then return end
+	defences[unitID] = { side = allyTeam and "ally" or "enemy", pos = {x, y, z}, weapons = foundWeapons }
+	refreshRanges = true
 end
 
 function GetColorsByTypeAndDps( dps, type, isEnemy )
@@ -359,14 +291,14 @@ function GetColorByDps( dps, isEnemy, typeStr )
 	return color
 end
 
-function ResetGl() 
-	glColor( { 1.0, 1.0, 1.0, 1.0 } )
-	glLineWidth( 1.0 )
-end
-
-local darkOpacity = 0
-function SetOpacity(dark,light)
-    darkOpacity = dark
+-- The opacity provider only broadcasts after a camera height change.
+-- Use a visible initial alpha when enabling ranges mid-match.
+local darkOpacity = buttonConfig.baseColorEnemy[4]
+function SetOpacity(dark)
+	if darkOpacity ~= dark then
+		darkOpacity = dark
+		refreshRanges = true
+	end
 end
 
 function DrawStatus(toohigh,fps,ping)
@@ -382,59 +314,24 @@ function widget:Update()
 	local timef = spGetGameSeconds()
 	local time = floor(timef)
 
-	if ( (timef - updateTimes["line"]) > 0.2 and timef ~= updateTimes["line"] ) then	
-		updateTimes["line"] = timef
-		
-		--adjust line width and alpha by camera height (old code, kept for refence)
-        --[[
-		_, camy, _ = spGetCameraPosition()
-		if ( camy < 700 ) and ( oldcamy >= 700 ) then
-			oldcamy = camy
-			lineConfig["lineWidth"] = 2.0
-			lineConfig["alphaValue"] = 0.25
-			UpdateCircleList()
-		elseif ( camy < 1800 ) and ( oldcamy >= 1800 ) then
-			oldcamy = camy
-			lineConfig["lineWidth"] = 1.5
-			lineConfig["alphaValue"] = 0.3
-			UpdateCircleList()
-		elseif ( camy > 1800 ) and ( oldcamy <= 1800 ) then
-			oldcamy = camy
-			lineConfig["lineWidth"] = 1.0
-			lineConfig["alphaValue"] = 0.35
-			UpdateCircleList()
-		end
-        ]]
-        
-        lineConfig["lineWidth"] = 1.0
-        lineConfig["alphaValue"] = darkOpacity
-        UpdateCircleList()
-	
+	-- Recheck camera culling and live Options flags at the original rate.
+	if timef - updateTimes.line > 0.2 then
+		updateTimes.line = timef
+		refreshRanges = true
 	end
-    
-	
-	-- update timers once every <updateInt> seconds
-	if (time % updateTimes["removeInterval"] == 0 and time ~= updateTimes["remove"] ) then	
-		updateTimes["remove"] = time
-		--do update stuff:
-		
-		--remove dead units
-		for k, def in pairs(defences) do
-			local udefID = spGetUnitDefID(def["unitId"])
-			
-			local x, y, z = def["pos"][1], def["pos"][2], def["pos"][3]
-			local a, b, c = spGetPositionLosState(x, y, z)
-			local losState = b
-	
-			
-			if (losState) then	
-				if (udefID == nil) then
-					printDebug("Unit killed.")
-					defences[k] = nil
-					UpdateCircleList()
+
+	if time % updateTimes.removeInterval == 0 and time ~= updateTimes.remove then
+		updateTimes.remove = time
+		for unitID, def in pairs(defences) do
+			if not spGetUnitDefID(unitID) then
+				local pos = def.pos
+				local _, inLos = spGetPositionLosState(pos[1], pos[2], pos[3])
+				if inLos then
+					defences[unitID] = nil
+					refreshRanges = true
 				end
-			end				
-		end	
+			end
+		end
 	end
 end
 
@@ -495,7 +392,7 @@ function GetRange2DCannon( range, yDiff, projectileSpeed, rangeFactor, myGravity
 		printDebug("Cann return 0")
 		return 0.0
 	else
-		printDebug("Cann return: " .. rangeFactor * ( speed2dSq + speed2d * sqrt( root1 ) ) / (-gravity) )
+
 		return rangeFactor * ( speed2dSq + speed2d * sqrt( root1 ) ) / (-gravity)
 	end	
 end
@@ -517,8 +414,8 @@ function CalcBallisticCircle( x, y, z, range, weaponDef )
 	
 				
 	local yGround = spGetGroundHeight( x,z)
-	for i = 1, lineConfig["circleDivs"] do
-		local radians = 2.0 * PI * i / lineConfig["circleDivs"]
+	for i = 1, circleDivs do
+		local radians = 2.0 * PI * i / circleDivs
 		local rad = range
 								
 		local sinR = sin( radians )
@@ -571,129 +468,67 @@ function CalcBallisticCircle( x, y, z, range, weaponDef )
 	return rangeLineStrip
 end
 
-function CheckDrawTodo( def, weaponIdx )
-	if ( def.weapons[weaponIdx]["type"] == 1 or def.weapons[weaponIdx]["type"] == 4 ) then
-		if ( def["allyState"] == true and buttonConfig["enabled"]["enemy"]["ground"] ) then
-			return true
-		elseif ( def["allyState"] == false and buttonConfig["enabled"]["ally"]["ground"] ) then
-			return true
-		else
-			return false
-		end	
-	end
-			
-	if ( def.weapons[weaponIdx]["type"] == 2 or def.weapons[weaponIdx]["type"] == 4 ) then
-		if ( def["allyState"] == true and buttonConfig["enabled"]["enemy"]["air"] ) then
-			return true
-		elseif ( def["allyState"] == false and buttonConfig["enabled"]["ally"]["air"] ) then
-			return true
-		else
-			return false
-		end
-	end
-			
-	if ( def.weapons[weaponIdx]["type"] == 3 ) then
-		if ( def["allyState"] == true and buttonConfig["enabled"]["enemy"]["nuke"] ) then
-			return true
-		elseif ( def["allyState"] == false and buttonConfig["enabled"]["ally"]["nuke"] ) then
-			return true
-		end	
-	end
-			
-	return false
-end
-
-
-
 local function BuildVertexList(verts)
-	for i, vert in pairs(verts) do
-		--printDebug(verts)
-		glVertex(vert)
-	end
+	for i = 1, #verts do glVertex(verts[i]) end
 end
 
-function DrawRanges()
+local visibleLines, visibleColors = {}, {}
+local compiledOpacity
+local function DrawRanges()
 	glDepthTest(true)
+	glLineWidth(1)
+	for i = 1, #visibleLines do
+		local color = visibleColors[i]
+		glColor(color[1], color[2], color[3], darkOpacity)
+		glBeginEnd(GL_LINE_LOOP, BuildVertexList, visibleLines[i])
+	end
+	glDepthTest(false)
+	glColor(1, 1, 1, 1)
+end
 
-	local color
-	local range
-	for test, def in pairs(defences) do
-		--Spring.Echo('defrange drawrranges test',test, #def["weapons"])
-		for i, weapon in pairs(def["weapons"]) do
-			local execDraw = false
-			if (false) then --3.9 % cpu, 45 fps
-				if ( spIsSphereInView( def["pos"][1], def["pos"][2], def["pos"][3], weapon["range"] ) ) then
-					execDraw = CheckDrawTodo( def, i )			
-				end
-			else--faster: 3.0% cpu, 46fps
-			
-				if (  CheckDrawTodo( def, i )) then 
-					execDraw =spIsSphereInView( def["pos"][1], def["pos"][2], def["pos"][3], weapon["range"] )
-				end
-			end
-			if ( execDraw ) then
-				color = weapon["color1"]
-				range = weapon["range"]
-				if ( weapon["type"] == 4 ) then
-					if (
-						( ( def["allyState"] == true and buttonConfig["enabled"]["enemy"]["air"] ) or ( def["allyState"] == false and buttonConfig["enabled"]["ally"]["air"] ) ) 
-						and
-						( ( def["allyState"] == true and buttonConfig["enabled"]["enemy"]["ground"] == false ) or ( def["allyState"] == false and buttonConfig["enabled"]["ally"]["ground"] == false ) )
-						) then
-						-- check if unit is combo unit, get secondary color if so
-						--if air only is selected
-						color = weapon["color2"]
-					end
-				end
-							
-				glColor( color[1], color[2], color[3], lineConfig["alphaValue"])
-				glLineWidth(lineConfig["lineWidth"])
-				glBeginEnd(GL_LINE_LOOP, BuildVertexList, weapon["rangeLines"] )
-				
-				--printDebug( "Drawing defence: range: " .. range .. " Color: " .. color[1] .. "/" .. color[2] .. "/" .. color[3] .. " a:" .. lineConfig["alphaValue"] )				
-						
-				if ( ( weapon["type"] == 4 )
-						and 
-						( ( def["allyState"] == true and buttonConfig["enabled"]["enemy"]["air"] ) or ( def["allyState"] == false and buttonConfig["enabled"]["ally"]["air"] ) )
-						and
-						( ( def["allyState"] == true and buttonConfig["enabled"]["enemy"]["ground"] ) or ( def["allyState"] == false and buttonConfig["enabled"]["ally"]["ground"] ) )
-				) then
-					--air and ground: draw 2nd circle
-					glColor( weapon["color2"][1], weapon["color2"][2], weapon["color2"][3], lineConfig["alphaValue"])
-					glBeginEnd(GL_LINE_LOOP, BuildVertexList, weapon["rangeLinesEx"] )
-				end
-			end						
+-- Compare the immutable ring geometry by reference before compiling a new list.
+local function UpdateCircleList()
+	local count = 0
+	local changed = compiledOpacity ~= darkOpacity
+	local function add(lines, color)
+		count = count + 1
+		if visibleLines[count] ~= lines or visibleColors[count] ~= color then
+			visibleLines[count], visibleColors[count] = lines, color
+			changed = true
 		end
 	end
 
-	glDepthTest(false)
-end
-
-
-function UpdateCircleList()
-	--delete old list
-	if rangeCircleList then
-		glDeleteList(rangeCircleList)
+	for _, def in pairs(defences) do
+		local flags, pos = buttonConfig.enabled[def.side], def.pos
+		for _, weapon in ipairs(def.weapons) do
+			local kind = weapon.type
+			local ground = (kind == 1 or kind == 4) and flags.ground
+			local air = (kind == 2 or kind == 4) and flags.air
+			if (ground or air or (kind == 3 and flags.nuke))
+				and spIsSphereInView(pos[1], pos[2], pos[3], weapon.range) then
+				add(weapon.rangeLines, (kind == 4 and not ground) and weapon.color2 or weapon.color1)
+				if ground and air then add(weapon.rangeLinesEx, weapon.color2) end
+			end
+		end
 	end
-	
-	rangeCircleList = glCreateList(function()
-		--create new list
-		DrawRanges()
-		ResetGl()
-	end)
+	for i = #visibleLines, count + 1, -1 do
+		visibleLines[i], visibleColors[i] = nil, nil
+		changed = true
+	end
+	if not changed then return end
+	if rangeCircleList then glDeleteList(rangeCircleList) end
+	rangeCircleList = count > 0 and glCreateList(DrawRanges) or nil
+	compiledOpacity = darkOpacity
 end
 
 function widget:DrawWorld()
-
-  	if spIsGUIHidden() or HighPing then
-		return
-	end
-	
-	if rangeCircleList then
-		glCallList(rangeCircleList)
-	else
+	if spIsGUIHidden() or HighPing then return end
+	-- Batch all additions and removals since the last visible draw.
+	if refreshRanges then
 		UpdateCircleList()
+		refreshRanges = false
 	end
+	if rangeCircleList then glCallList(rangeCircleList) end
 end
 
 function printDebug( value )
@@ -711,8 +546,6 @@ function printDebug( value )
 		end
 	end
 end
-
-
 
 --SAVE / LOAD CONFIG FILE
 function widget:GetConfigData()

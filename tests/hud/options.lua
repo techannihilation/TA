@@ -13,12 +13,13 @@ local width, height = 1024, 576
 local function sizes() return width, height end
 local spring = {
     GetConfigFloat = read, GetConfigInt = read, SetConfigFloat = save, SetConfigInt = save,
-    SendCommands = function(command) commands[command] = true end,
+    Echo = noop, SendCommands = function(command) commands[command] = true end,
     IsGUIHidden = function() return false end, GetViewGeometry = sizes,
     GetMouseState = function() return 0, 0 end,
-    GetCameraState = function() return {mode=2} end,
+    GetCameraState = function() return {mode=prefs.CamMode or 2} end,
 }
 local visible, resized, lists = true, 0, 0
+local callbacks = {}
 local wg = {
     OtaIcons = false,
     healthbars = {
@@ -30,15 +31,31 @@ local wg = {
 local handler = {
     knownWidgets = {
         ["Defense Range"] = {active=true}, ["Area Mex"] = {active=true}, ["Mouse FX"] = {active=true},
+        ["Show Builder Queue"] = {active=false}, ["Display DPS"] = {active=true},
     },
     configData = {}, FindWidget = noop,
-    UpdateWidgetCallIn = noop, RemoveWidgetCallIn = noop,
-    ViewResize = function() resized = resized+1 end,
+    UpdateWidgetCallIn = function(_, name) callbacks[name] = true end,
+    RemoveWidgetCallIn = function(_, name) callbacks[name] = nil end,
+    ViewResizeList = {
+        {classicHUD=true, ViewResize=function(_, w, h)
+            assert(w == width and h == height)
+            resized = resized+1
+        end},
+        {ViewResize=function() error("unrelated graphics widget was resized") end},
+    },
 }
 -- Record each rendered label in screen pixels so clicks follow the layout.
 local labels, left, bottom, scale
+local drawAlpha, backdropAlpha
 local gl = setmetatable({
     GetViewSizes = sizes,
+    Color = function(_, _, _, a) drawAlpha = a end,
+    Rect = function(x1, y1, x2, y2)
+        if x1 == 0 and y1 == 0 and x2 == width and y2 == height then
+            backdropAlpha = backdropAlpha or drawAlpha
+            assert(drawAlpha == backdropAlpha, "Options backdrop changed brightness during interaction")
+        end
+    end,
     GetTextWidth = function(s) return #s * 0.5 end,
     Translate = function(x, y) left, bottom = x, y end,
     Scale = function(s) scale = s end,
@@ -55,6 +72,7 @@ local gl = setmetatable({
     end,
 }, {__index = function() return noop end})
 local widget = {}
+handler.ViewResizeList[3] = widget
 local env = setmetatable({
     Spring = spring, widget = widget, widgetHandler = handler, WG = wg, gl = gl, GL = {},
     VFS = {},
@@ -73,7 +91,12 @@ local profiles = {old = {water=5, decals=2, treeradius=300, shadows=false}}
 local minimal = buildModel({knownWidgets={}}, {}, {})
 assert(#minimal.tabs == 5, "no empty Game tab without game widgets")
 for _, section in ipairs(minimal.tabs) do assert(#section.pages >= 1) end
-local effects = buildModel({knownWidgets={LupsManager={active=false}}}, {}, {})
+local lups = {active=false}
+local effects = buildModel({
+    knownWidgets={LupsManager=lups},
+    EnableWidget=function(_, name) assert(name == "LupsManager") lups.active = true end,
+    DisableWidget=function(_, name) assert(name == "LupsManager") lups.active = false end,
+}, {}, {})
 local graphicFields = {}
 for _, section in ipairs(effects.tabs) do
     for _, page in ipairs(section.pages) do
@@ -82,11 +105,19 @@ for _, section in ipairs(effects.tabs) do
 end
 effects.edit(graphicFields.preset, 1)
 assert(graphicFields.nanobeamamount.value == 4 and not graphicFields.lups.value)
-effects.edit(graphicFields.preset, 2)
-assert(graphicFields.nanobeamamount.value == 6 and graphicFields.lups.value)
+assert(prefs.NanoBeamAmount == 4 and not commands["water 1"])
+assert(effects.edit(graphicFields.preset, 2), "changed providers require a fresh model")
+assert(graphicFields.nanobeamamount.value == 6 and graphicFields.lups.value and lups.active)
+assert(prefs.NanoBeamAmount == 6 and prefs.MSAALevel == 4 and commands["water 3"])
+local before = writes
+assert(not effects.edit(graphicFields.preset, 2) and writes == before, "unchanged preset was rewritten")
+effects.edit(graphicFields.preset, 1)
+assert(not lups.active)
+writes, commands, prefs.MaxParticles = 0, {}, nil
 local model = buildModel(handler, wg, profiles)
-local fields = {}
+local fields, tabs = {}, {}
 for _, section in ipairs(model.tabs) do
+    tabs[section.name] = section.pages
     for _, page in ipairs(section.pages) do
         assert(#page <= 13)
         if #section.pages > 1 then assert(page.name, "each subpage needs a name") end
@@ -96,11 +127,26 @@ for _, section in ipairs(model.tabs) do
         end
     end
 end
-assert(#model.tabs == 6 and #model.tabs[1].pages[1] == 5)
-assert(#model.tabs[2].pages == 3 and #model.tabs[3].pages == 2, "compact detail pages")
-assert(model.tabs[3].pages[1][2] == fields.ota, "old icons should be on the first Interface page")
+assert(#model.tabs == 6 and #tabs.Quick[1] == 7)
+assert(#tabs.Graphics == 3 and #tabs.Interface == 3, "compact detail pages")
+local function shows(page, field)
+    for _, row in ipairs(page) do
+        if row == field then return true end
+    end
+    return false
+end
+assert(not shows(tabs.Quick[1], fields.bars))
+assert(tabs.Interface[1][3] == fields.bars and tabs.Interface[1][4] == fields.dps)
+assert(shows(tabs.Interface[2], fields.queue) and not shows(tabs.Game[1], fields.queue))
+assert(shows(tabs.Interface[3], fields.ally) and shows(tabs.Interface[3], fields.enemy))
+assert(shows(tabs.Controls[1], fields.mousefx))
+assert(shows(tabs.Interface[1], fields.ota), "old icons should be on the first Interface page")
+assert(shows(tabs.Interface[1], fields.featuredrawdist) and shows(tabs.Graphics[2], fields.featuredrawdist))
+for _, id in ipairs({"movespeed", "speed", "reverse", "edge"}) do
+    assert(shows(tabs.Quick[1], fields[id]) and shows(tabs.Controls[1], fields[id]))
+end
 model.edit(fields.ota, true)
-assert(not wg.OtaIcons, "changing a draft must leave the current artwork untouched")
+assert(wg.OtaIcons and writes == 0, "the current artwork should change instantly")
 assert(not fields.bloom and not fields.treeradius and not fields.laser)
 assert(fields.shadows.value == 0 and fields.vsync.value == -2)
 assert(fields.ally.value and fields.allyair.value and not fields.allyground.value)
@@ -110,14 +156,40 @@ model.edit(fields.speed, 28)
 model.edit(fields.ally, true)
 model.edit(fields.allyair, false)
 model.edit(fields.icons, 120)
-assert(writes == 0 and next(commands) == nil)
-model.apply()
-assert(wg.OtaIcons, "applying the icon choice must update the HUD")
+assert(writes == 4 and commands["water 4"], "each changed setting should be written once")
 assert(prefs.ScrollWheelSpeed == -28 and prefs.VSync == -2)
 assert(prefs.MiniMapUnitSize == 3 and commands["minimap unitsize 3"])
 assert(wg.defrange.enabled.ally.ground and not wg.defrange.enabled.ally.air)
 assert(wg.defrange.enabled.enemy.ground)
 assert(not prefs.TreeRadius and not prefs.GroundScarAlphaFade)
+
+-- Inversion only changes the sign, including after a speed edit.
+assert(not fields.reverse.value and fields.movespeed.value == 10)
+model.edit(fields.reverse, true)
+assert(prefs.ScrollWheelSpeed == 28)
+model.edit(fields.speed, 42)
+assert(prefs.ScrollWheelSpeed == 42)
+model.edit(fields.reverse, false)
+model.edit(fields.speed, 28)
+assert(prefs.ScrollWheelSpeed == -28)
+
+-- A zero width alone still scrolls at the outermost pixel in Recoil.
+assert(fields.edge.value == 2)
+model.edit(fields.edge, 0)
+assert(prefs.EdgeMoveWidth == 0 and prefs.FullscreenEdgeMove == 0 and prefs.WindowedEdgeMove == 0)
+model.edit(fields.edge, 0.3)
+assert(math.abs(prefs.EdgeMoveWidth - 0.003) < 1e-8)
+assert(prefs.FullscreenEdgeMove == 1 and prefs.WindowedEdgeMove == 1)
+local edgeWrites = writes
+model.edit(fields.edge, 0.5)
+assert(writes == edgeWrites + 1 and prefs.ScrollWheelSpeed == -28)
+model.edit(fields.edgedynamic, false)
+assert(prefs.EdgeMoveDynamic == 0)
+prefs.WindowedEdgeMove = 0
+model.edit(fields.mode, 3)
+assert(fields.edge.value == 0, "windowed mode has edge scrolling disabled")
+model.edit(fields.mode, 1)
+assert(fields.edge.value == 0.5)
 
 -- Exercise the widget itself with the mouse and keyboard.
 load("gui_options.lua")
@@ -125,38 +197,38 @@ local presets = {}
 for i=1,10 do presets["User "..i] = {version=2, particles=i*500} end
 widget:SetConfigData({customPresets=presets})
 widget:Initialize()
-local function click(name)
+assert(next(callbacks) == nil)
+local function click(name, button)
+    button = button or 1
     local pos = assert(labels[name], "missing control " .. name)
     local x, y = math.floor(pos[1]), math.floor(pos[2])
-    assert(widget:MousePress(x, y, 1))
-    widget:MouseRelease(x, y, 1)
+    assert(widget:MousePress(x, y, button))
+    widget:MouseRelease(x, y, button)
     widget:DrawScreen()
-end
-local function changeSettings()
-    local x, y = left + 224*scale, labels[fields.scale.name][2]
-    local target = left + 431*scale
-    assert(widget:MousePress(x, y, 1))
-    widget:MouseMove(target, y, target-x, 0, 1)
-    widget:DrawScreen()
-    assert(labels["105%"], "panel scale should change during the drag")
-    widget:MouseRelease(target, y, 1)
-    click(fields.bars.name)
 end
 wg.options.toggle(true)
 widget:DrawScreen()
 widget:DrawScreen()
 assert(lists == 1, "idle settings must reuse the display list")
+assert(backdropAlpha and backdropAlpha > 0, "missing Options backdrop")
+assert(callbacks.DrawScreen and callbacks.IsAbove and callbacks.Update)
+assert(not labels.Apply and not labels.Cancel)
 local previous = writes
--- Dropdown and detail navigation must never write the draft to the engine.
+-- Dropdown scrolling and navigation must not write settings.
 click(fields.preset.name)
 assert(labels.Fast and not labels["User 9"])
 for i=1,10 do widget:MouseWheel(false) end
 widget:DrawScreen()
 assert(labels["User 9"] and not labels.Fast, "the long preset list should scroll")
+click("User 9", 3)
+assert(presets["User 9"] and labels["Right-click again to delete User 9"])
 assert(widget:KeyPress(27, {}) and wg.options.isvisible(), "Escape closes only the open dropdown")
 widget:DrawScreen()
+assert(presets["User 9"] and writes == previous)
 click(fields.preset.name)
 click("Fast")
+assert(prefs.Water == 1 and writes > previous, "preset changes must be live")
+previous = writes
 assert(labels.Fast and not labels.Balanced, "the preset menu should close after selection")
 for _, size in ipairs({{1024, 576}, {1280, 960}, {1920, 1080}}) do
     width, height = unpack(size)
@@ -184,21 +256,156 @@ for _, size in ipairs({{1024, 576}, {1280, 960}, {1920, 1080}}) do
 end
 click("Interface")
 assert(labels[fields.ota.name])
+click(fields.bars.name)
+assert(not visible and wg.options.isvisible(), "checkbox should take effect while open")
+click(fields.bars.name)
+assert(visible, "undoing a change must also be live")
+local distanceY = labels["Feature distance"][2]
+local trackMid = left + 324*scale
+assert(widget:MousePress(trackMid, distanceY, 1))
+widget:MouseRelease(trackMid, distanceY, 1)
+widget:DrawScreen()
+assert(prefs.FeatureDrawDistance == 14000 and prefs.FeatureFadeDistance == 11200)
+click("Graphics")
+click("Map")
+assert(labels["Feature distance"] and labels["14000"])
+click("Controls")
+assert(labels["Move Speed"] and labels["Zoom Scroll Speed"] and labels["Invert Zoom Scroll"])
+local function setMoveSpeed()
+    local y = labels["Move Speed"][2]
+    local x = left + 214*scale
+    assert(widget:MousePress(x, y, 1))
+    widget:MouseRelease(x, y, 1)
+    widget:DrawScreen()
+end
+prefs.OverheadScrollSpeed = 40
+setMoveSpeed()
+assert(prefs.CamSpringScrollSpeed == 1 and prefs.OverheadScrollSpeed == 40)
+for _, camera in ipairs({
+    {"Overhead", "viewta", "OverheadScrollSpeed", 40, 1},
+    {"Rotating overhead", "viewrot", "RotOverheadScrollSpeed", 10, 1},
+    {"Free", "viewfree", "CamFreeScrollSpeed", 500, 10},
+    {"First person", "viewfps", "FPSScrollSpeed", 10, 1},
+}) do
+    click("Camera mode")
+    click(camera[1])
+    assert(commands[camera[2]] and labels[tostring(camera[4])], "stale speed for " .. camera[1])
+    setMoveSpeed()
+    assert(prefs[camera[3]] == camera[5] and prefs.ScrollWheelSpeed == -28)
+end
+click("Camera mode")
+click("Overview")
+assert(not labels["Move Speed"], "fixed camera cannot pan")
+click("Camera mode")
+widget:MouseWheel(true)
+widget:DrawScreen()
+click("Spring")
+assert(labels["Move Speed"] and labels["1"])
+click("Invert Zoom Scroll")
+assert(prefs.ScrollWheelSpeed == 28)
 click("Quick")
-assert(writes == previous)
-changeSettings()
-assert(visible and writes == previous, "draft wrote settings")
-click("Cancel")
-assert(not wg.options.isvisible() and visible and writes == previous)
+click("Invert Zoom Scroll")
+assert(prefs.ScrollWheelSpeed == -28)
+click("Controls")
+previous = writes
+local edgeY = labels[fields.edge.name][2]
+local trackStart = left + 214*scale
+assert(widget:MousePress(trackStart, edgeY, 1))
+widget:MouseRelease(trackStart, edgeY, 1)
+widget:DrawScreen()
+assert(prefs.WindowedEdgeMove == 0 and prefs.FullscreenEdgeMove == 0)
+click("Quick")
+assert(labels["0%"] and writes == previous + 2, "skip the already disabled windowed flag")
+previous = writes
+-- Drag through both endpoints, with enough motion events to exercise
+-- coalescing. The Options panel must stay still during live HUD changes.
+local ui = load("Include/Classic.lua")
+local x, y = left + 214*scale, labels[fields.scale.name][2]
+local target = left + 430*scale
+local originalLeft, originalBottom = left, bottom
+assert(widget:MousePress(x, y, 1))
+assert(prefs.TechaHUDScale == 0.50 and resized == 1)
+assert(ui.Scale(1024, 576) == 0.50 and ui.Scale(1920, 1080) == 1.875 * 0.50)
+widget:DrawScreen()
+assert(labels["50%"] and left == originalLeft and bottom == originalBottom)
+local dragLists = lists
+for n=1,100 do widget:MouseMove(x + (target-x)*n/100, y) end
+widget:Update()
+widget:DrawScreen()
+assert(labels["110%"] and prefs.TechaHUDScale == 1.10 and resized == 2)
+assert(dragLists == lists, "dragging should redraw only the active slider")
+widget:MouseRelease(target, y, 1)
+assert(writes == previous + 2 and resized == 2)
+assert(widget:MousePress(target, y, 1))
+widget:MouseMove(x, y)
+widget:KeyPress(27, {})
+assert(not wg.options.isvisible() and prefs.TechaHUDScale == 0.50 and resized == 3)
+assert(next(callbacks) == nil, "closed options should have no draw, update or hit-test work")
 wg.options.toggle(true)
 widget:DrawScreen()
-changeSettings()
-click("Apply")
-assert(not visible and prefs.TechaHUDScale == 1.05 and resized == 1)
-assert(not wg.options.isvisible())
-wg.options.toggle()
-widget:KeyPress(27, {})
-assert(not wg.options.isvisible())
+assert(labels["50%"] and left == originalLeft and bottom == originalBottom)
+assert(widget:MousePress(x, y, 1))
+widget:MouseRelease(target, y, 1)
+assert(prefs.TechaHUDScale == 1.10 and resized == 4, "release between updates was lost")
+click("Interface")
+wg.background_opacity_custom = {0,0,0,1}
+local opacityY = labels[fields.opacity.name][2]
+assert(widget:MousePress(x, opacityY, 1))
+widget:MouseRelease(x, opacityY, 1)
+assert(prefs.TechaHUDOpacity == 0.10 and wg.background_opacity_custom[4] == 0.10)
+assert(resized == 5)
+click(fields.ota.name)
+assert(not wg.OtaIcons)
+widget:KeyPress(13, {})
+assert(not wg.options.isvisible() and next(callbacks) == nil)
+wg.options.toggle(true)
+widget:DrawScreen()
+click(fields.preset.name)
+for i=1,10 do widget:MouseWheel(false) end
+widget:DrawScreen()
+click("User 9", 3)
+click("Right-click again to delete User 9", 3)
+assert(not presets["User 9"] and presets["User 8"])
+local closeX, closeY = left + 478*scale, labels.Options[2]
+assert(widget:MousePress(closeX, closeY, 1))
+widget:MouseRelease(closeX, closeY, 1)
+assert(not wg.options.isvisible() and next(callbacks) == nil)
+-- Toggling a provider must rebind the dependent row to its live API.
+local fx, alpha = {active=false}, 0.8
+handler.knownWidgets["Commands FX"] = fx
+function handler:EnableWidget(name)
+    assert(name == "Commands FX")
+    fx.active = true
+    local api = {
+        getOpacity = function() return alpha end,
+        setOpacity = function(v) assert(fx.active) alpha = v end,
+    }
+    wg.commandsfx = api
+end
+function handler:DisableWidget(name)
+    assert(name == "Commands FX")
+    fx.active, wg.commandsfx = false, nil
+end
+wg.options.toggle(true)
+widget:DrawScreen()
+click("Interface")
+click("Overlays")
+assert(not labels["Command line opacity"])
+click("Command lines")
+local row = labels["Command line opacity"]
+assert(row and fx.active)
+assert(widget:MousePress(x, row[2], 1))
+widget:MouseRelease(x, row[2], 1)
+assert(alpha == 0.30)
+assert(widget:TextCommand("savepreset Effects"))
+local saved = presets.Effects
+assert(saved.commandsfx and saved.commandopacity == alpha and saved.mousefx, "moved effects must stay in presets")
+assert(saved.bars == nil and saved.queue == nil and saved.mode == nil and saved.vsync == nil)
+click("Command lines")
+assert(not fx.active and not labels["Command line opacity"])
+assert(widget:MousePress(0, 0, 1))
+widget:MouseRelease(0, 0, 1)
+assert(not wg.options.isvisible() and next(callbacks) == nil)
 widget:Shutdown()
 assert(not wg.options)
 

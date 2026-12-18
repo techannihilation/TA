@@ -1,10 +1,5 @@
 -- disable as clipLine is very slow on headless
-local isHeadless = Platform.isHeadless
-if isHeadless == nil then
-    -- Recoil 2025.06.05 exposes the build type through Engine.buildFlags.
-    isHeadless = Engine.buildFlags:find("Headless", 1, true) or Spring.GetConfigInt("Headless", 0) ~= 0
-end
-if isHeadless then return false end
+if Platform.isHeadless then return false end
 
 function widget:GetInfo()
 	return {
@@ -71,11 +66,10 @@ local Config = {
 		cotherallytext = {1, 0.5, 0.5, 1}, --enemy ally messages (seen only when spectating)
 		cmisctext = {0.78, 0.78, 0.78, 1}, --everything else
 		cgametext = {0.4, 1, 1, 1}, --server (autohost) chat
-		cbackground = {0.055, 0.071, 0.082, 0.72},
+		cbackground = {0.055, 0.071, 0.082, Spring.GetConfigFloat("TechaHUDOpacity", 0.82)},
 		cborder = cborder,
-		dragbutton = {2}, --middle mouse button
 		tooltip = {
-			background = "In CTRL+F11 mode:  Hold \255\255\255\1middle mouse button\255\255\255\255 to drag the console.\n" .. "- Press \255\255\255\1CTRL\255\255\255\255 while mouse is above the \nconsole to activate chatlog viewing.\n" .. "- Use mousewheel (+hold \255\255\255\1SHIFT\255\255\255\255 for speedup)\n to scroll through the chatlog.",
+			background = "- Press \255\255\255\1CTRL\255\255\255\255 while mouse is above the \nconsole to activate chatlog viewing.\n" .. "- Use mousewheel (+hold \255\255\255\1SHIFT\255\255\255\255 for speedup)\n to scroll through the chatlog.",
 		},
 	},
 }
@@ -85,7 +79,6 @@ local function IncludeRedUIFrameworkFunctions()
 	Copy = WG.Red.Copytable
 	SetTooltip = WG.Red.SetTooltip
 	GetSetTooltip = WG.Red.GetSetTooltip
-	Screen = WG.Red.Screen
 	GetWidgetObjects = WG.Red.GetWidgetObjects
 end
 
@@ -115,12 +108,14 @@ local function RedUIchecks()
 	return true
 end
 
---autoresize v2
 -- Reposition the console only on a real resize or a HUD size change.
 function widget:ViewResize(w, h)
 	if not console then return end
 	local previous = widgetScale
 	widgetScale = ui.Scale(w, h)
+	console.background.color[4] = Spring.GetConfigFloat("TechaHUDOpacity", 0.82)
+	cache.dirty = true
+	if previous == widgetScale and w == vsx and h == vsy then return end
 	local ratio = widgetScale / previous
 	for _, obj in ipairs(GetWidgetObjects(widget)) do
 		obj.px = w * 0.5 + (obj.px - vsx * 0.5) * ratio
@@ -131,7 +126,6 @@ function widget:ViewResize(w, h)
 	end
 	console.lines.fontsize = console.lines.fontsize * ratio
 	console.lines.margin = console.lines.margin * ratio
-	cache.dirty = true
 	vsx, vsy = w, h
 end
 
@@ -180,17 +174,23 @@ local function createconsole(r)
 		sy = r.maxlines * r.fontsize + r.margin * 2,
 		color = r.cbackground,
 		border = r.cborder,
-		movable = r.dragbutton,
-		obeyscreenedge = true,
-		overrideclick = {2},
-		movableslaves = {activationarea},
 		effects = {
 			fadein_at_activation = r.fadetime,
 			fadeout_at_deactivation = r.fadetime,
 		},
 	}
 
+	local lastHeight
+	widget.RedUIIdle = function(x, y)
+		return activationarea._mousenotover and not vars._skipagecheck
+			and not background.fadeStart and background.wasActive == (background.active ~= false)
+			and lastHeight == background.sy
+			and (x < activationarea.px or x > activationarea.px + activationarea.sx
+				or y < activationarea.py or y > activationarea.py + activationarea.sy)
+	end
+
 	activationarea.onupdate = function(self)
+		lastHeight = background.sy
 		local fadedistance = (self.sx - background.sx) / 2
 		self.sy = background.sy + fadedistance * 2
 		self.px = background.px - fadedistance
@@ -787,7 +787,7 @@ function widget:DrawScreen()
 	if not console or Spring.IsGUIHidden() then return end
 	local bg = console.background
 	if not bg.alphamult and bg.active == false then return end
-	if bg.alphamult or bg.wasclicked then
+	if bg.alphamult then
 		cache.dirty = true
 		return drawConsole()
 	end
@@ -798,27 +798,4 @@ function widget:DrawScreen()
 		cache.dirty, cache.height = false, bg.sy
 	end
 	ui.DrawCached(cache)
-end
-
---save/load stuff
---currently only position
---save config
-function widget:GetConfigData()
-	if PassedStartupCheck then
-		local vsy = Screen.vsy
-		Config.console.px = console.background.px
-		Config.console.py = console.background.py
-
-		return {
-			Config = Config
-		}
-	end
-end
-
---load config
-function widget:SetConfigData(data)
-	if data.Config ~= nil then
-		--Config.console.px = data.Config.console.px 
-		--Config.console.py = data.Config.console.py
-	end
 end

@@ -195,7 +195,6 @@ else
 	local TransferUnit = Spring.TransferUnit
 	local GetPlayerList = Spring.GetPlayerList
 	local ShareTeamResource = Spring.ShareTeamResource
-	local engineChecksShares = Engine.version == "2025.06.05"
 	local GetTeamResources = Spring.GetTeamResources
 	local GetPlayerInfo = Spring.GetPlayerInfo
 	local GetTeamList = Spring.GetTeamList
@@ -204,7 +203,6 @@ else
 	local SetTeamRulesParam = Spring.SetTeamRulesParam
 	local GetTeamRulesParam = Spring.GetTeamRulesParam
 	local GetTeamUnits = Spring.GetTeamUnits
-	local SetTeamShareLevel = Spring.SetTeamShareLevel
 	local GetTeamInfo = Spring.GetTeamInfo
 	local SendMessageToPlayer = Spring.SendMessageToPlayer
 	local SendMessageToAllyTeam = Spring.SendMessageToAllyTeam
@@ -233,9 +231,9 @@ else
 		local aiOwners = {}
 		local teamIDs = GetTeamList()
 		for _,teamID in ipairs(teamIDs) do --initialize team count
-			-- Both releases return no value when the team has no Lua AI.
+			-- GetTeamLuaAI returns no value for teams without a Lua AI.
 			local luaAI = GetTeamLuaAI(teamID)
-			local _, _, _, isAI = GetTeamInfo(teamID)
+			local _, _, _, isAI = GetTeamInfo(teamID, false)
 			if teamID == gaiaTeamID or (luaAI and luaAI ~= "") then
 				TeamToRemainingPlayers[teamID] = 1
 			else
@@ -358,7 +356,7 @@ else
 		local _,_,_,takerID,allyTeamID = GetPlayerInfo(playerID)
 		local teamList = GetTeamList(allyTeamID)
 		if targetTeam then
-			local _,_,_,_,_,targetAllyTeamID = GetTeamInfo(targetTeam)
+			local targetAllyTeamID = Spring.GetTeamAllyTeamID(targetTeam)
 			if targetAllyTeamID ~= allyTeamID then
 				--don't let enemies take
 				SendMessageToPlayer(playerID,"Cannot take enemy players")
@@ -374,11 +372,10 @@ else
 				for _,unitID in ipairs(GetTeamUnits(teamID)) do
 					TransferUnit(unitID,takerID)
 				end
-				-- Only Recoil 2025 calls AllowResourceTransfer inside ShareTeamResource.
+				-- ShareTeamResource transfers directly, so check the sharing rules first.
 				for _,resourceName in ipairs(resourceList) do
 					local shareAmount = GetTeamResources(teamID, resourceName)
-					if shareAmount > 0 and (engineChecksShares or
-							_G.AllowResourceTransfer(teamID, takerID, resourceName, shareAmount)) then
+					if shareAmount > 0 and _G.AllowResourceTransfer(teamID, takerID, resourceName, shareAmount) then
 						ShareTeamResource(teamID, takerID, resourceName, shareAmount)
 					end
 				end

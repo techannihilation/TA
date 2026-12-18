@@ -13,7 +13,7 @@ end
 
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local vsx, vsy = gl.GetViewSizes()
-local widgetScale = ui.Scale(vsx, vsy)
+local widgetScale = ui.ReferenceScale(vsx, vsy)
 local fontSize = 22 -- row spacing, independent of the text height
 local fontSizePercentage = 0.66
 local update = 30 -- in frames
@@ -222,7 +222,7 @@ end
 
 function widget:ViewResize(viewSizeX, viewSizeY)
 	vsx,vsy = viewSizeX, viewSizeY
-	widgetScale = ui.Scale(vsx, vsy)
+	widgetScale = ui.ReferenceScale(vsx, vsy)
 	guiData.mainPanel.absSizes = {x={}, y={}}
 	if guiData.mainPanel.visible then
 		widget:GameFrame(GetGameFrame(),true)

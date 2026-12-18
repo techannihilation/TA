@@ -54,11 +54,7 @@ local customFontSize = 13
 local textDistance = 0
 local cX, cY
 
-local vsx, vsy = gl.GetViewSizes()
-local widgetScale = (0.60 + (vsx*vsy / 5000000))
-local xOffset = (32 + (fontSize*0.9))*widgetScale
-local yOffset = -((32 - (fontSize*0.9))*widgetScale)
-
+local widgetScale, xOffset, yOffset
 
 local DAMAGE_PERIOD ,weaponInfo = VFS.Include('LuaRules/Configs/area_damage_defs.lua', nil, VFS.RAW_FIRST)
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
@@ -362,7 +358,7 @@ end
 
 function init()
   vsx, vsy = gl.GetViewSizes()
-  widgetScale = (0.60 + (vsx*vsy / 5000000))
+  widgetScale = (0.60 + vsx*vsy / 5000000) * ui.ScaleFactor()
   fontSize = customFontSize * widgetScale
 
   bgcornerSize = fontSize*0.45

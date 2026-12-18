@@ -16,6 +16,7 @@ local floor, ceil, min, max = math.floor, math.ceil, math.min, math.max
 local glColor, glRect = gl.Color, gl.Rect
 local COLUMNS = 5
 local WIDTH, MARGIN, GAP = 194, 4, 2
+local ARROW_CENTER, ARROW_HALF = 17, 11
 local TOP, BOTTOM = 128, 80
 local MORPH, STOP_MORPH, MAX_MORPH = 31410, 32410, 250
 local orders = {capacity = 20, page = 1, commands = {}}
@@ -141,11 +142,13 @@ local function addCell(grid, index, x1, y1, x2, y2, pageDelta)
 end
 
 local function placePager(grid, y)
-	grid.pagerY = round(y - 11 * scale)
-	local bottom = y - 22 * scale
+	local half = ARROW_HALF * scale
+	grid.pagerY = round(y - half)
+	local bottom = y - 2 * half
 	if grid.pages > 1 then
-		addCell(grid, nil, 0, bottom, width/3, y, -1)
-		addCell(grid, nil, width*2/3, bottom, width, y, 1)
+		local center = ARROW_CENTER * scale
+		addCell(grid, nil, center-half, bottom, center+half, y, -1)
+		addCell(grid, nil, width-center-half, bottom, width-center+half, y, 1)
 	end
 	return bottom
 end
@@ -177,7 +180,7 @@ local function layoutDeck()
 	end
 	if builds.count > 0 then
 		if builds.showPager then y = placePager(builds, y) end
-		-- Preserve six-row menus for large build trees, including at 105% UI.
+		-- Preserve six-row menus for large build trees, even at large HUD scales.
 		local available = screenH / scale - TOP - BOTTOM - MARGIN + y / scale
 		y = placeRows(builds, y, min(36, available / builds.rows))
 	end
@@ -337,8 +340,8 @@ local function drawPager(grid)
 	glRect(32*scale, y, width/2-pad, y+1)
 	glRect(width/2+pad, y, width-32*scale, y+1)
 	glColor(grid.pages > 1 and ui.accent or inactive)
-	ui.Text("<", 17*scale, y, 14*scale, "cv")
-	ui.Text(">", width-17*scale, y, 14*scale, "cv")
+	ui.Text("<", ARROW_CENTER*scale, y, 14*scale, "cv")
+	ui.Text(">", width-ARROW_CENTER*scale, y, 14*scale, "cv")
 	glColor(ui.text)
 	ui.Text(caption, width/2, y, size, "cv")
 end

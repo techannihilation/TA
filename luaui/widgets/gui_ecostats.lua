@@ -40,7 +40,6 @@ local GetGameFrame					= Spring.GetGameFrame
 local glTexture						= gl.Texture
 local glColor						= gl.Color
 local glTexRect						= gl.TexRect
-local glRect						= gl.Rect
 local glText						= gl.Text
 local GetGameSpeed					= Spring.GetGameSpeed
 local GetTeamUnitCount				= Spring.GetTeamUnitCount
@@ -68,7 +67,6 @@ local lastDrawUpdate
 local drawList
 
 local vsx,vsy                    	= gl.GetViewSizes()
-local right							= true
 local widgetHeight
 local widgetWidth                	= 130
 local tH						 	= 50 -- team row height
@@ -104,7 +102,6 @@ local avgFrames 					= 8
 
 local xRelPos, yRelPos				= 1, 1
 local widgetPosX, widgetPosY        = xRelPos*vsx, yRelPos*vsy
-local widgetRight			 	    = widgetPosX + widgetWidth
 
 local sizeMultiplier   = 1
 
@@ -133,8 +130,6 @@ local images			= {
 	["arm"]					= "LuaUI/Images/ecostats/arm_default.png",
 	["core"]     			= "LuaUI/Images/ecostats/core_default.png",
 	["tll"]					= "LuaUI/Images/ecostats/tll_default.png",
-	["checkboxon"]			= "LuaUI/Images/ecostats/chkBoxOn.png",
-	["checkboxoff"]			= "LuaUI/Images/ecostats/chkBoxOff.png",
 	["default"]				= "LuaUI/Images/ecostats/default.png",
 	["dead"]     			= "LuaUI/Images/ecostats/cross.png",
 	["zombie"]     			= "LuaUI/Images/ecostats/cross_inv.png",
@@ -203,7 +198,6 @@ function Init()
 	iPosX = {}
 	iPosY = {}
 
-	right = widgetPosX/vsx > 0.5
 	widgetHeight = getNbTeams()*tH+(2*sizeMultiplier)
 
 	for id,unitDef in ipairs(UnitDefs) do
@@ -319,7 +313,6 @@ end
 
 function setDefaults()
 	widgetWidth 			= 130
-	right 					= true
 	tH						= 50
 	vsx,vsy 				= gl.GetViewSizes()
 	widgetPosX, widgetPosY	= xRelPos*vsx, yRelPos*vsy
@@ -336,7 +329,6 @@ function widget:GetConfigData(data)      -- save
 		yRelPos            = yRelPos,
 		removeDeadOn 	   = Options.removeDead.On,
 		resTextOn 	   	   = Options.resText.On,
-		right			   = right,
 	}
 end
 
@@ -690,82 +682,6 @@ local function DrawBackground(posY, allyID)
 		tooltipAreas['ecostats_'..allyID] = area[1]..'_'..area[2]..'_'..area[3]..'_'..area[4]
 	end
 	glColor(1,1,1,1)
-end
-
-local function DrawOptionRibbon()
-	local h = 45*sizeMultiplier
-	local dx = 80*sizeMultiplier
-	local x0
-	local t = 12*sizeMultiplier
-
-	if right then
-		x0 = widgetPosX-dx
-		x1 = x0 + dx + widgetWidth
-	else
-		x0 = widgetPosX
-		x1 = x0 + dx + widgetWidth
-	end
-	local yPos = widgetPosY + widgetHeight - tH*(aliveAllyTeams)
-
-	Options["resText"]["x1"] = x1 - (20*sizeMultiplier)
-	Options["resText"]["x2"] = x1 - (20*sizeMultiplier) + t
-	Options["resText"]["y2"] = yPos - (7*sizeMultiplier)
-	Options["resText"]["y1"] = yPos - (7*sizeMultiplier) - t
-
-	Options["sticktotopbar"]["x1"] = x1 - (20*sizeMultiplier)
-	Options["sticktotopbar"]["x2"] = x1 - (20*sizeMultiplier) + t
-	Options["sticktotopbar"]["y2"] = yPos - (27*sizeMultiplier)
-	Options["sticktotopbar"]["y1"] = yPos - (27*sizeMultiplier) - t
-
-	Options["removeDead"]["x1"] = x0 + (190*sizeMultiplier)
-	Options["removeDead"]["x2"] = x0 + (190*sizeMultiplier) + t
-	Options["removeDead"]["y2"] = yPos - (47*sizeMultiplier)
-	Options["removeDead"]["y1"] = yPos - (47*sizeMultiplier) - t
-
-
-	glColor(0,0,0,0.4)                              -- draws background rectangle
-	--glRect(x0,widgetPosY, x1, widgetPosY -h)
-	local padding = 2*sizeMultiplier
-	RectRound(x0-padding, yPos -h-padding, x1+padding, yPos+padding, 6*sizeMultiplier)
-	glColor(0.8,0.8,1,0.8)
-	glText("Show resource text:", x0+(10*sizeMultiplier), Options["resText"]["y1"]+4,textsize)
-	glText("Stick to Top Bar widget:", x0+(10*sizeMultiplier), Options["sticktotopbar"]["y1"]+4,textsize)
-	--glText("Remove dead teams:", x0+10, Options["removeDead"]["y1"]+(textsize/2),textsize)
-	glColor(1,1,1,1)
-	if Options["resText"]["On"] then
-		glTexture(images["checkboxon"])
-	else
-		glTexture(images["checkboxoff"])
-	end
-	glTexRect(
-		Options["resText"]["x1"],
-		Options["resText"]["y1"],
-		Options["resText"]["x2"],
-		Options["resText"]["y2"]
-	)
-	if Options["sticktotopbar"]["On"] then
-		glTexture(images["checkboxon"])
-	else
-		glTexture(images["checkboxoff"])
-	end
-	glTexRect(
-		Options["sticktotopbar"]["x1"],
-		Options["sticktotopbar"]["y1"],
-		Options["sticktotopbar"]["x2"],
-		Options["sticktotopbar"]["y2"]
-	)
-	--[[if Options["removeDead"]["On"] then
-		glTexture(images["checkboxon"])
-	else
-		glTexture(images["checkboxoff"])
-	end
-	glTexRect(
-		Options["removeDead"]["x1"],
-		Options["removeDead"]["y1"],
-		Options["removeDead"]["x2"],
-		Options["removeDead"]["y2"]
-	)]]--
-	glTexture(false)
 end
 
 local function DrawBox(hOffset, vOffset,r,g,b)
@@ -1311,13 +1227,6 @@ function updateButtons()
 		widgetPosY = topbarArea[6] - widgetHeight
 	end
 
-	widgetRight = widgetPosX + widgetWidth
-	if widgetPosX + widgetWidth/2 > vsx/2 then
-		right = true
-	else
-		right = false
-	end
-
 	local drawpos = 0
 	aliveAllyTeams = 0
 	for _, data in ipairs(allyData) do
@@ -1423,74 +1332,6 @@ function widget:MapDrawCmd(playerID, cmdType, px, py, pz, labeltext)
 	end
 end
 
-function widget:TweakMouseMove(x,y,dx,dy,button)
-	if pressedToMove ~= nil then
-		if moveStartX == nil then                                                      -- move widget on y axis
-			moveStartX = x - widgetPosX
-		end
-		if moveStartY == nil then                                                      -- move widget on y axis
-			moveStartY = y - widgetPosY
-		end
-		xRelPos = xRelPos + (dx/vsx)
-		yRelPos = yRelPos + (dy/vsy)
-		if xRelPos < 0 then xRelPos = 0 end
-		if yRelPos < 0 then yRelPos = 0 end
-		if xRelPos > 1 then xRelPos = 1 end
-		if yRelPos > 1 then yRelPos = 1 end
-
-		widgetPosX, widgetPosY = xRelPos * vsx, yRelPos * vsy
-
-		if widgetPosX < 0 then widgetPosX = 0 end
-		if widgetPosY < 0 then yRelPos = 0 end
-		if widgetPosX > vsx-widgetWidth then widgetPosY = vsx-widgetWidth end
-		if widgetPosY > vsy-widgetHeight then widgetPosY = vsy-widgetHeight end
-
-		updateButtons()
-		makeStandardList()
-		makeSideImageList()
-	end
-end
-
-function widget:TweakMousePress(x, y, button)
-	if button == 2 or button == 3 then
-		if Options["sticktotopbar"]["On"] == false and IsOnButton(x, y, widgetPosX, widgetPosY, widgetPosX + widgetWidth, widgetPosY+widgetHeight) then
-			pressedToMove = true
-			return true
-		end
-	elseif button == 1 then
-		local x0, x1
-
-		if right then
-			x0 = widgetPosX-(200*sizeMultiplier)
-		else
-			x0 = widgetPosX
-		end
-		x1 = x0 + (200*sizeMultiplier) + widgetWidth
-		if IsOnButton(x, y, Options["resText"]["x1"],Options["resText"]["y1"],Options["resText"]["x2"],Options["resText"]["y2"]) then
-			Options["resText"]["On"] = not Options["resText"]["On"]
-			return true
-		elseif IsOnButton(x, y, Options["sticktotopbar"]["x1"],Options["sticktotopbar"]["y1"],Options["sticktotopbar"]["x2"],Options["sticktotopbar"]["y2"]) then
-			Options["sticktotopbar"]["On"] = not Options["sticktotopbar"]["On"]
-			return true
-		elseif IsOnButton(x, y, widgetPosX, widgetPosY, widgetPosX + widgetWidth, widgetPosY + widgetHeight) or
-		IsOnButton(x, y, x0, widgetPosY - (300*sizeMultiplier), x1, widgetPosY)
-		then
-			--pressedToMove = true
-			--return true
-		end -- end Button == 1
-	else
-		return false
-	end
-end
-
-function widget:TweakMouseRelease(x,y,button)
-	pressedToMove = nil
-	pressedHPlus = false
-	pressedHMinus = false
-	pressedWPlus = false
-	pressedWMinus = false
-end
-
 function widget:KeyPress(key, mods, isRepeat)
 	if (key == 0x132) and (not isRepeat) and not (mods.shift) and (not mods.alt) then -- ctrl
 		ctrlDown = true
@@ -1571,12 +1412,6 @@ function widget:MousePress(x, y, button)
 	end
 end
 
-function widget:MouseRelease(x,y,button)
-	if button == 2 or button == 3 then
-		pressedToMove = nil                                              -- ends move action
-	end
-end
-
 function widget:ViewResize(viewSizeX, viewSizeY)
 	vsx,vsy = gl.GetViewSizes()
 	widgetPosX, widgetPosY = xRelPos * vsx, yRelPos * vsy
@@ -1626,15 +1461,6 @@ function makeSideImageList()
 	if (sideImageList) then gl.DeleteList(sideImageList) end
 	sideImageList = gl.CreateList(DrawSideImages)
 end
-
-function widget:TweakDrawScreen()
-	if not inSpecMode then return end
-
-	DrawOptionRibbon()
-	updateButtons()
-	makeStandardList()
-end
-
 
 function widget:Update(dt)
 	if not singleTeams and WG['playercolorpalette'] ~= nil and WG['playercolorpalette'].getSameTeamColors() then

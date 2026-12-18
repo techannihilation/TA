@@ -16,11 +16,6 @@ local escapeKey = Spring.GetKeyCode("esc")
 local spaceKey = Spring.GetKeyCode("space")
 local leftShiftKey = Spring.GetKeyCode("shift")
 local rightShiftKey = Spring.GetKeyCode("rshift")
--- Recoil 2025.06.05 has no "rshift" key name.
-if not rightShiftKey or rightShiftKey <= 0 then
-    include("keysym.h.lua")
-    rightShiftKey = KEYSYMS.RSHIFT
-end
 
 --------------------------------------------------------------------------------
 -- Speedups
@@ -47,7 +42,6 @@ local spGetActiveCommand 	= Spring.GetActiveCommand
 local spSetActiveCommand	= Spring.SetActiveCommand
 
 local spIsAboveMiniMap		= Spring.IsAboveMiniMap --
---local spGetMiniMapGeometry	= (Spring.GetMiniMapGeometry or Spring.GetMouseMiniMapState)
 
 local spGetSelectedUnits	= Spring.GetSelectedUnits
 

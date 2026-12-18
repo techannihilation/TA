@@ -19,7 +19,6 @@ function pwl() -- ???  (print widget list)
 end
 
 
-local escapeKey = Spring.GetKeyCode("esc")
 include("utils.lua")
 include("system.lua")
 include("callins.lua")
@@ -46,15 +45,12 @@ local section = 'widgets.lua'
 
 --------------------------------------------------------------------------------
 
--- install bindings for TweakMode and the Widget Selector
+-- Bind the widget selector instead of the default screenshot action.
 
 Spring.SendCommands({
-  "unbindkeyset  Any+f11",
-  "unbindkeyset Ctrl+f11",
-  "bind    f11  luaui selector",
-  "bind  C+f11  luaui tweakgui",
-  "echo LuaUI: bound F11 to the widget selector",
-  "echo LuaUI: bound CTRL+F11 to tweak mode"
+  "unbindkeyset Any+f11",
+  "bind f11 luaui selector",
+  "echo LuaUI: bound F11 to the widget selector"
 })
 
 
@@ -90,8 +86,6 @@ widgetHandler = {
   mouseOwner = nil,
   ownedButton = 0,
 
-  tweakMode = false,
-  tweakKeys = {},
 
   xViewSize    = 1,
   yViewSize    = 1,
@@ -233,10 +227,6 @@ local callInLists = {
   'Barrelfire',
   'CrashingAircraft',
   'ClearMapMarks',
-  'TweakMousePress',
-  'TweakMouseWheel',
-  'TweakIsAbove',
-  'TweakGetTooltip',
   'RecvFromSynced',
   'TextInput',
   'DownloadQueued',
@@ -247,13 +237,6 @@ local callInLists = {
 -- these use mouseOwner instead of lists
 --  'MouseMove',
 --  'MouseRelease',
---  'TweakKeyPress',
---  'TweakKeyRelease',
---  'TweakMouseMove',
---  'TweakMouseRelease',
-
--- uses the DrawScreenList
---  'TweakDrawScreen',
 }
 
 -- append the flex call-ins
@@ -575,7 +558,6 @@ function widgetHandler:NewWidget()
   wh.LowerWidget  = function (_) self:LowerWidget(widget) end
   wh.RemoveWidget = function (_) self:RemoveWidget(widget) end
   wh.GetCommands  = function (_) return self.commands end
-  wh.InTweakMode  = function (_) return self.tweakMode end
   wh.GetViewSizes = function (_) return self:GetViewSizes() end
   wh.GetHourTimer = function (_) return self:GetHourTimer() end
   wh.IsMouseOwner = function (_) return (self.mouseOwner == widget) end
@@ -671,9 +653,6 @@ function widgetHandler:ValidateWidget(widget)
   if (widget.GetTooltip and not widget.IsAbove) then
     return "Widget has GetTooltip() but not IsAbove()"
   end
-  if (widget.TweakGetTooltip and not widget.TweakIsAbove) then
-    return "Widget has TweakGetTooltip() but not TweakIsAbove()"
-  end
   return nil
 end
 
@@ -701,6 +680,13 @@ end
 
 local function SafeWrapFunc(func, funcName)
   local protectGL = SAFEDRAW and string.sub(funcName, 1, 4) == 'Draw'
+  -- These high-frequency call-ins do not return values to the handler.
+  if not protectGL and (funcName == 'Update' or funcName == 'DrawScreen') then
+    return function(w, ...)
+      local ok, err = pcall(func, w, ...)
+      if not ok then finishCall(w, funcName, false, false, err) end
+    end
+  end
   return function(w, ...)
     if protectGL then glPushAttrib(GL.ALL_ATTRIB_BITS) end
     return finishCall(w, funcName, protectGL, pcall(func, w, ...))
@@ -1137,12 +1123,7 @@ end
 
 
 function widgetHandler:ConfigureLayout(command)
-  if (command == 'tweakgui') then
-    self.tweakKeys = {}
-    self.tweakMode = true
-    Spring.Log(section, LOG.INFO, "LuaUI TweakMode: ON")
-    return true
-  elseif (command == 'reconf') then
+  if (command == 'reconf') then
     self:SendConfigData()
     return true
   elseif (command == 'selector') then
@@ -1346,19 +1327,9 @@ end
 
 
 function widgetHandler:DrawScreen()
-  if (self.tweakMode) then
-    gl.Color(0, 0, 0, 0.5)
-    local sx, sy = self.xViewSize, self.yViewSize
-    gl.Shape(GL.QUADS, {
-      {v = {  0,  0 }}, {v = { sx,  0 }}, {v = { sx, sy }}, {v = {  0, sy }}
-    })
-    gl.Color(1, 1, 1)
-  end
-  for _,w in ripairs(self.DrawScreenList) do
-    w:DrawScreen()
-    if (self.tweakMode and w.TweakDrawScreen) then
-      w:TweakDrawScreen()
-    end
+  local list = self.DrawScreenList
+  for i = #list, 1, -1 do
+    list[i]:DrawScreen()
   end
   return
 end
@@ -1547,15 +1518,6 @@ end
 --
 
 function widgetHandler:KeyPress(key, mods, isRepeat, label, unicode)
-  if (self.tweakMode) then
-    self.tweakKeys[key] = true
-    local mo = self.mouseOwner
-    if (mo and mo.TweakKeyPress) then
-      mo:TweakKeyPress(key, mods, isRepeat, label, unicode)
-    end
-    return true
-  end
-
   if (self.actionHandler:KeyAction(true, key, mods, isRepeat)) then
     return true
   end
@@ -1570,17 +1532,6 @@ end
 
 
 function widgetHandler:KeyRelease(key, mods, label, unicode)
-  if (self.tweakMode and self.tweakKeys[key] ~= nil) then
-    local mo = self.mouseOwner
-    if (mo and mo.TweakKeyRelease) then
-      mo:TweakKeyRelease(key, mods, label, unicode)
-    elseif (key == escapeKey) then
-      Spring.Log(section, LOG.INFO, "LuaUI TweakMode: OFF")
-      self.tweakMode = false
-    end
-    return true
-  end
-
   if (self.actionHandler:KeyAction(false, key, mods, false)) then
     return true
   end
@@ -1594,10 +1545,6 @@ function widgetHandler:KeyRelease(key, mods, label, unicode)
 end
 
 function widgetHandler:TextInput(utf8, ...)
-  if (self.tweakMode) then
-    return true
-  end
-
   for _,w in ipairs(self.TextInputList) do
     if (w:TextInput(utf8, ...)) then
       return true
@@ -1613,17 +1560,9 @@ end
 
 -- local helper (not a real call-in)
 function widgetHandler:WidgetAt(x, y)
-  if (not self.tweakMode) then
-    for _,w in ipairs(self.IsAboveList) do
-      if (w:IsAbove(x, y)) then
-        return w
-      end
-    end
-  else
-    for _,w in ipairs(self.TweakIsAboveList) do
-      if (w:TweakIsAbove(x, y)) then
-        return w
-      end
+  for _,w in ipairs(self.IsAboveList) do
+    if (w:IsAbove(x, y)) then
+      return w
     end
   end
   return nil
@@ -1632,47 +1571,24 @@ end
 
 function widgetHandler:MousePress(x, y, button)
   local mo = self.mouseOwner
-  if (not self.tweakMode) then
-    if (mo) then
-      mo:MousePress(x, y, button)
-      return true  --  already have an active press
-    end
-    for _,w in ipairs(self.MousePressList) do
-      if (w:MousePress(x, y, button)) then
-        if (not mo) then
-          self.mouseOwner = w
-        end
-        return true
-      end
-    end
-    return false
-  else
-    if (mo) then
-      mo:TweakMousePress(x, y, button)
-      return true  --  already have an active press
-    end
-    for _,w in ipairs(self.TweakMousePressList) do
-      if (w:TweakMousePress(x, y, button)) then
-        self.mouseOwner = w
-        return true
-      end
-    end
-    return true  --  always grab the mouse
+  if (mo) then
+    mo:MousePress(x, y, button)
+    return true  --  already have an active press
   end
+  for _,w in ipairs(self.MousePressList) do
+    if (w:MousePress(x, y, button)) then
+      self.mouseOwner = w
+      return true
+    end
+  end
+  return false
 end
 
 
 function widgetHandler:MouseMove(x, y, dx, dy, button)
   local mo = self.mouseOwner
-  if (not self.tweakMode) then
-    if (mo and mo.MouseMove) then
-      return mo:MouseMove(x, y, dx, dy, button)
-    end
-  else
-    if (mo and mo.TweakMouseMove) then
-      mo:TweakMouseMove(x, y, dx, dy, button)
-    end
-    return true
+  if (mo and mo.MouseMove) then
+    return mo:MouseMove(x, y, dx, dy, button)
   end
 end
 
@@ -1684,36 +1600,20 @@ function widgetHandler:MouseRelease(x, y, button)
     self.mouseOwner = nil
   end
 
-  if (not self.tweakMode) then
-    if (mo and mo.MouseRelease) then
-      return mo:MouseRelease(x, y, button)
-    end
-    return -1
-  else
-    if (mo and mo.TweakMouseRelease) then
-      mo:TweakMouseRelease(x, y, button)
-    end
-    return -1
+  if (mo and mo.MouseRelease) then
+    return mo:MouseRelease(x, y, button)
   end
+  return -1
 end
 
 
 function widgetHandler:MouseWheel(up, value)
-  if (not self.tweakMode) then
-    for _,w in ipairs(self.MouseWheelList) do
-      if (w:MouseWheel(up, value)) then
-        return true
-      end
+  for _,w in ipairs(self.MouseWheelList) do
+    if (w:MouseWheel(up, value)) then
+      return true
     end
-    return false
-  else
-    for _,w in ipairs(self.TweakMouseWheelList) do
-      if (w:TweakMouseWheel(up, value)) then
-        return true
-      end
-    end
-    return false -- FIXME: always grab in tweakmode?
   end
+  return false
 end
 
 function widgetHandler:ControllerAdded(deviceIndex)
@@ -1825,35 +1725,20 @@ function widgetHandler:JoyButtonUp(button, state)
 end
 
 function widgetHandler:IsAbove(x, y)
-  if (self.tweakMode) then
-    return true
-  end
   return (widgetHandler:WidgetAt(x, y) ~= nil)
 end
 
 
 function widgetHandler:GetTooltip(x, y)
-  if (not self.tweakMode) then
-    for _,w in ipairs(self.GetTooltipList) do
-      if (w:IsAbove(x, y)) then
-        local tip = w:GetTooltip(x, y)
-        if ((type(tip) == 'string') and (#tip > 0)) then
-          return tip
-        end
+  for _,w in ipairs(self.GetTooltipList) do
+    if (w:IsAbove(x, y)) then
+      local tip = w:GetTooltip(x, y)
+      if ((type(tip) == 'string') and (#tip > 0)) then
+        return tip
       end
     end
-    return ""
-  else
-    for _,w in ipairs(self.TweakGetTooltipList) do
-      if (w:TweakIsAbove(x, y)) then
-        local tip = w:TweakGetTooltip(x, y) or ''
-        if ((type(tip) == 'string') and (#tip > 0)) then
-          return tip
-        end
-      end
-    end
-    return "Tweak Mode  --  hit ESCAPE to cancel"
   end
+  return ""
 end
 
 

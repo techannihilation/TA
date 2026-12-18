@@ -40,7 +40,7 @@ function widget:ViewResize()
   vsx,vsy = Spring.GetViewGeometry()
   screenX = (vsx*0.5) - (screenWidth/2)
   screenY = (vsy*0.5) + (screenHeight/2)
-  widgetScale = math.min(0.9*ui.Scale(vsx, vsy), vsx/1100, vsy/600)
+  widgetScale = ui.ReferenceScale(vsx, vsy) * 1.177
   if keybinds then gl.DeleteList(keybinds) end
   keybinds = nil
 end

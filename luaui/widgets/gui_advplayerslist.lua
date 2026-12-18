@@ -12,7 +12,7 @@
 function widget:GetInfo()
 	return {
 		name      = "AdvPlayersList",
-		desc      = "Playerlist. Use tweakmode (ctrl+F11) to customize.",
+		desc      = "Player list, resource sharing and team status.",
 		author    = "Marmoth. (spiced up by Floris)",
 		date      = "25 april 2015",
 		version   = "21.0",
@@ -34,7 +34,7 @@ end
 -- v11.4 (Bluestone): Mute people with ctrl+click on their name
 -- v12   (Floris): Restyled looks + added imageDirectory var + HD-ified rank and some other icons
 -- v13   (Floris): Added scale buttons. Added grey cpu/ping icons for spectators. Resized elements. Textured bg. Spec label click to unfold/fold. Added guishader. Lockcamera on doubleclick. Ping in ms/sec/min. Shows dot icon in front of tracked player. HD-ified lots of other icons. Speccing/dead player keep their color. Improved e/m share gui responsiveness. + removed the m_spec option
--- v14   (Floris): Added country flags + Added camera icons for locked camera + specs show bright when they are broadcasting new lockcamera positions + bugfixed lockcamera for specs. Added small gaps between in tweakui icons. Auto scales with resolution changes.
+-- v14   (Floris): Added country flags + Added camera icons for locked camera + specs show bright when they are broadcasting new lockcamera positions + bugfixed lockcamera for specs. Auto scales with resolution changes.
 -- v15   (Floris): Integrated LockCamers widget code
 -- v16	 (Floris): Added chips next to gambling-spectators for betting system
 -- v17	 (Floris): Added alliances display and button and /cputext option
@@ -48,7 +48,6 @@ end
 --------------------------------------------------------------------------------
 
 local customScale			= 1
-local customScaleStep		= 0.025
 local pointDuration    		= 40
 local cpuText				= false
 local drawAlliesLabel = false
@@ -129,34 +128,14 @@ local pics = {
 	pointPic        = imageDirectory.."point.dds",
 	lowPic          = imageDirectory.."low.dds",
 	arrowPic        = imageDirectory.."arrow.dds",
-	arrowdPic       = imageDirectory.."arrowd.png",
 	takePic         = imageDirectory.."take.dds",
-	crossPic        = imageDirectory.."cross.dds",
-	pointbPic       = imageDirectory.."pointb.png",
 	takebPic        = imageDirectory.."takeb.png",
-	seespecPic      = imageDirectory.."seespec.png",
-	indentPic       = imageDirectory.."indent.png",
 	cameraPic       = imageDirectory.."camera.dds",
-	countryPic      = imageDirectory.."country.dds",
 	readyTexture    = imageDirectory.."indicator.dds",
 	drawPic         = imageDirectory.."draw.dds",
 	allyPic         = imageDirectory.."ally.dds",
-	resourcesPic    = imageDirectory.."res.png",
-	resbarPic       = imageDirectory.."resbar.png",
-	resbarBgPic     = imageDirectory.."resbarBg.png",
-    barGlowCenterPic= imageDirectory.."barglow-center.dds",
-    barGlowEdgePic	= imageDirectory.."barglow-edge.dds",
-
-	cpuPingPic      = imageDirectory.."cpuping.dds",
 	specPic         = imageDirectory.."spec.png",
 	chatPic         = imageDirectory.."chat.dds",
-	sidePic         = imageDirectory.."side.dds",
-	sharePic        = imageDirectory.."share.dds",
-	namePic         = imageDirectory.."name.dds",
-	idPic           = imageDirectory.."id.dds",
-	tsPic           = imageDirectory.."ts.dds",
-	sizednPic       = imageDirectory.."sizedn.dds",
-	sizeupPic       = imageDirectory.."sizeup.dds",
 	
 	rank0      = imageDirectory.."ranks/rank0.dds",
 	rank1      = imageDirectory.."ranks/rank1.dds",
@@ -170,7 +149,6 @@ local pics = {
 }
 
 local sidePics        = {}  -- loaded in SetSidePics function
-local sidePicsWO      = {}  -- loaded in SetSidePics function
 local originalColourNames = {} -- loaded in SetOriginalColourNames, format is originalColourNames['name'] = colourString
 
 --------------------------------------------------------------------------------
@@ -232,7 +210,7 @@ local lastGpuMemData = {}
 -- Tooltip
 --------------------------------------------------------------------------------
 
-local tipText
+local tipText, tip = nil, {}
 
 --------------------------------------------------------------------------------
 -- Players counts and info
@@ -249,12 +227,15 @@ local playerSpecs = {}
 local playerReadyState = {}
 local numberOfSpecs = 0
 
---To determine faction at start
-local sideOneDefID = UnitDefNames.armcom.id
-local sideTwoDefID = UnitDefNames.corcom.id
-
-local teamSideOne = "arm"
-local teamSideTwo = "core"
+-- Use the same insignia as the faction picker. Resolve the commander
+-- and lobby side once, outside the roster drawing and update loops.
+local factionIcons = {}
+for _, side in ipairs(Spring.GetSideData()) do
+	local path = "LuaUI/Images/" .. side.sideName .. ".png"
+	local commander = UnitDefNames[side.startUnit]
+	factionIcons[side.sideName] = path
+	if commander then factionIcons[commander.id] = path end
+end
 
 --Name for absent/resigned players
 local absentName = " --- "
@@ -265,8 +246,6 @@ local gameStarted = false
 -- Button check variable
 --------------------------------------------------------------------------------
 
-local clickToMove                  = nil    -- click detection for moving the widget
-local moveStart                    = nil    -- position of the cursor before dragging the widget
 
 local shareDrag, unitClickTeam, unitClickTime
 local sliderTravel = 39
@@ -313,26 +292,7 @@ local specListShow = true
 --------------------------------------------------
 
 
-local modules = {}
-local modulesCount = 0
-local m_indent;   modulesCount = modulesCount + 1
-local m_rank;     modulesCount = modulesCount + 1
-local m_side;     modulesCount = modulesCount + 1
-local m_ID;       modulesCount = modulesCount + 1
-local m_name;     modulesCount = modulesCount + 1
-local m_share;    modulesCount = modulesCount + 1
-local m_chat;     modulesCount = modulesCount + 1
-local m_cpuping;  modulesCount = modulesCount + 1
-local m_diplo;    modulesCount = modulesCount + 1
-local m_sizedn;   modulesCount = modulesCount + 1
-local m_sizeup;   modulesCount = modulesCount + 1
-
--- these are not considered as normal module since they dont take any place and wont affect other's position
--- (they have no module.width and are not part of modules)
-local m_point;    modulesCount = modulesCount + 1  
-local m_take;     modulesCount = modulesCount + 1
-local m_seespec;  modulesCount = modulesCount + 1
-
+local m_indent, m_rank, m_side, m_ID, m_name, m_share, m_chat, m_cpuping
 local position = 1
 m_indent = {
 	name	  = "indent",
@@ -343,8 +303,6 @@ m_indent = {
 	width     = 2,
 	position  = position,
 	posX      = 0,
-	pic       = pics["indentPic"],
-	noPic     = true,
 }
 position = position + 1
 
@@ -353,10 +311,9 @@ m_ID = {
 	spec      = true,
 	play      = true,
 	active    = false,
-	width     = 17,
+	width     = 14,
 	position  = position,
 	posX      = 0,
-	pic       = pics["idPic"],
 }
 position = position + 1
 
@@ -366,10 +323,9 @@ m_rank = {
 	play      = true, --display for players?
 	active    = true, --display? (overrides above)
 	default   = false, --display by default?
-	width     = 28,
+	width     = 16,
 	position  = position,
 	posX      = 0,
-	pic       = pics["rank6"],
 }
 position = position + 1
 
@@ -379,10 +335,9 @@ m_country = {
 	play      = true,
 	active    = true,
 	default   = true,
-	width     = 28,
+	width     = 16,
 	position  = position,
 	posX      = 0,
-	pic       = pics["countryPic"],
 }
 position = position + 1
 
@@ -391,10 +346,9 @@ m_side = {
 	spec      = true,
 	play      = true,
 	active    = false,
-	width     = 28,
+	width     = 18,
 	position  = position,
 	posX      = 0,
-	pic       = pics["sidePic"],
 }
 position = position + 1
 
@@ -403,10 +357,9 @@ m_skill = {
 	spec      = true,
 	play      = true,
 	active    = true,
-	width     = 18,
+	width     = 16,
 	position  = position,
 	posX      = 0,
-	pic       = pics["tsPic"],		
 }
 position = position + 1
 
@@ -415,13 +368,9 @@ m_name = {
 	spec      = true,
 	play      = true,
 	active    = true,
-	alwaysActive = true,
 	width     = 10,
 	position  = position,
 	posX      = 0,
-	pic       = pics["namePic"],
-	noPic     = true,
-	picGap    = 7,
 }
 position = position + 1
 
@@ -430,10 +379,9 @@ m_cpuping = {
 	spec      = true,
 	play      = true,
 	active    = true,
-	width     = 24,
+	width     = 31,
 	position  = position,
 	posX      = 0,
-	pic       = pics["cpuPingPic"],
 }
 position = position + 1
 
@@ -442,11 +390,9 @@ m_resources = {
 	spec      = true,
 	play      = true,
 	active    = true,
-	width     = 28,
+	width     = 24,
 	position  = position,
 	posX      = 0,
-	pic       = pics["resourcesPic"],
-	picGap    = 7,
 }
 position = position + 1
 
@@ -458,7 +404,6 @@ m_share = {
 	width     = 50,
 	position  = position,
 	posX      = 0,
-	pic       = pics["sharePic"],
 }
 position = position + 1
 
@@ -470,7 +415,6 @@ m_chat = {
 	width     = 18,
 	position  = position,
 	posX      = 0,
-	pic       = pics["chatPic"],
 }
 position = position + 1
 
@@ -484,42 +428,12 @@ m_alliance = {
 	width     = 16,
 	position  = position,
 	posX      = 0,
-	pic       = pics["allyPic"],
-	noPic     = false,
 }
 if not drawAllyButton then
 	m_alliance.width = 0
 end
 
-position = position + 1
-
-m_sizedn = {
-	name	  = "sizedn", 
-	spec      = true,
-	play      = true,
-	active    = true,
-	alwaysActive = true,
-	width     = 0,
-	position  = position,
-	posX      = 0,
-	pic       = pics["sizednPic"],
-}
-position = position + 1
-
-m_sizeup = {
-	name	  = "sizeup", 
-	spec      = true,
-	play      = true,
-	active    = true,
-	alwaysActive = true,
-	width     = 0,
-	position  = position,
-	posX      = 0,
-	pic       = pics["sizeupPic"],
-}
-position = position + 1
-
-modules = {
+local modules = {
 	m_indent,
 	m_rank,
 	m_country,
@@ -532,26 +446,21 @@ modules = {
 	m_alliance,
 	m_share,
 	m_chat,
-	m_sizedn,
-	m_sizeup,
 }
 
-m_point = {
+local m_point = {
 	active = true,
 	defaut = true,			-- defaults dont seem to be accesible on widget data load
-	pic = pics["pointbPic"],
 }
 
-m_take = {
+local m_take = {
 	active = true,
 	default = true,
-	pic = pics["takePic"],
 }
 
-m_seespec = {
+local m_seespec = {
 	active = true,
 	default = true,
-	pic = pics["seespecPic"],
 }
 
 
@@ -562,88 +471,90 @@ local teamsizeVersusText = ""
 --  Geometry
 ---------------------------------------------------------------------------------------------------
 
-function SetModulesPositionX()
-	m_name.width = SetMaxPlayerNameWidth()
-	table.sort(modules, function(v1,v2)
-		return v1.position < v2.position
-	end)
-	pos = 1
-	for _,module in ipairs(modules) do
-		module.posX = pos
-		if module.active == true then
-			if mySpecStatus == true then
-				if module.spec == true then
-					pos = pos + module.width
-				end
+-- Reserve space for the unit counter on the local team's rows only.
+-- Measure visible players (including AIs) when the roster changes, never per frame.
+local countWidth, statSize = 42, 12
+local function showUnitCount(data)
+	return gameStarted and not mySpecStatus and data.team == myTeamID
+end
+
+table.sort(modules, function(a, b) return a.position < b.position end)
+
+local function SetModulesPositionX()
+	local nameWidth = 56
+	local hasCountry, hasRank, hasSkill = false, false, false
+	for _, id in ipairs(drawList) do
+		local data = player[id]
+		if data then
+			if data.spec then
+				nameWidth = math.max(nameWidth, ui.Width(data.name, 11) + 8)
 			else
-				if module.play == true then
-					pos = pos + module.width	
-				end
+				hasCountry = hasCountry or (data.country and data.country ~= "" and data.country ~= "??")
+				hasRank = hasRank or (data.rank and data.rank >= 0 and data.rank <= 7)
+				hasSkill = hasSkill or (data.skill and data.skill ~= "")
+				local extra = showUnitCount(data) and countWidth + 4 or 0
+				if not gameStarted and not m_side.active then extra = extra + 16 end
+				nameWidth = math.max(nameWidth, ui.Width(data.name, 15) + 8 + extra)
 			end
 		end
-	
-		widgetWidth = pos + 1
-		if widgetWidth < 20 then
-			widgetWidth = 20
-		end
-		
-		if widgetWidth + widgetPosX > vsx then
-		    widgetPosX = vsx - (widgetWidth * widgetScale) - widgetRelRight
-		end
-		if widgetRight - widgetWidth < 0 then
-			widgetRight = widgetWidth
-		end
-		if expandLeft == true then
-		    widgetPosX = vsx - (widgetWidth * widgetScale) - widgetRelRight
-		else
-			widgetRight = widgetPosX + widgetWidth  
-		end
 	end
+
+	-- Keep the user's column preferences, but collapse missing lobby data.
+	m_country.visible = m_country.active and hasCountry
+	m_rank.visible = m_rank.active and hasRank
+	m_skill.visible = m_skill.active and hasSkill
+	m_indent.width = mySpecStatus and 9 or 2
+	local width = 2
+	for _, module in ipairs(modules) do
+		local enabled = module.active and ((mySpecStatus and module.spec) or (not mySpecStatus and module.play))
+		if module == m_country or module == m_rank or module == m_skill then enabled = module.visible end
+		module.span = enabled and module.width or 0
+		if module ~= m_name then width = width + module.span end
+	end
+	-- Keep room for the status strip even when optional columns are disabled.
+	-- Fit unusually long names in DrawName.
+	local minimum = mySpecStatus and 160 or 208
+	m_name.width = math.max(minimum - width, math.min(146, math.ceil(nameWidth)))
+	m_name.span = m_name.width
+	widgetWidth = width + m_name.width
+	local x = 1
+	for _, module in ipairs(modules) do
+		module.posX = x
+		x = x + module.span
+	end
+	if expandLeft then widgetPosX = vsx - widgetWidth * widgetScale - widgetRelRight end
 end
 
-function SetMaxPlayerNameWidth()
-	-- determines the maximal player name width (in order to set the width of the widget)
-	local t = Spring_GetPlayerList()
-	local maxWidth = 128
-	local name = ""
-	local nextWidth = 0
-	for _,wplayer in ipairs(t) do
-		name,_,spec = Spring_GetPlayerInfo(wplayer)
-		local charSize
-		if spec then charSize = 11 else charSize = 14 end
-		nextWidth = ui.Width(name, charSize) + (spec and 24 or 91)
-		if nextWidth > maxWidth then
-			maxWidth = nextWidth
-		end
-	end
-  return maxWidth
-end
+local function ClampWidgetToView()
+	local margin = backgroundMargin * widgetScale
+	local scaledWidth = widgetWidth * widgetScale
+	local scaledHeight = widgetHeight * widgetScale
 
-function GetNumberOfSpecs()
-	local pList = Spring_GetPlayerList()
-	local count = 0
-	local name = ""
-	for _,playerID in ipairs(pList) do
-		_,active,spec = Spring_GetPlayerInfo(playerID)
-		if spec and active then count = count + 1 end
+	if scaledWidth > vsx - (margin * 2) then
+		widgetPosX = margin
+	elseif widgetPosX + scaledWidth > vsx - margin then
+		widgetPosX = vsx - scaledWidth - margin
+		expandLeft = true
+	elseif widgetPosX < margin then
+		widgetPosX = margin
+		expandLeft = false
 	end
-	return count
-end
 
-function GeometryChange()
-	--check if disappeared off the edge of screen
-	widgetRight = widgetWidth + widgetPosX
-	if widgetRight > vsx-(backgroundMargin * widgetScale) then
-		widgetRight = vsx - (backgroundMargin * widgetScale)
-		widgetPosX = vsx - ((widgetWidth + backgroundMargin) * widgetScale) - widgetRelRight
+	if scaledHeight > vsy - (margin * 2) then
+		widgetPosY = margin
+	elseif widgetPosY + scaledHeight > vsy - margin then
+		widgetPosY = vsy - scaledHeight - margin
+		expandDown = true
+	elseif widgetPosY < margin then
+		widgetPosY = margin
+		expandDown = false
 	end
-	if widgetPosX + widgetWidth/2 > vsx/2 then
-		right = true
-	else
-		right = false
-	end
-end
 
+	widgetTop = widgetPosY + scaledHeight
+	widgetRight = widgetPosX + widgetWidth
+	widgetRelRight = vsx - (widgetPosX + scaledWidth)
+	right = widgetPosX + (scaledWidth / 2) > vsx / 2
+end
 
 local function UpdateAlliances()
 	playerList = Spring_GetPlayerList()
@@ -810,8 +721,7 @@ function widget:Initialize()
         gameStarted = true 
  	end 
 
-	GeometryChange()	
-	SetModulesPositionX() 
+	updateWidgetScale()
 	SetSidePics() 
 	InitializePlayers()
 	SortList()
@@ -895,6 +805,7 @@ end
 
 function widget:Shutdown()
 	ui.Release(roster)
+	ui.Release(tip)
 	if (WG['guishader_api'] ~= nil) then
 		WG['guishader_api'].RemoveRect('advplayerlist')
 	end
@@ -916,39 +827,24 @@ function widget:Shutdown()
 end
 
 
-function SetSidePics() 
-	--record readyStates
-	playerList = Spring.GetPlayerList()
-	for _,playerID in pairs (playerList) do
-		playerReadyState[playerID] = Spring.GetGameRulesParam("player_" .. tostring(playerID) .. "_readyState")
+function SetSidePics()
+	for _, playerID in ipairs(Spring_GetPlayerList()) do
+		playerReadyState[playerID] = Spring.GetGameRulesParam("player_" .. playerID .. "_readyState")
 	end
 
-	--set factions, from TeamRulesParam when possible and from initial info if not
-	teamList = Spring_GetTeamList()
-	for _, team in ipairs(teamList) do
-		local teamSide
-		if Spring_GetTeamRulesParam(team, 'startUnit') then
-			local startunit = Spring_GetTeamRulesParam(team, 'startUnit')
-			if startunit == sideOneDefID then 
-				teamSide = teamSideOne
-			end
-			if startunit == sideTwoDefID then
-				teamSide = teamSideTwo
-			end
-		else
-			_,_,_,_,teamSide = Spring_GetTeamInfo(team)
+	for _, team in ipairs(Spring_GetTeamList()) do
+		local start = Spring_GetTeamRulesParam(team, "startUnit")
+		local icon = factionIcons[start]
+		if not icon then
+			local _, _, _, _, side = Spring_GetTeamInfo(team, false)
+			icon = side and factionIcons[side:lower()] or imageDirectory.."default.png"
 		end
-	
-		if teamSide then
-			sidePics[team] = imageDirectory..teamSide.."_default.png"
-			sidePicsWO[team] = imageDirectory..teamSide.."wo_default.png"
-		else
-			sidePics[team] = imageDirectory.."default.png"
-			sidePicsWO[team] = imageDirectory.."defaultwo.png"
+		if sidePics[team] ~= icon then
+			gl.TextureInfo(icon)
+			sidePics[team] = icon
 		end
 	end
 end
-
 
 function InitializePlayers()
 	myPlayerID = Spring_GetLocalPlayerID()
@@ -1033,8 +929,6 @@ function GetSkill(playerID)
 				tskill = priv .. "\255"..string.char(195)..string.char(195)..string.char(195) .. tskill --should never happen
 			end
 		end
-	else
-		tskill = "\255"..string.char(160)..string.char(160)..string.char(160) .. "?"
 	end
 	return tskill
 end
@@ -1277,25 +1171,10 @@ function SortList()
 		vOffset = SortSpecs(vOffset) 
 	--end
 	
-	-- set the widget height according to space needed to show team
 	widgetHeight = vOffset + 3
-	
-	
-	-- move the widget if list is too long
-	if widgetHeight + widgetPosY > vsy then
-		widgetPosY = vsy - widgetHeight
-	end
-	
-	if widgetTop - widgetHeight < 0 then
-		--widgetTop = widgetHeight
-	end
-	
-	-- set the widget Y position or the top of the widget according to expand direction
-	if expandDown == true then
-		widgetPosY = widgetTop - widgetHeight
-	else
-		widgetTop = widgetPosY + widgetHeight
-	end
+	if expandDown then widgetPosY = widgetTop - widgetHeight * widgetScale end
+	SetModulesPositionX()
+	ClampWidgetToView()
 	backgroundDirty = true
 	mainListDirty = true
 	
@@ -1331,7 +1210,7 @@ function SortAllyTeams(vOffset)
 	for allyTeamID = 0, allyTeamsCount-1 do
 		if allyTeamID ~= myAllyTeamID then
 			if firstenemy == true then
-                vOffset = vOffset + 13
+                vOffset = vOffset + 5
 				
 				vOffset = vOffset + labelOffset - 3
 				AddDrawEntry(vOffset, -3) -- "Enemies" label
@@ -1426,14 +1305,16 @@ function SortSpecs(vOffset)
 	-- Adds specs to the draw list
 	local playersList = Spring_GetPlayerList(-1,true)
 	local noSpec = true
+	numberOfSpecs = 0
 	for _,playerID in ipairs(playersList) do
-		_,active,spec = Spring_GetPlayerInfo(playerID)
+		local _,active,spec = Spring_GetPlayerInfo(playerID)
 		if spec and active then
+			numberOfSpecs = numberOfSpecs + 1
 			if player[playerID].name ~= nil then
 				
 				-- add "Specs" label if first spec
 				if noSpec == true then
-					vOffset = vOffset + 13
+					vOffset = vOffset + 5
 					vOffset = vOffset + labelOffset - 2
 					AddDrawEntry(vOffset, -5)
 					noSpec = false
@@ -1454,7 +1335,7 @@ function SortSpecs(vOffset)
 	
 	-- add "Specs" label
 	if specJoinedOnce and noSpec then
-		vOffset = vOffset + 13
+		vOffset = vOffset + 5
 		vOffset = vOffset + labelOffset - 2
 		AddDrawEntry(vOffset, -5)
 		vOffset = vOffset + 4
@@ -1469,50 +1350,87 @@ end
 --  Draw control
 ---------------------------------------------------------------------------------------------------
 
-local drawTipText
+-- Hover checks only need the row under the pointer. Neither the tooltip
+-- nor the sharing slider should invalidate the texture for the entire team.
+local function updateTip(mouseX, mouseY)
+	tipText = nil
+	local offset = widgetHeight - (mouseY - widgetPosY) / widgetScale
+	for i, id in ipairs(drawList) do
+		local dy = drawListOffset[i] - offset
+		if id >= 0 and dy >= 0 and dy <= 16 then
+			local data = player[id]
+			local ally = data.allyteam == myAllyTeamID
+			if not data.spec then
+				if drawList[i - 1] == -1 and not mySpecStatus then
+					if ally and m_take.active and data.totake and data.team ~= myTeamID then TakeTip(mouseX) end
+					if ally and m_share.active and not data.dead then ShareTip(mouseX, data.team) end
+					if drawAllyButton and not data.dead then AllyTip(mouseX, id) end
+				end
+				if m_resources.active and (mySpecStatus or ally) and aliveAllyTeams[data.allyteam]
+					and data.energyStorage and data.energyStorage > 0 then
+					ResourcesTip(mouseX, data.energy, data.energyStorage, data.energyIncome,
+						data.metal, data.metalStorage, data.metalIncome)
+				end
+			end
+			if m_cpuping.active and data.cpuLvl then
+				PingCpuTip(mouseX, data.ping, data.cpu, lastFpsData[id], lastGpuMemData[id], lastSystemData[id], data.name)
+			end
+			if m_point.active and data.pointTime and (ally or mySpecStatus) then PointTip(mouseX) end
+			return
+		end
+	end
+end
 
-
-local function drawRoster()
+local function pushRosterTransform()
 	gl.PushMatrix()
 	gl.Translate(widgetPosX, widgetPosY, 0)
 	gl.Scale(widgetScale, widgetScale, 1)
 	gl.Translate(-widgetPosX, -widgetPosY, 0)
+end
+
+local function drawRoster()
+	pushRosterTransform()
 	gl_CallList(Background)
 	gl_CallList(MainList)
-	if shareDrag then DrawShareSlider() end
 	gl.PopMatrix()
 end
 
 function widget:DrawScreen()
 	if Spring_IsGUIHidden() then return end
 
-	local mouseX, mouseY = Spring_GetMouseState()
-	-- Include the take/point icons outside the rows. Rebuild a tooltip on
-	-- entry, movement or exit, even with a paused simulation.
-	local hovering = mouseX >= widgetPosX - 57 * widgetScale
-		and mouseX <= widgetPosX + (widgetWidth + 57) * widgetScale
-		and mouseY >= widgetPosY - 16 * widgetScale
-		and mouseY <= widgetPosY + widgetHeight * widgetScale
-	if not Background then CreateBackground() end
-	local moved = mouseX ~= roster.mouseX or mouseY ~= roster.mouseY
-	if not MainList or (not shareDrag and moved and (hovering or drawTipText)) then
+	-- Multiple live layout changes between frames need only one redraw.
+	-- Keep resource and alliance queries on the normal Update cadence.
+	if backgroundDirty or not Background or roster.header ~= WG.displayinfo then
+		CreateBackground()
 		CreateMainList()
-	end
-
-	-- Tooltips can extend beyond the roster and sliders follow the pointer.
-	if hovering or drawTipText or shareDrag then
-		return drawRoster()
+		backgroundDirty, mainListDirty = false, false
 	end
 	if roster.dirty then
 		-- Include the blinking takeover arrows and map point indicators.
-		local x = math.floor(widgetPosX - 60 * widgetScale)
+		local x = math.floor(widgetPosX - (right and 60 or backgroundMargin) * widgetScale)
 		local y = math.floor(widgetPosY - 20 * widgetScale)
-		local right = math.ceil(widgetPosX + (widgetWidth + 60) * widgetScale)
+		local edge = math.ceil(widgetPosX + (widgetWidth + (right and backgroundMargin or 60)) * widgetScale)
 		local top = math.ceil(widgetPosY + (widgetHeight + 20) * widgetScale)
-		ui.Cache(roster, drawRoster, x, y, right - x, top - y)
+		ui.Cache(roster, drawRoster, x, y, edge - x, top - y)
 		roster.dirty = false
+		roster.mouseX = nil
 	end
 	ui.DrawCached(roster)
+	if shareDrag then
+		pushRosterTransform()
+		DrawShareSlider()
+		gl.PopMatrix()
+		return
+	end
+	local x, y = Spring_GetMouseState()
+	if x >= widgetPosX - 57 * widgetScale and x <= widgetPosX + (widgetWidth + 57) * widgetScale
+		and y >= widgetPosY and y <= widgetPosY + widgetHeight * widgetScale then
+		if x ~= roster.mouseX or y ~= roster.mouseY then
+			updateTip(x, y)
+			roster.mouseX, roster.mouseY = x, y
+		end
+		if tipText then DrawTip(x, y) end
+	end
 end
 
 function CreateLists()
@@ -1633,8 +1551,9 @@ function CreateBackground()
 		WG['guishader_api'].InsertRect(left,bottom,right,top,'advplayerlist')
 	end
 	
+	roster.header = WG.displayinfo
 	Background = gl_CreateList(function()
-		ui.Panel(BLcornerX, BLcornerY, TRcornerX, TRcornerY)
+		ui.Panel(BLcornerX, BLcornerY, TRcornerX, TRcornerY, roster.header and "top")
 	end)
 end
 
@@ -1670,22 +1589,14 @@ function CheckTime()
 end
 
 
-function CreateMainList(tip)
+function CreateMainList()
 	roster.dirty = true
-	
-	--Spring.Echo("List Updated")
-	
-	numberOfSpecs = GetNumberOfSpecs()
-		
-	local mouseX,mouseY = Spring_GetMouseState()
-	roster.mouseX, roster.mouseY = mouseX, mouseY
 	local leader
 	
 	if MainList then
 		gl_DeleteList(MainList)
 	end
 	MainList = gl_CreateList(function()
-		drawTipText, tipText = nil, nil
 		for i, drawObject in ipairs(drawList) do
 			if drawObject == -5 then
 				specsLabelOffset = drawListOffset[i]
@@ -1693,68 +1604,47 @@ function CreateMainList(tip)
 				if numberOfSpecs == 0 or (specListShow and numberOfSpecs < 10) then 
 					specAmount = ""
 				end
-				DrawLabel(" Spectators  "..specAmount, drawListOffset[i], specListShow)
+				DrawLabel("Spectators  "..specAmount, drawListOffset[i], specListShow)
 				if Spring.GetGameFrame() <= 0 then
 					if specListShow then
-						DrawLabelTip("(click to hide specs)", drawListOffset[i], 95)
+						DrawLabelTip("(click to hide specs)", drawListOffset[i])
 					else
-						DrawLabelTip("(click to show specs)", drawListOffset[i], 95)
+						DrawLabelTip("(click to show specs)", drawListOffset[i])
 					end
 				end
 			elseif drawObject == -4 then
 				DrawSeparator(drawListOffset[i])
 			elseif drawObject == -3 then
-				DrawLabel(" Enemies", drawListOffset[i], true)
+				DrawLabel("Enemies", drawListOffset[i], true)
 			elseif drawObject == -2 then
-				DrawLabel(" Allies", drawListOffset[i], true)
+				DrawLabel("Allies", drawListOffset[i], true)
 				if Spring.GetGameFrame() <= 0 then
-					DrawLabelTip("(dbl-click playername to track)", drawListOffset[i], 46)
+					DrawLabelTip("(dbl-click playername to track)", drawListOffset[i])
 				end
 			elseif drawObject == -1 then
 				leader = true
 			else
-				DrawPlayer(drawObject, leader, drawListOffset[i], mouseX, mouseY)
+				DrawPlayer(drawObject, leader, drawListOffset[i])
 				leader = false
 			end
-			
-			-- draw player tooltip later so they will be on top of players drawn below
-			if tipText ~= nil then 
-				drawTipText = tipText
-			end
-			
-		end
-		if drawTipText and not shareDrag then
-			tipText = drawTipText
-			DrawTip(mouseX, mouseY)
 		end
 	end)
-	
 end
 
 function DrawLabel(text, vOffset, drawSeparator)
-	if widgetWidth < 67 then
-		text = string.sub(text, 0, 1)
-	end
-	gl_Color(0,0,0,0.2)
-	gl_Text(text, widgetPosX - 1, widgetPosY + widgetHeight -vOffset+6.6, 12, "")
-	gl_Text(text, widgetPosX + 1, widgetPosY + widgetHeight -vOffset+6.6, 12, "")
-	gl_Color(0.9,0.9,0.9,0.75)
-	gl_Text(text, widgetPosX, widgetPosY + widgetHeight -vOffset+7.5, 12, "n")
-	
-	if drawSeparator then
-		--DrawSeparator(vOffset)
+	local y = widgetPosY + widgetHeight - vOffset + 11
+	gl_Color(ui.muted)
+	gl_Text(text, widgetPosX + 1, y, 12, "v")
+	if drawSeparator and gameStarted then
+		gl_Color(1, 1, 1, 0.13)
+		gl_Rect(widgetPosX + ui.Width(text, 12) + 7, y, widgetPosX + widgetWidth - 1, y + 1 / widgetScale)
 	end
 end
 
-function DrawLabelTip(text, vOffset, xOffset)
-	if widgetWidth < 67 then
-		text = string.sub(text, 0, 1)
-	end
-	gl_Color(0,0,0,0.08)
-	gl_Text(text, widgetPosX + xOffset - 1, widgetPosY + widgetHeight -vOffset+6.8, 10, "")
-	gl_Text(text, widgetPosX + xOffset + 1, widgetPosY + widgetHeight -vOffset+6.8, 10, "")
-	gl_Color(0.9,0.9,0.9,0.35)
-	gl_Text(text, widgetPosX + xOffset, widgetPosY + widgetHeight -vOffset+7.5, 10, "n")
+function DrawLabelTip(text, vOffset)
+	local y = widgetPosY + widgetHeight - vOffset + 11
+	gl_Color(0.9, 0.9, 0.9, 0.55)
+	gl_Text(text, widgetPosX + widgetWidth - 1, y, 10, "rv")
 end
 
 function DrawSeparator(vOffset)
@@ -1777,21 +1667,18 @@ function RecvPlayerBetList(newPlayerBetList)
 	playerBetList = newPlayerBetList or {}
 end
 
-function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
-	tipY                 = nil
+function DrawPlayer(playerID, leader, vOffset)
 	local rank           = player[playerID].rank
 	local skill	         = player[playerID].skill
 	local name           = player[playerID].name
 	local team           = player[playerID].team
 	local allyteam       = player[playerID].allyteam
-	local side           = player[playerID].side
 	local red            = player[playerID].red
 	local green          = player[playerID].green
 	local blue           = player[playerID].blue
 	local dark           = player[playerID].dark
 	local pingLvl        = player[playerID].pingLvl
 	local cpuLvl         = player[playerID].cpuLvl
-	local ping           = player[playerID].ping
 	local cpu            = player[playerID].cpu
 	local country        = player[playerID].country
 	local spec           = player[playerID].spec
@@ -1799,10 +1686,8 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 	local needm          = player[playerID].needm
 	local neede          = player[playerID].neede
 	local dead           = player[playerID].dead
-	local ai	           = player[playerID].ai
 	local alliances      = player[playerID].alliances
 	local posY           = widgetPosY + widgetHeight - vOffset
-	local tipPosY        = widgetPosY + ((widgetHeight - vOffset)*widgetScale)
 	
 	local alpha = 0.44-- alpha used to show inactivity for specs
 	
@@ -1832,11 +1717,7 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 	--else
 	--	alpha = 0.44
 	--end
-	
-	
-	if mouseY >= tipPosY and mouseY <= tipPosY + (16*widgetScale) then tipY = true end
-	
-	
+
 	if (lockPlayerID ~= nil and lockPlayerID == playerID) then -- active
 		DrawCamera(posY, true)
 	end
@@ -1851,16 +1732,11 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 					if m_take.active == true then
 						if totake == true and team ~= myTeamID then
 							DrawTakeSignal(posY)
-							if tipY == true then TakeTip(mouseX) end
 						end
 					end
 					if m_share.active == true and dead ~= true then
 						DrawShareButtons(posY, needm, neede)
-						if tipY == true then ShareTip(mouseX, team) end
 					end
-				end
-				if drawAllyButton and dead ~= true then 
-					if tipY == true then AllyTip(mouseX, playerID) end
 				end
 			else
 				if m_indent.active == true and Spring_GetMyTeamID() == team then
@@ -1871,21 +1747,19 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 			if m_ID.active == true then
 				DrawID(team, posY, dark, dead)
 			end
-			if m_skill.active == true then
+			if m_skill.visible and skill and skill ~= "" then
 				DrawSkill(skill, posY, dark, name)
 			end
 		end
 		gl_Color(red,green,blue,1)
-		if m_rank.active == true then
+		if m_rank.visible then
 			DrawRank(rank, posY)
 		end
-		if m_country.active == true and country ~= "" then
+		if m_country.visible and country ~= "" then
 			DrawCountry(country, posY)
 		end
-		--gl_Color(red,green,blue,1)
-		gl_Color(1,1,1,0.45)
-		if name ~= absentName and m_side.active == true then
-			DrawSidePic(team, playerID, posY, leader, dark, ai)
+		if name ~= absentName and m_side.active then
+			DrawSidePic(team, playerID, posY, leader)
 		end
 		gl_Color(red,green,blue,1)
 		if m_name.active == true then
@@ -1899,13 +1773,10 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 			if mySpecStatus or myAllyTeamID == allyteam then
 				local e = player[playerID].energy
 				local es = player[playerID].energyStorage
-				local ei = player[playerID].energyIncome
 				local m = player[playerID].metal
 				local ms = player[playerID].metalStorage
-				local mi = player[playerID].metalIncome
 				if es and es > 0 then
 					DrawResources(e, es, m, ms, posY, dead)
-					if tipY == true then ResourcesTip(mouseX, e, es, ei, m, ms, mi) end
 				end
 			end
 		end
@@ -1928,8 +1799,7 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 	
 	if m_cpuping.active == true then
 		if cpuLvl ~= nil then                              -- draws CPU usage and ping icons (except AI and ghost teams)
-			DrawPingCpu(pingLvl,cpuLvl,posY,spec,1,cpu,lastFpsData[playerID])
-			if tipY == true then PingCpuTip(mouseX, ping, cpu, lastFpsData[playerID], lastGpuMemData[playerID], lastSystemData[playerID], name) end
+			DrawPingCpu(pingLvl,cpuLvl,posY,spec,cpu,lastFpsData[playerID])
 		end
 	end
 	
@@ -1948,7 +1818,6 @@ function DrawPlayer(playerID, leader, vOffset, mouseX, mouseY)
 					--if blink == true then
 						DrawPoint(posY, player[playerID].pointTime-now)
 					--end
-					if tipY == true then PointTip(mouseX) end
 				end
 			end
 		end
@@ -2004,59 +1873,19 @@ function DrawChatButton(posY)
 end
 
 function DrawResources(energy, energyStorage, metal, metalStorage, posY, dead)
-	local paddingLeft = 2
-	local paddingRight = 2
-	local barWidth = m_resources.width - paddingLeft - paddingRight
-	local metalWidth = metalStorage and metalStorage > 0 and barWidth * math.min(1, metal / metalStorage) or 0
-	local energyWidth = energyStorage and energyStorage > 0 and barWidth * math.min(1, energy / energyStorage) or 0
-	local y1Offset = 7
-	local y2Offset = 5
-	if dead then
-		y1Offset = 7.4
-		y2Offset = 6
-	end
-	gl_Color(1,1,1,0.14)
-	gl_Texture(pics["resbarBgPic"])
-	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + barWidth, posY + y2Offset)
-	gl_Color(1,1,1,1)
-	gl_Texture(pics["resbarPic"])
-	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + metalWidth, posY + y2Offset)
-
-    if metalWidth > 0.8 then
-        local glowsize = 12
-        gl_Color(1,1,1.2,0.033)
-        gl_Texture(pics["barGlowCenterPic"])
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + metalWidth, posY + y2Offset-glowsize)
-
-        gl_Texture(pics["barGlowEdgePic"])
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft-(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft, posY + y2Offset-glowsize)
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft + metalWidth+(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + metalWidth, posY + y2Offset-glowsize)
-    end
-
-	if not dead then
-		y1Offset = 11
-		y2Offset = 9
-	else
-		y1Offset = 10
-		y2Offset = 8.6
-	end
-    gl_Color(1,1,0,0.14)
-	gl_Texture(pics["resbarBgPic"])
-	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + barWidth, posY + y2Offset)
-	gl_Color(1,1,0,1)
-	gl_Texture(pics["resbarPic"])
-	DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset, m_resources.posX + widgetPosX + paddingLeft + energyWidth, posY + y2Offset)
-
-    if energyWidth > 0.8 then
-        local glowsize = 12
-        gl_Color(1,1,0.2,0.033)
-        gl_Texture(pics["barGlowCenterPic"])
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft, posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + energyWidth, posY + y2Offset-glowsize)
-
-        gl_Texture(pics["barGlowEdgePic"])
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft-(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft, posY + y2Offset-glowsize)
-        DrawRect(m_resources.posX + widgetPosX + paddingLeft + energyWidth+(glowsize*1.8), posY + y1Offset+glowsize, m_resources.posX + widgetPosX + paddingLeft + energyWidth, posY + y2Offset-glowsize)
-    end
+	local x = m_resources.posX + widgetPosX + 2
+	local width = m_resources.width - 4
+	local metalWidth = metalStorage and metalStorage > 0 and width * math.min(1, metal / metalStorage) or 0
+	local energyWidth = energyStorage and energyStorage > 0 and width * math.min(1, energy / energyStorage) or 0
+	local thickness = dead and 1.5 or 2.5
+	gl_Texture(false)
+	gl_Color(1, 1, 1, 0.17)
+	gl_Rect(x, posY + 4, x + width, posY + 4 + thickness)
+	gl_Rect(x, posY + 9, x + width, posY + 9 + thickness)
+	gl_Color(0.88, 0.91, 0.92, 1)
+	gl_Rect(x, posY + 4, x + metalWidth, posY + 4 + thickness)
+	gl_Color(1, 0.87, 0.32, 1)
+	gl_Rect(x, posY + 9, x + energyWidth, posY + 9 + thickness)
 end
 
 function DrawChips(playerID, posY)
@@ -2068,28 +1897,15 @@ function DrawChips(playerID, posY)
 	DrawRect(xPos+4, posY+3.5, xPos-2.5, posY + 10)
 end
 
-function DrawSidePic(team, playerID, posY, leader, dark, ai)
+function DrawSidePic(team, playerID, posY, leader)
+	local x = m_side.posX + widgetPosX + 1
 	if gameStarted then
-		if leader == true then
-			gl_Texture(sidePics[team])                       -- sets side image (for leaders)
-		else
-			gl_Texture(pics["notFirstPic"])                          -- sets image for not leader of team players
-		end
-		DrawRect(m_side.posX + widgetPosX  + 2, posY+1, m_side.posX + widgetPosX  + 16, posY + 15) -- draws side image
-		--[[if dark == true then	-- draws outline if player color is dark
-			gl_Color(1,1,1)
-			if leader == true then
-				gl_Texture(sidePicsWO[team])
-			else
-				gl_Texture(notFirstPicWO)
-			end
-			DrawRect(m_side.posX + widgetPosX + 2, posY+1,m_side.posX + widgetPosX + 16, posY + 15)
-			gl_Texture(false)
-		end
-		]]--
+		gl_Color(1, 1, 1, 0.86)
+		gl_Texture(leader and sidePics[team] or pics.notFirstPic)
+		DrawRect(x, posY, x + 16, posY + 16)
 		gl_Texture(false)
 	else
-		DrawState(playerID, m_side.posX + widgetPosX, posY)
+		DrawState(playerID, x, posY)
 	end
 end
 
@@ -2119,7 +1935,8 @@ end
 function DrawRankImage(rankImage, posY)
 	gl_Color(1,1,1)
 	gl_Texture(rankImage)
-	DrawRect(m_rank.posX + widgetPosX + 3, posY+1, m_rank.posX + widgetPosX + 17, posY + 15)
+	DrawRect(m_rank.posX + widgetPosX + 1, posY+1, m_rank.posX + widgetPosX + 15, posY + 15)
+	gl_Texture(false)
 end
 
 
@@ -2153,7 +1970,8 @@ function DrawCountry(country, posY)
 	if country ~= nil and country ~= "??" then
 		gl_Texture(flagsDirectory..string.upper(country)..".dds")
 		gl_Color(1,1,1)
-		DrawRect(m_country.posX + widgetPosX + 3, posY+1, m_country.posX + widgetPosX + 17, posY + 15)
+		DrawRect(m_country.posX + widgetPosX + 1, posY+1, m_country.posX + widgetPosX + 15, posY + 15)
+		gl_Texture(false)
 	end
 end
 
@@ -2228,164 +2046,89 @@ function DrawAlliances(alliances, posY)		-- still a problem is that teams with t
 end
 
 function DrawName(name, team, posY, dark, playerID)
-    local willSub = ""
-    if not gameStarted then 
-        if playerID>=64 then
-            willSub = (Spring.GetGameRulesParam("Player" .. (playerID-64) .. "willSub")==1) and " (sub)" or "" --pID-64 because apl uses dummy playerIDs for absent players
-        else
-            willSub = (Spring.GetGameRulesParam("Player" .. (playerID) .. "willSub")==1) and " (sub)" or "" 
-        end
-    end
-    local nameText = name .. willSub  
-    
-    local nameColourR,nameColourG,nameColourB,nameColourA = Spring_GetTeamColor(team)
-    local xPadding = -10
-    
-    -- includes readystate icon if factions arent shown
-	if not gameStarted and not m_side.active then
-		xPadding = 16
-		DrawState(playerID, m_name.posX + widgetPosX, posY)
-	end
-	local x = m_name.posX + widgetPosX + xPadding
-	gl_Color(nameColourR, nameColourG, nameColourB, 1)
-	gl_Rect(x, posY + 4, x + 7, posY + 11)
-	gl_Color(0.18 + nameColourR * 0.82, 0.18 + nameColourG * 0.82, 0.18 + nameColourB * 0.82, 1)
 	local data = player[playerID]
-	local showCount = gameStarted and team == myTeamID and not mySpecStatus and data.unitCount and data.unitLimit
-	local nameWidth = m_name.width - (showCount and 80 or 20)
-	gl_Text(nameText, x + 11, posY + 8, math.min(15, nameWidth / math.max(ui.Width(nameText, 1), 1)), "v")
-	if showCount then
-		gl_Color(data.unitCount >= data.unitLimit * 0.95 and ui.red or ui.muted)
-		local units = data.unitCount .. " / " .. data.unitLimit
-		gl_Text(units, x + m_name.width - 6, posY + 8, math.min(13, 61 / ui.Width(units, 1)), "rv")
+	local x = m_name.posX + widgetPosX
+	local edge = x + m_name.width - 4
+	if not gameStarted then
+		local id = playerID >= 64 and playerID - 64 or playerID
+		if Spring.GetGameRulesParam("Player" .. id .. "willSub") == 1 then name = name .. " (sub)" end
+		if not m_side.active then
+			DrawState(playerID, x, posY)
+			x = x + 16
+		end
 	end
+
+	gl_Texture(false)
+	if showUnitCount(data) and data.unitCount and data.unitLimit then
+		local units = data.unitCount .. "/" .. data.unitLimit
+		local size = math.min(statSize, countWidth / math.max(ui.Width(units, 1), 1))
+		gl_Color(data.unitCount >= data.unitLimit * 0.95 and ui.red or ui.muted)
+		gl_Text(units, edge, posY + 8, size, "rv")
+		edge = edge - countWidth - 4
+	end
+	local r, g, b = Spring_GetTeamColor(team)
+	local mix = math.max(0.18, 0.52 - 0.4 * (r * 0.3 + g * 0.59 + b * 0.11))
+	gl_Color(r + (1 - r) * mix, g + (1 - g) * mix, b + (1 - b) * mix, 1)
+	local size = math.min(15, (edge - x - 4) / math.max(ui.Width(name, 1), 1))
+	gl_Text(name, x + 4, posY + 8, size, "v")
 	gl_Color(1,1,1,1)
 end
 
-
 function DrawSmallName(name, team, posY, dark, playerID, alpha)
-	if team ~= nil then
-		if originalColourNames[playerID] then
-			name = originalColourNames[playerID] .. name
-		end
-		local textindent = 4
-		local explayerindent = -3
-		if m_indent.active or m_rank.active or m_side.active or m_ID.active then
-			textindent = 0
-		end
-		local nameColourR,nameColourG,nameColourB,nameColourA = 1,1,1,1
-
-		if playerSpecs[playerID] ~= nil then
-			nameColourR,nameColourG,nameColourB,nameColourA = Spring_GetTeamColor(team)
-			if (nameColourR + nameColourG*1.2 + nameColourB*0.4) < 0.8 then
-				gl_Text(colourNames(team) .. name, m_name.posX + textindent + explayerindent + widgetPosX + 3, posY + 4, 11, "o")
-			else
-				gl_Color(0,0,0,0.3)
-				gl_Text(name, m_name.posX + textindent + explayerindent + widgetPosX + 2, posY + 3.2, 11, "n") -- draws name
-				gl_Text(name, m_name.posX + textindent + explayerindent + widgetPosX + 4, posY + 3.2, 11, "n") -- draws name
-				gl_Color(nameColourR,nameColourG,nameColourB,0.78)
-				gl_Text(name, m_name.posX + textindent + explayerindent + widgetPosX + 3, posY + 4, 11, "n")
-			end
-		else
-			gl_Color(0,0,0,0.3)
-			gl_Text(name, m_name.posX + textindent + widgetPosX + 2.2, posY + 3.3, 10, "n")
-			gl_Text(name, m_name.posX + textindent + widgetPosX + 3.8, posY + 3.3, 10, "n")
-			gl_Color(1,1,1,alpha)
-			gl_Text(name, m_name.posX + textindent + widgetPosX + 3, posY + 4, 10, "n")
-		end
-		gl_Color(1,1,1)
+	if team == nil then return end
+	local size = math.min(11, (m_name.width - 8) / math.max(ui.Width(name, 1), 1))
+	if originalColourNames[playerID] then name = originalColourNames[playerID] .. name end
+	if playerSpecs[playerID] then
+		local r, g, b = Spring_GetTeamColor(team)
+		gl_Color(0.18 + r * 0.82, 0.18 + g * 0.82, 0.18 + b * 0.82, 0.85)
+	else
+		gl_Color(1, 1, 1, math.min(1, alpha + 0.2))
 	end
+	gl_Text(name, m_name.posX + widgetPosX + 1, posY + 7, size, "v")
+	gl_Color(1, 1, 1, 1)
 end
 
 function DrawID(playerID, posY, dark, dead)
-	local spacer = ""
-	if playerID < 10 then
-		spacer = " "
-	end
-	local fontSize = 11
-	local deadspace = 0
-	if dead then
-		fontSize = 8
-		deadspace = 1.5
-		gl_Color(0,0,0,0.4)
-	else
-		gl_Color(0,0,0,0.6)
-	end
-	--gl_Text(colourNames(playerID) .. " ".. playerID .. "", m_ID.posX + widgetPosX+4.5, posY + 5, 11, "o")
-	gl_Text(spacer .. playerID .. "", m_ID.posX + deadspace + widgetPosX+4.5, posY + 4.1, fontSize, "n")
-	if dead then
-		gl_Color(1,1,1,0.33)
-	else
-		gl_Color(1,1,1,0.5)
-	end
-	gl_Text(spacer .. playerID .. "", m_ID.posX + deadspace + widgetPosX+4.5, posY + 5, fontSize, "n")
-	gl_Color(1,1,1)
+	gl_Color(1, 1, 1, dead and 0.4 or 0.64)
+	gl_Text(playerID, m_ID.posX + widgetPosX + m_ID.width / 2, posY + 8, dead and 8 or 11, "cv")
+	gl_Color(1, 1, 1, 1)
 end
 
-function DrawSkill(skill, posY, dark)
-	gl_Text(skill, m_skill.posX + widgetPosX + m_skill.width - 12, posY + 5.3, 9.5, "or")
-	gl_Color(1,1,1)
+function DrawSkill(skill, posY)
+	gl_Text(skill, m_skill.posX + widgetPosX + m_skill.width / 2, posY + 8, 9.5, "cv")
+	gl_Color(1, 1, 1, 1)
 end
 
-function DrawPingCpu(pingLvl, cpuLvl, posY, spec, alpha, cpu, fps)
-	gl_Texture(pics["pingPic"])
+function DrawPingCpu(pingLvl, cpuLvl, posY, spec, cpu, fps)
+	local x = widgetPosX + m_cpuping.posX
+	local split = x + m_cpuping.width - 12
+	gl_Texture(pics.pingPic)
 	if spec then
-		local grayvalue = 0.3 + (pingLvl / 15)
-		gl_Color(grayvalue,grayvalue,grayvalue,(0.2*pingLvl))
-		DrawRect(m_cpuping.posX + widgetPosX  + 12, posY+1, m_cpuping.posX + widgetPosX  + 21, posY + 14)
+		local gray = 0.3 + pingLvl / 15
+		gl_Color(gray, gray, gray, 0.2 * pingLvl)
+		DrawRect(split, posY + 1, split + 9, posY + 14)
 	else
-		gl_Color(pingCpuColors[pingLvl].r,pingCpuColors[pingLvl].g,pingCpuColors[pingLvl].b)
-		DrawRect(m_cpuping.posX + widgetPosX  + 12, posY+1, m_cpuping.posX + widgetPosX  + 24, posY + 15)
+		local color = pingCpuColors[pingLvl]
+		gl_Color(color.r, color.g, color.b)
+		DrawRect(split, posY + 1, split + 12, posY + 15)
 	end
-	
-	grayvalue = 0.7 + (cpu/135)
-	
-	if cpuText ~= nil and cpuText then
-		if type(cpu) == "number" then
-			if cpu > 99 then
-				cpu = 99
-			end
-			if spec then
-				gl_Color(0,0,0,0.1+(grayvalue*0.4))
-				gl_Text(cpu, m_cpuping.posX + widgetPosX+11, posY + 4.3, 9, "r")
-				gl_Color(grayvalue,grayvalue,grayvalue,0.66*alpha*grayvalue)
-				gl_Text(cpu, m_cpuping.posX + widgetPosX+11, posY + 5.3, 9, "r")
-			else
-				gl_Color(0,0,0,0.12+(grayvalue*0.44))
-				gl_Text(cpu, m_cpuping.posX + widgetPosX+11, posY + 4.3, 9.5, "r")
-				gl_Color(grayvalue,grayvalue,grayvalue,0.8*alpha*grayvalue)
-				gl_Text(cpu, m_cpuping.posX + widgetPosX+11, posY + 5.3, 9.5, "r")
-			end
-			gl_Color(1,1,1)
-		end
+
+	if cpuText or fps then
+		gl_Texture(false)
+		local label = tostring(cpuText and math.min(99, cpu) or fps)
+		local size = math.min(spec and 11 or statSize, (split - x - 1) / math.max(ui.Width(label, 1), 1))
+		gl_Color(0.85, 0.85, 0.85, spec and 0.7 or 1)
+		gl_Text(label, split - 1, posY + (spec and 7 or 8), size, "rv")
 	else
-	
-		if fps ~= nil then
-			-- if fps > 999 then
-			-- 	fps = 999
-			-- end
-			grayvalue = 0.85
-			if spec then
-				gl_Color(0,0,0,0.1+(grayvalue*0.4))
-				gl_Text(fps, m_cpuping.posX + widgetPosX+11, posY + 4.3, 10, "r")
-				gl_Color(grayvalue,grayvalue,grayvalue,0.77*alpha*grayvalue)
-				gl_Text(fps, m_cpuping.posX + widgetPosX+11, posY + 5.3, 10, "r")
-			else
-				gl_Color(0,0,0,0.12+(grayvalue*0.44))
-				gl_Text(fps, m_cpuping.posX + widgetPosX+11, posY + 4.3, 11, "r")
-				gl_Color(grayvalue,grayvalue,grayvalue,alpha*grayvalue)
-				gl_Text(fps, m_cpuping.posX + widgetPosX+11, posY + 5.3, 11, "r")
-			end
-			gl_Color(1,1,1)
+		gl_Texture(pics.cpuPic)
+		if spec then
+			local gray = 0.7 + cpu / 135
+			gl_Color(gray, gray, gray, 0.1 + 0.14 * cpuLvl)
+			DrawRect(x + 2, posY + 1, x + 13, posY + 14)
 		else
-			gl_Texture(pics["cpuPic"])
-			if spec then
-				gl_Color(grayvalue,grayvalue,grayvalue,0.1+(0.14*cpuLvl))
-				DrawRect(m_cpuping.posX + widgetPosX + 2 , posY+1, m_cpuping.posX + widgetPosX  + 13, posY + 14)
-			else
-				gl_Color(pingCpuColors[cpuLvl].r,pingCpuColors[cpuLvl].g,pingCpuColors[cpuLvl].b)
-				DrawRect(m_cpuping.posX + widgetPosX  + 1, posY+1, m_cpuping.posX + widgetPosX  + 14, posY + 15)
-			end
+			local color = pingCpuColors[cpuLvl]
+			gl_Color(color.r, color.g, color.b)
+			DrawRect(x + 1, posY + 1, x + 14, posY + 15)
 		end
 	end
 end
@@ -2416,7 +2159,7 @@ function TakeTip(mouseX)
 			tipText = "Click to take abandoned units"
 		end
 	else
-		local leftPosX = widgetPosX + widgetWidth
+		local leftPosX = widgetPosX + widgetWidth * widgetScale
 		if mouseX >= leftPosX + 1 * widgetScale  and  mouseX <= leftPosX + 57 * widgetScale then
 			tipText = "Click to take abandoned units"
 		end		
@@ -2478,7 +2221,8 @@ end
 
 
 function PingCpuTip(mouseX, pingLvl, cpuLvl, fps, gpumem, system, name)
-	if mouseX >= widgetPosX + (m_cpuping.posX + 13) * widgetScale and mouseX <=  widgetPosX + (m_cpuping.posX + 23) * widgetScale  then
+	local dx = (mouseX - widgetPosX) / widgetScale - m_cpuping.posX
+	if dx >= m_cpuping.width - 12 and dx < m_cpuping.width then
 		if pingLvl < 2000 then
 			pingLvl = pingLvl.." ms"
 		elseif pingLvl >= 2000 and pingLvl < 60000 then
@@ -2487,7 +2231,7 @@ function PingCpuTip(mouseX, pingLvl, cpuLvl, fps, gpumem, system, name)
 			pingLvl = round(pingLvl/60000,0).." min"
 		end
 		tipText = "Ping: "..pingLvl
-	elseif mouseX >= widgetPosX -10 + (m_cpuping.posX  + 1) * widgetScale and mouseX <=  widgetPosX + (m_cpuping.posX + 11) * widgetScale then	
+	elseif dx >= 0 and dx < m_cpuping.width - 12 then
 		tipText = "Cpu: "..cpuLvl.."%"
 		if fps ~= nil then 
 			tipText = "FPS: "..fps.."    "..tipText
@@ -2496,7 +2240,7 @@ function PingCpuTip(mouseX, pingLvl, cpuLvl, fps, gpumem, system, name)
 			tipText = tipText.."    Gpu mem: "..gpumem.."%"
 		end
 		if system ~= nil then 
-			tipText = "\255\000\000\000"..name.."\n\255\233\180\180"..tipText.."\n\255\240\240\240"..system
+			tipText = "\255\255\255\255"..name.."\n\255\233\180\180"..tipText.."\n\255\240\240\240"..system
 		end
 	end
 end
@@ -2507,7 +2251,7 @@ function PointTip(mouseX)
 			tipText = "Click to reach the last point set by the player"
 		end
 	else
-		local leftPosX = widgetPosX + widgetWidth
+		local leftPosX = widgetPosX + widgetWidth * widgetScale
 		if mouseX >= leftPosX + 1 * widgetScale  and  mouseX <= leftPosX + 28 * widgetScale then
 			tipText = "Click to reach the last point set by the player"
 		end		
@@ -2515,80 +2259,35 @@ function PointTip(mouseX)
 end
 
 
-function stringToLines(str)
-  local t = {}
-  local function helper(line) table.insert(t, line) return "" end
-  helper((str:gsub("(.-)\r?\n", helper)))
-  return t
-end
-
-	
+-- Cache each tip in local coordinates so it follows the mouse without
+-- rebuilding either display list when the pointer stays on the same field.
 function DrawTip(mouseX, mouseY)
-	
-	local scaleDiffX = -((widgetPosX*widgetScale)-widgetPosX)/widgetScale
-	local scaleDiffY = -((widgetPosY*widgetScale)-widgetPosY)/widgetScale
-	local scaleReset = 1 / widgetScale
-	gl.Translate(-scaleDiffX,-scaleDiffY,0)
-	gl.Scale(scaleReset,scaleReset,0)
-	
-	text = tipText --this is needed because we're inside a gllist
-	if text ~= nil then
-		local fontSize = 14*widgetScale
-		local tw = ui.Width(text, fontSize) + (20*widgetScale)
-		local _, lines = string.gsub(text, "\n", "")
-		lines = lines + 1
-		
-		local lineHeight = fontSize + (fontSize/4.5)
-		local th = lineHeight * lines + (fontSize*0.75)
-
-		local oldWidgetScale = widgetScale
-		widgetScale = 1
-
-		local bottomY = mouseY-(th-(26*oldWidgetScale))
-		local ycorrection = 0
-		if bottomY < 0 then ycorrection = (15*widgetScale)-bottomY end
-		
-		local padding = -1.8*oldWidgetScale
-
-		local xoffset = -15*oldWidgetScale
-		if right then
-			gl_Color(0.8,0.8,0.8,0.75)
-			RectRound(mouseX-tw+padding+xoffset, bottomY+ycorrection+padding, mouseX+xoffset-padding, (mouseY+(26*oldWidgetScale)+ycorrection)-padding, 4.5*oldWidgetScale)
-
-			padding = 0*oldWidgetScale
-			gl_Color(0,0,0,0.28)
-			RectRound(mouseX-tw+padding+xoffset, bottomY+ycorrection+padding, mouseX+xoffset-padding, (mouseY+(26*oldWidgetScale)+ycorrection)-padding, 3.5*oldWidgetScale)
-		else
-			xoffset = 22*oldWidgetScale
-			gl_Color(0.8,0.8,0.8,0.75)
-			RectRound(mouseX+padding+xoffset, bottomY+ycorrection+padding, mouseX+tw+xoffset-padding, (mouseY+(26*oldWidgetScale)+ycorrection)-padding, 4.5*oldWidgetScale)
-
-			padding = 0*oldWidgetScale
-			gl_Color(0,0,0,0.28)
-			RectRound(mouseX+padding+xoffset, bottomY+ycorrection+padding, mouseX+tw+xoffset+padding, (mouseY+(26*oldWidgetScale)+ycorrection)-padding, 3.5*oldWidgetScale)
+	if tip.label ~= tipText or tip.scale ~= widgetScale then
+		ui.Release(tip)
+		tip.label, tip.scale = tipText, widgetScale
+		local size = 14 * widgetScale
+		local pad, step = 7 * widgetScale, 17 * widgetScale
+		local lines, width = {}, 0
+		for line in tipText:gmatch("[^\r\n]+") do
+			lines[#lines + 1] = line
+			width = math.max(width, ui.Width(line, size))
 		end
-		widgetScale = oldWidgetScale
-	
-		-- draw text
-		local textLines = stringToLines(text)
-		th = 0
-		gl.BeginText()
-		for i, line in ipairs(textLines) do
-
-			if right then
-				gl_Text('\255\244\244\244'..line, mouseX+xoffset+(8*widgetScale)-tw, mouseY+(8*widgetScale)+ycorrection+th, fontSize, "o")
-			else
-				gl_Text('\255\244\244\244'..line, mouseX+xoffset+(8*widgetScale), mouseY+(8*widgetScale)+ycorrection+th, fontSize, "o")
+		tip.w, tip.h = width + pad * 2, pad * 2 + step * #lines
+		tip.list = gl_CreateList(function()
+			ui.Panel(0, 0, tip.w, tip.h)
+			gl_Color(ui.text)
+			for i, line in ipairs(lines) do
+				gl_Text(line, pad, tip.h - pad - (i - 0.5) * step, size, "v")
 			end
-			th = th - lineHeight
-		end
-		gl.EndText()
+			gl_Color(1, 1, 1, 1)
+		end)
 	end
-	tipText = nil
-
-	gl.Color(1,1,1,1)
-	gl.Scale(widgetScale,widgetScale,0)
-	gl.Translate(scaleDiffX,scaleDiffY,0)
+	local x = right and mouseX - tip.w - 15 * widgetScale or mouseX + 22 * widgetScale
+	local y = mouseY + 26 * widgetScale - tip.h
+	gl.PushMatrix()
+	gl.Translate(math.max(0, math.min(vsx - tip.w, x)), math.max(0, math.min(vsy - tip.h, y)), 0)
+	gl_CallList(tip.list)
+	gl.PopMatrix()
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -2605,7 +2304,7 @@ local function updateShare(drag, y)
 	-- Keep the displayed amount when releasing without further movement.
 	if position ~= drag.position then
 		drag.position = position
-		drag.amount = math.floor(available * position / sliderTravel)
+		drag.amount = math.floor(available * position / sliderTravel + 1e-8)
 	end
 	if drag.team ~= myTeamID then
 		-- Match game_prevent_excessive_share.lua without changing synced rules.
@@ -2622,7 +2321,6 @@ local function startShare(target, kind, y)
 		sender = myTeamID, team = target.team, target = target, kind = kind,
 		origin = y, position = 0, amount = 0,
 	}
-	if drawTipText then CreateMainList() end
 end
 
 function DrawShareSlider()
@@ -2709,7 +2407,6 @@ function widget:MousePress(x,y,button) --super ugly code here
 		posY = widgetPosY + widgetHeight - specsLabelOffset
 		if numberOfSpecs > 0 and IsOnRect(x, y, widgetPosX + 2, posY+2, widgetPosX + widgetWidth - 2, posY+20) then
 			specListShow = not specListShow
-			SetModulesPositionX() --why?
 			SortList()
 			CreateLists()
 			return true 
@@ -2923,12 +2620,6 @@ function Spec(teamID)
 	SortList()
 end
 
-
----------------------------------------------------------------------------------------------------
---  Tweak mode
----------------------------------------------------------------------------------------------------
-
-
 function IsOnRect(x, y, BLcornerX, BLcornerY,TRcornerX,TRcornerY)
 	
 	-- calc scale offset
@@ -2941,188 +2632,6 @@ function IsOnRect(x, y, BLcornerX, BLcornerY,TRcornerX,TRcornerY)
 	return x >= BLcornerX and x <= TRcornerX
 	                      and y >= BLcornerY
 	                      and y <= TRcornerY
-end
-
-local function DrawGreyRect()
-	gl_Color(0.2,0.2,0.2,0.25)
-	gl_Rect(widgetPosX, widgetPosY, widgetPosX + widgetWidth, widgetPosY + widgetHeight)
-	gl_Color(1,1,1,1)
-end
-
-local function DrawTweakButton(module,  localLeft, localOffset, localBottom)
-	gl_Texture(module.pic)
-	DrawRect(localLeft + localOffset, localBottom + 11, localLeft + localOffset + 16, localBottom + 27)
-	if module.active ~= true and module.alwaysActive == nil then
-		gl_Texture(pics["crossPic"])
-		DrawRect(localLeft + localOffset, localBottom + 11, localLeft + localOffset + 16, localBottom + 27)
-	end
-end
-
-local function DrawTweakButtons()
-	
-	local minSize = (modulesCount-1) * 16 + 2
-	local localLeft     = widgetPosX
-	local localBottom   = widgetPosY + widgetHeight - 28
-	local localOffset   = 1 --see func above, these track how far right we've got TODO: pass values
-	
-	gl_Color(0,0,0,0.5)
-	RectRound(localLeft-3, localBottom + 8, localLeft + widgetWidth+3, localBottom + 30, 5, true)
-	
-	gl_Color(1,1,1,1)
-	--if localLeft + minSize > vsx then localLeft = vsx - minSize end 
-	if localBottom < 0 then localBottom = 0 end
-	
-	for n,module in pairs(modules) do
-		if module.noPic == nil or module.noPic == false then
-			if mySpecStatus == false or mySpecStatus == true and module.spec then
-				DrawTweakButton(module, localLeft, localOffset, localBottom)
-				localOffset = localOffset + 16
-			end
-		end
-		if module.picGap ~= nil then
-			if mySpecStatus == false or mySpecStatus == true and module.spec then
-				localOffset = localOffset + module.picGap
-			end
-		end
-	end
-	
-end
-
-local function DrawArrows()
-	gl_Color(1,1,1,0.4)
-	gl_Texture(pics["arrowdPic"])
-	if expandDown == true then
-		DrawRect(widgetPosX, widgetPosY - 15, widgetRight, widgetPosY - 1)
-	else
-		DrawRect(widgetPosX, widgetTop + 15, widgetRight, widgetTop + 1)
-	end
-		gl_Texture(pics["arrowPic"])
-	if expandLeft == true then
-		DrawRect(widgetPosX - 1, widgetPosY, widgetPosX - 15, widgetTop)
-	else
-		DrawRect(widgetRight + 1, widgetPosY, widgetRight + 15, widgetTop)
-	end
-	gl_Color(1,1,1,1)
-	gl_Texture(false)
-end
-
-function widget:TweakDrawScreen()
-	
-	local scaleDiffX = -((widgetPosX*widgetScale)-widgetPosX)/widgetScale
-	local scaleDiffY = -((widgetPosY*widgetScale)-widgetPosY)/widgetScale
-	gl.Scale(widgetScale,widgetScale,0)
-	gl.Translate(scaleDiffX,scaleDiffY,0)
-	
-	--DrawGreyRect()
-	DrawTweakButtons()
-	--DrawArrows()
-
-	CreateMainList()
-	CreateBackground()
-	
-	local scaleReset = 1 / widgetScale
-	gl.Translate(-scaleDiffX,-scaleDiffY,0)
-	gl.Scale(scaleReset,scaleReset,0)
-end
-
-function checkButton(module, x, y, localLeft, localOffset, localBottom)
-	if IsOnRect(x, y, localLeft + localOffset, localBottom + 11, localLeft + localOffset + 16, localBottom + 27) then
-		if module.alwaysActive == nil then
-			module.active = not module.active
-			SetModulesPositionX() --why?
-			SortList()
-			-- adjust because of widget scaling
-			local widthDiff =  (module.width * widgetScale) - module.width
-			if module.active then
-				widgetRight = widgetRight - widthDiff
-			else
-				widgetRight = widgetRight + widthDiff
-			end
-		else
-			if module.name == "sizedn" then
-				customScaleDown()
-			elseif module.name == "sizeup" then
-				customScaleUp()
-			end
-		end
-		CreateLists()
-		return true
-	else
-		return false
-	end
-end
-
-function widget:TweakMousePress(x,y,button)
-	if button == 1 then
-		local localLeft = widgetPosX
-		local localBottom = widgetPosY + widgetHeight - 28
-		local localOffset = 1 
-		if localBottom < 0 then localBottom = 0 end
-		--if localLeft + 181 > vsx then localLeft = vsx - 181 end
-		
-		for _,module in pairs(modules) do
-			if module.noPic == nil or module.noPic == false then
-				if mySpecStatus == false or mySpecStatus == true and module.spec then
-					if checkButton(module,x,y,localLeft,localOffset,localBottom) then return true end
-					localOffset = localOffset + 16
-				end
-			end
-			if module.picGap ~= nil then
-				if mySpecStatus == false or mySpecStatus == true and module.spec then
-					localOffset = localOffset + module.picGap
-				end
-			end
-		end
-	elseif button == 2 or button == 3 then
-		if IsOnRect(x, y, widgetPosX, widgetPosY, widgetPosX + widgetWidth, widgetPosY + widgetHeight) then
-			clickToMove = true
-			return true
-		end
-		
-	end
-end
-
-
-function widget:TweakMouseMove(x,y,dx,dy,button)
-	if clickToMove ~= nil then
-		if moveStartX == nil then                                                      -- move widget on y axis
-			moveStartX = x - widgetPosX
-		end
-		if moveStartY == nil then                                                      -- move widget on y axis
-			moveStartY = y - widgetPosY
-		end
-		widgetPosX = widgetPosX + dx
-		widgetPosY = widgetPosY + dy
-				
-		if widgetPosY <= (backgroundMargin*widgetScale) then
-			widgetPosY = (backgroundMargin*widgetScale)
-			expandDown = false --expandDown=false only if we are right on the bottom of the screen
-		end
-		if widgetPosY + (widgetHeight * widgetScale) >= vsy -(backgroundMargin*widgetScale) then
-			widgetPosY = vsy - (widgetHeight * widgetScale) -(backgroundMargin*widgetScale)
-			expandDown = true
-		end
-		if widgetPosX <= (backgroundMargin*widgetScale) then --expandLeft=false only when we are precisely on the left edge of the screen
-			widgetPosX = (backgroundMargin*widgetScale)
-			expandLeft = false
-		end
-		if widgetPosX + (widgetWidth * widgetScale) >= vsx-(backgroundMargin*widgetScale) then
-			widgetPosX = vsx - (widgetWidth * widgetScale) - (backgroundMargin*widgetScale)
-			expandLeft = true
-		end
-		widgetTop   = widgetPosY + widgetHeight
-		widgetRight = widgetPosX + widgetWidth
-		widgetRelRight = vsx - (widgetPosX + (widgetWidth*widgetScale))
-		if widgetPosX + widgetWidth/2 > vsx/2 then
-			right = true
-		else
-			right = false
-		end
-	end
-end
-
-function widget:TweakMouseRelease(x,y,button)
-	clickToMove = nil                                              -- ends the share slider process
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -3141,6 +2650,7 @@ function widget:GetConfigData(data)      -- save
 		local settings = {
 			--view
 			customScale        = customScale,
+			widgetScale        = widgetScale,
 			vsx                = vsx,
 			vsy                = vsy,
 			widgetRelRight	   = widgetRelRight, 
@@ -3195,31 +2705,22 @@ function widget:SetConfigData(data)      -- load
 		expandDown   = data.expandDown
 		expandLeft   = data.expandLeft
 		specListShow = data.specListShow
-		local oldvsx = data.vsx
-		local oldvsy = data.vsy
-		if oldvsx == nil then
-			oldvsx = vsx
-			oldvsy = vsy		
-		end
-		local dx     = vsx - oldvsx
-		local dy     = vsy - oldvsy
-		if expandDown == true then
-			widgetTop  = data.widgetTop + dy
-			if widgetTop > vsy then
-				widgetTop = vsy
-			end
+		-- Old saves stored the inside edge including a scaled margin.
+		-- Dock near-edge positions again, leaving manually moved panels alone.
+		local previousHeight = data.vsy or vsy
+		local snap = data.widgetScale and backgroundMargin * data.widgetScale + 0.5
+			or 1.6 * backgroundMargin * math.max(1, previousHeight / 576 * 0.7 * customScale)
+		if expandDown then
+			local offset = previousHeight - data.widgetTop
+			widgetTop = vsy - (offset <= snap and 0 or offset)
 		else
-			widgetPosY = data.widgetPosY
+			widgetPosY = data.widgetPosY <= snap and 0 or data.widgetPosY
 		end
-		if expandLeft == true then
-			widgetRelRight = data.widgetRelRight or 0
-			widgetRight = vsx - (widgetWidth * (widgetScale-1)) - widgetRelRight --align right of widget to right of screen
-			widgetPosX = widgetRight - (widgetWidth*widgetScale)
-			if widgetRight > vsx then
-				widgetRight = vsx
-			end
+		if expandLeft then
+			local offset = data.widgetRelRight or 0
+			widgetRelRight = offset <= snap and 0 or offset
 		else
-			widgetPosX  = data.widgetPosX --align left of widget to left of screen
+			widgetPosX = data.widgetPosX <= snap and 0 or data.widgetPosX
 		end
 	end
 	if data.lockPlayerID ~= nil and Spring.GetGameFrame()>0 then
@@ -3276,8 +2777,6 @@ function widget:SetConfigData(data)      -- load
 			end
 		end
 	end
-	
-	SetModulesPositionX()
 	
 	if data.lastSystemData ~= nil and data.gameFrame ~= nil and data.gameFrame <= Spring.GetGameFrame() and data.gameFrame > Spring.GetGameFrame()-300 then
 		lastSystemData = data.lastSystemData
@@ -3377,7 +2876,6 @@ function CheckPlayersChange()
 
 	if sorting == true then    -- sorts the list again if change needs it
 		SortList()
-		SetModulesPositionX()    -- change the X size if needed (change of widest name)
 	end
 
 end
@@ -3534,81 +3032,31 @@ function updateWidgetScale()
 	if customScale < 0.6 then
 		customScale = 0.6
 	end
-	widgetScale = math.max(0.7, ui.Scale(vsx, vsy) * 0.7) * customScale
-end
-
-local function ClampWidgetToView()
-	local margin = backgroundMargin * widgetScale
-	local scaledWidth = widgetWidth * widgetScale
-	local scaledHeight = widgetHeight * widgetScale
-
-	if scaledWidth > vsx - (margin * 2) then
-		widgetPosX = margin
-	elseif widgetPosX + scaledWidth > vsx - margin then
-		widgetPosX = vsx - scaledWidth - margin
-		expandLeft = true
-	elseif widgetPosX < margin then
-		widgetPosX = margin
-		expandLeft = false
-	end
-
-	if scaledHeight > vsy - (margin * 2) then
-		widgetPosY = margin
-	elseif widgetPosY + scaledHeight > vsy - margin then
-		widgetPosY = vsy - scaledHeight - margin
-		expandDown = true
-	elseif widgetPosY < margin then
-		widgetPosY = margin
-		expandDown = false
-	end
-
-	widgetTop = widgetPosY + widgetHeight
-	widgetRight = widgetPosX + widgetWidth
-	widgetRelRight = vsx - (widgetPosX + scaledWidth)
-	right = widgetPosX + (widgetWidth / 2) > vsx / 2
-end
-
-function customScaleUp()
-	widgetPosX		= widgetPosX - (widgetWidth*customScaleStep)
-	widgetRight		= widgetPosX + widgetWidth  
-	customScale		= customScale + customScaleStep
-	updateWidgetScale()
-end
-
-function customScaleDown()
-	widgetPosX		= widgetPosX + (widgetWidth*customScaleStep)
-	widgetRight		= widgetPosX + widgetWidth  
-	customScale		= customScale - customScaleStep
-	updateWidgetScale()
+	widgetScale = ui.Scale(vsx, vsy) * 0.7 * customScale
 end
 
 function widget:ViewResize(viewSizeX, viewSizeY)
+	tip.label = nil
 	local rightMargin = vsx - (widgetPosX + (widgetWidth * widgetScale))
 	local topMargin = vsy - (widgetPosY + (widgetHeight * widgetScale))
-	local oldPosX = widgetPosX
-	local oldPosY = widgetPosY
+	local oldMargin = backgroundMargin * widgetScale + 0.5
 	vsx, vsy = viewSizeX, viewSizeY
-	
 	updateWidgetScale()
-	
-	if expandDown == true then
-		widgetPosY = vsy - (widgetHeight * widgetScale) - topMargin
-	else
-		widgetPosY = oldPosY
+	local margin = backgroundMargin * widgetScale
+	if expandDown then
+		widgetPosY = vsy - widgetHeight * widgetScale - (topMargin <= oldMargin and margin or topMargin)
+	elseif widgetPosY <= oldMargin then
+		widgetPosY = margin
 	end
-	if expandLeft == true then
-		widgetRelRight = rightMargin
-	    widgetPosX = vsx - (widgetWidth * widgetScale) - widgetRelRight
-	else
-		widgetPosX = oldPosX
+	if expandLeft then
+		widgetRelRight = rightMargin <= oldMargin and margin or rightMargin
+		widgetPosX = vsx - widgetWidth * widgetScale - widgetRelRight
+	elseif widgetPosX <= oldMargin then
+		widgetPosX = margin
 	end
-
 	ClampWidgetToView()
 	backgroundDirty = true
 	mainListDirty = true
-	if player[myPlayerID] and player[myPlayerID].name then
-		CreateLists()
-	end
 end
 
 function widget:MapDrawCmd(playerID, cmdType, px, py, pz)           -- get the points drawn (to display point indicator)

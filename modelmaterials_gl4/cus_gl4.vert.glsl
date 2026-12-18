@@ -12,14 +12,14 @@ layout (location = 6) in uvec4 instData;
 
 // u32 matOffset
 // u32 uniOffset
-// u32 low bits: team ID and draw flags (2025) or palette index (2026)
+// u32 low 11 bits: team or custom palette index
 // u32 bind pose offset
 
 //__QUATERNIONDEFS__
 
 struct SUniformsBuffer {
 	uint composite1; // u8 drawFlag, u8 unused1, u16 id
-	uint composite2; // unused in 2025, low byte holds the team ID in 2026
+	uint composite2; // u8 teamID, u8 unused2, u16 unused3
 	uint unused4;
 	uint unused5;
 
@@ -439,9 +439,8 @@ void main(void)
 	pieceVertexPosOrig.w = modelPos.y / (max(1.0, UNITUNIFORMS.userDefined[2].w)); //11 is unit height
 
 	//gl_TexCoord[0] = gl_MultiTexCoord0;
-	// Recoil 2025 packs draw flags above the team byte. The extended palette uses 11 bits.
-	const uint colorMask = teamColor.length() > 255 ? 0x07FFu : 0xFFu;
-	teamCol = teamColor[instData.z & colorMask];
+	// Palette indices 0..254 are team colors, 255 is reserved, 256..2047 are custom.
+	teamCol = teamColor[instData.z & 0x07FFu];
 
 	// Pack selectedness into teamCol.a
 	teamCol.a = UNITUNIFORMS.userDefined[1].z;

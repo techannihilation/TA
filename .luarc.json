@@ -8,7 +8,7 @@
 
         "Spring", "VFS", "gl", "GL", "Game",
         "UnitDefs", "UnitDefNames", "FeatureDefs", "FeatureDefNames",
-        "WeaponDefs", "WeaponDefNames", "LOG", "KEYSYMS", "CMD", "Script",
+        "WeaponDefs", "WeaponDefNames", "LOG", "CMD", "Script",
         "SendToUnsynced", "Platform", "Engine", "include", "COB",
 
         "GL_TEXTURE_2D", "GL_HINT_BIT",
