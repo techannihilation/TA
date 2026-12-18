@@ -45,7 +45,6 @@ local barHeight = 10
 local screenHeight = 0
 local screenWidth = 0
 local widgetXPosition = 0
-local tweakX = 0
 local gameSpeed = 1
 local spectacing = false
 local willStall = false
@@ -136,7 +135,6 @@ end
 
 function screenStettingChanged()
   commandsPanelWidth = screenWidth * widgetXPosition
-  tweakX = commandsPanelWidth
   commandsPanelHeight = screenHeight * 0.125
 end
 
@@ -958,65 +956,4 @@ function echo(msg)
 	if debug then
     Spring.Echo(msg)
    end
-end
-
-------------------------------------------------------TWEAK MODE----------------------------------------------------------
-
-
-local TweakMousePressed = false
-local TweakMouseMoved   = false
-local TweakPressedPos_X, TweakPressedPos_Y = 0,0
-local TweakAbove        = false
-local tweakWidth = 10;
-
-function widget:TweakDrawScreen()
-  glColor(1,1,1,1,1)
-  drawBox(tweakX, 0, tweakWidth, screenHeight)
-end
-
-function widget:TweakIsAbove(x,y)
-  TweakAbove = x > tweakX and x < tweakX + tweakWidth
-  return TweakAbove
-end
-
-function widget:TweakGetTooltip(x,y)
-  return 'Drag to match the left side of this box with the right side of your menu\n' ..
-  "Use only if you don't use standard 3 column menu."
-end
-
-function widget:TweakMousePress(x, y, button)
-  if (TweakAbove) then
-    TweakMousePressed = true
-    TweakPressedPos_X = tweakX - x
-    return true
-  end
-  return false
-end
-
-function widget:TweakMouseRelease(x, y, button)
-  TweakPressedPos_X, TweakPressedPos_Y = 0,0
-
-  if (TweakMousePressed)and(TweakAbove) then
-    TweakMousePressed = false
-    if not TweakMouseMoved then
-      TweakMouseMoved = false
-      if (button == 1) then
-      elseif (button == 3) then
-      elseif (button == 2) then
-      end
-    end
-    
-    widgetXPosition = tweakX / screenWidth
-    screenStettingChanged()
-  end
-  TweakMousePressed = false
-  TweakMouseMoved   = false
-  return false
-end
-
-function widget:TweakMouseMove(x, y, dx, dy, button)
-  if TweakMousePressed then
-    TweakMouseMoved = true
-    tweakX = x + TweakPressedPos_X
-  end
 end

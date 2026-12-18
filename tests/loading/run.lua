@@ -103,6 +103,8 @@ local selectionEnv = {
     widgetHandler = {GetViewSizes = function() return 1440, 900 end},
     Spring = {
         GetConfigFloat = function(_, default) return default end,
+        IsGUIHidden = function() return false end,
+        GetMouseState = function() return 0, 0 end,
         GetSelectedUnitsCount = function() return #selection end,
         GetSelectedUnitsCounts = function()
             local counts, n = {}, 0
@@ -130,9 +132,11 @@ widget:SelectionChanged()
 widget:Update(0.1)
 assert(not widget:IsAbove(720, 10), "no hit target without a display list")
 widget:DrawScreen()
+assert(not widget:IsAbove(720, 10), "headless selection should not capture input")
 gl.CreateList = createList
 widget:SelectionChanged()
 widget:Update(0.1)
+widget:DrawScreen()
 assert(pictures == 2 and table.concat(drawn, ",") == "#3,#42", "one button per selected type")
 assert(widget:IsAbove(720, 10), "missing selection hit target")
 selection = {}

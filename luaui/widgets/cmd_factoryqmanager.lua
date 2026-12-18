@@ -126,7 +126,7 @@ local lastGameSeconds 	 = Spring.GetGameSeconds()
 function calcScreenCoords()
 	vsx, vsy = widgetHandler:GetViewSizes()
 	
-	local factor = vsy / defaultScreenResY
+	local factor = vsy / defaultScreenResY * ui.ScaleFactor()
 	
 	boxWidth = math.floor( iboxWidth * factor + 0.5 )
 	boxHeight = math.floor( iboxHeight * factor + 0.5 )

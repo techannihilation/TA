@@ -13,9 +13,26 @@ local color, rect, vertex = gl.Color, gl.Rect, gl.Vertex
 local text, width = gl.Text, gl.GetTextWidth
 local fontScale = 0.8
 
+-- Only Classic consumers need a layout pass when the HUD changes. In
+-- particular, leave full-screen rendering targets alone on slider drags.
+if widget then widget.classicHUD = true end
+
+function ui.ScaleFactor()
+    return math.max(0.50, math.min(1.10, Spring.GetConfigFloat("TechaHUDScale", 1)))
+end
+
+function ui.BaseScale(vsx, vsy)
+    return math.min(vsx / 1024, vsy / 576)
+end
+
 function ui.Scale(vsx, vsy)
-    local scale = math.max(0.9, math.min(1.05, Spring.GetConfigFloat("TechaHUDScale", 1)))
-    return math.min(vsx / 1024, vsy / 576) * scale
+    return ui.BaseScale(vsx, vsy) * ui.ScaleFactor()
+end
+
+-- Keep reference windows compact while preserving readable text on smaller screens.
+function ui.ReferenceScale(vsx, vsy)
+    local base = ui.BaseScale(vsx, vsy)
+    return math.min(base * 0.84, math.max(1, base * 0.70)) * ui.ScaleFactor() * 0.75
 end
 
 -- Keep layout, clipping and mouse targets independent of the smaller type.
@@ -36,23 +53,27 @@ local function gradient(x1, y1, x2, y2, bottom, top)
     vertex(x1, y2)
 end
 
-local function frame(x1, y1, x2, y2)
-    rect(x1, y1, x2, y1 + 1)
-    rect(x1, y2 - 1, x2, y2)
-    rect(x1, y1 + 1, x1 + 1, y2 - 1)
-    rect(x2 - 1, y1 + 1, x2, y2 - 1)
+local function frame(x1, y1, x2, y2, openEdge)
+    if openEdge ~= "bottom" then rect(x1, y1, x2, y1 + 1) end
+    if openEdge ~= "top" then rect(x1, y2 - 1, x2, y2) end
+    local low = openEdge == "bottom" and y1 or y1 + 1
+    local high = openEdge == "top" and y2 or y2 - 1
+    rect(x1, low, x1 + 1, high)
+    rect(x2 - 1, low, x2, high)
 end
 
 -- Record static chrome in the owning widget's display list. A settings
 -- change sends ViewResize so opacity and geometry are refreshed together.
-function ui.Panel(x1, y1, x2, y2)
+function ui.Panel(x1, y1, x2, y2, openEdge)
     local alpha = Spring.GetConfigFloat("TechaHUDOpacity", 0.82)
     color(0.055, 0.071, 0.082, alpha)
-    rect(x1 + 1, y1 + 1, x2 - 1, y2 - 1)
+    rect(x1 + 1, openEdge == "bottom" and y1 or y1 + 1, x2 - 1, openEdge == "top" and y2 or y2 - 1)
     color(0.018, 0.028, 0.035, 0.94)
-    frame(x1, y1, x2, y2)
-    color(0.78, 0.83, 0.85, 0.16)
-    rect(x1 + 1, y2 - 2, x2 - 1, y2 - 1)
+    frame(x1, y1, x2, y2, openEdge)
+    if openEdge ~= "top" then
+        color(0.78, 0.83, 0.85, 0.16)
+        rect(x1 + 1, y2 - 2, x2 - 1, y2 - 1)
+    end
     color(1, 1, 1, 1)
 end
 
@@ -119,8 +140,22 @@ function ui.Release(cache)
     cache.list, cache.texture, cache.ready = nil, nil, nil
 end
 
+local function blit(cache)
+    color(1, 1, 1, 1)
+    gl.Blending(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
+    gl.Texture(cache.texture)
+    gl.TexRect(cache.x, cache.y, cache.x + cache.w, cache.y + cache.h, 0, 0, 1, 1)
+    gl.Texture(false)
+    gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+end
+
 function ui.Cache(cache, draw, x, y, w, h)
-    if cache.list or cache.w ~= w or cache.h ~= h then ui.Release(cache) end
+    if not cache.texture or cache.w ~= w or cache.h ~= h then
+        ui.Release(cache)
+    elseif cache.list and (x ~= cache.x or y ~= cache.y) then
+        gl.DeleteList(cache.list)
+        cache.list = nil
+    end
     cache.x, cache.y, cache.w, cache.h = x, y, w, h
     if gl.RenderToTexture and gl.BlendFuncSeparate and gl.CreateTexture and not cache.unsupported then
         cache.texture = cache.texture or gl.CreateTexture(w, h, {
@@ -130,22 +165,28 @@ function ui.Cache(cache, draw, x, y, w, h)
         if cache.texture then
             cache.ready = false
             gl.RenderToTexture(cache.texture, paint, cache, draw)
-            if cache.ready then return end
+            if cache.ready then
+                -- Repainting changes the pixels, not the texture binding or quad.
+                if not cache.list then
+                    cache.list = gl.CreateList(blit, cache)
+                    if cache.list == 0 then cache.list = nil end
+                end
+                return
+            end
             ui.Release(cache)
         end
         cache.unsupported = true
     end
     cache.list = gl.CreateList(draw)
+    if cache.list == 0 then cache.list = nil end
 end
 
 function ui.DrawCached(cache)
-    if cache.list then return gl.CallList(cache.list) end
-    color(1, 1, 1, 1)
-    gl.Blending(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
-    gl.Texture(cache.texture)
-    gl.TexRect(cache.x, cache.y, cache.x + cache.w, cache.y + cache.h, 0, 0, 1, 1)
-    gl.Texture(false)
-    gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+    if cache.list then
+        gl.CallList(cache.list)
+    elseif cache.ready then
+        blit(cache)
+    end
 end
 
 -- No directory walk on startup, even when the legacy artwork is enabled.
@@ -190,6 +231,37 @@ function ui.IconRect(texture, x1, y1, x2, y2)
         gl.TexRect(x1, y1, x2, y2)
     end
     gl.Texture(false)
+end
+
+-- Both the selection and its cargo use the same portrait grid. The
+-- caller caches the panel and keeps hover feedback outside the texture.
+function ui.UnitGridBounds(vsx, vsy, scale, count, cargo)
+    local available = math.max(1, vsx - 576 * scale - 8)
+    local pitch = math.max(1, math.floor(math.min(41 * scale, math.sqrt(available * vsy * 0.4 / count))))
+    local columns = math.min(count, math.max(1, math.floor(available / pitch)))
+    local left = math.floor((vsx - columns * pitch) / 2)
+    local bottom = math.floor((cargo and 48 or 4) * scale)
+    return left, bottom, left + columns * pitch, bottom + math.ceil(count / columns) * pitch, columns, pitch
+end
+
+function ui.DrawUnitGrid(ids, counts, left, bottom, right, top, columns, pitch)
+    ui.Panel(left, bottom, right, top)
+    local pad = math.ceil(pitch * 0.095) * ui.iconFrame
+    local size, inset = pitch * 0.31, math.min(3, pitch * 0.08)
+    for i, id in ipairs(ids) do
+        local x = left + (i - 1) % columns * pitch
+        local y = bottom + math.floor((i - 1) / columns) * pitch
+        color(1, 1, 1, 1)
+        ui.IconRect(ui.Icon(id), x + pad, y + pad, x + pitch - pad, y + pitch - pad)
+        if counts[id] > 1 then
+            local label = tostring(counts[id])
+            color(0.035, 0.048, 0.06, 0.95)
+            rect(x + pitch - ui.Width(label, size) - 2*inset, y, x + pitch, y + size + inset)
+            color(ui.text)
+            ui.Text(label, x + pitch - inset, y + (size + inset) * 0.5, size, "rv")
+        end
+    end
+    color(1, 1, 1, 1)
 end
 
 return ui

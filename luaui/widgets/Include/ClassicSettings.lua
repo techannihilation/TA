@@ -1,10 +1,20 @@
 -- Build a snapshot when Options opens. Quick and detail pages share fields.
--- Only changed values are written, and only on Apply. Keep native units in
+-- Each edit writes its changed values immediately. Keep native units in
 -- each field (e.g. actual shadow resolution, not the drop-down row number).
 local get, set = Spring.GetConfigInt, Spring.SetConfigInt
 local getFloat, setFloat = Spring.GetConfigFloat, Spring.SetConfigFloat
 local send = Spring.SendCommands
 local floor, max, abs = math.floor, math.max, math.abs
+
+-- Each Recoil camera has its own pan speed. Overview is fixed.
+local cameras = {
+    [0] = {command="viewfps", speed="FPSScrollSpeed"},
+    [1] = {command="viewta", speed="OverheadScrollSpeed"},
+    [2] = {command="viewspring", speed="CamSpringScrollSpeed"},
+    [3] = {command="viewrot", speed="RotOverheadScrollSpeed"},
+    [4] = {command="viewfree", speed="CamFreeScrollSpeed"},
+    [5] = {command="viewov"},
+}
 
 local profiles = {
     {"Fast", {shadows=0, msaa=0, decals=false, grounddetail=90, grassdetail=0,
@@ -44,11 +54,31 @@ local function configure(key, command)
     end
 end
 
+local function edgeWidth(fullscreen)
+    if get(fullscreen and "FullscreenEdgeMove" or "WindowedEdgeMove", 1) == 0 then return 0 end
+    -- Recoil always reserves at least one pixel while edge scrolling is enabled.
+    return max(1, floor(getFloat("EdgeMoveWidth", 0.02) * 1000 + 0.5)) * 0.1
+end
+
+local function setEdgeWidth(percent)
+    local enabled = flag(percent > 0)
+    setFloat("EdgeMoveWidth", percent / 100)
+    if get("WindowedEdgeMove", 1) ~= enabled then set("WindowedEdgeMove", enabled) end
+    if get("FullscreenEdgeMove", 1) ~= enabled then set("FullscreenEdgeMove", enabled) end
+end
+
 local function collect(handler, wg, custom)
     local fields, ordered, tabs = {}, {}, {}
-    local resize = false
+    local rebuild = false
+    local function refreshHUD()
+        local w, h = Spring.GetViewGeometry()
+        for _, panel in ipairs(handler.ViewResizeList) do
+            if panel.classicHUD and panel ~= widget then panel:ViewResize(w, h) end
+        end
+    end
+
     local function add(id, name, value, apply)
-        local field = {id=id, name=name, value=value, initial=value, apply=apply}
+        local field = {id=id, name=name, value=value, apply=apply}
         fields[id] = field
         ordered[#ordered + 1] = field
         return field
@@ -75,8 +105,10 @@ local function collect(handler, wg, custom)
     local function enable(name, on)
         if on and not active(name) then
             handler:EnableWidget(name)
+            rebuild = true
         elseif not on and active(name) then
             handler:DisableWidget(name)
+            rebuild = true
         end
     end
     local function toggle(id, name, widgetName)
@@ -99,9 +131,14 @@ local function collect(handler, wg, custom)
         function(mode)
             set("WindowBorderless", flag(mode % 2 == 0))
             set("Fullscreen", flag(mode <= 2))
+            fields.edge.value = edgeWidth(mode <= 2)
         end)
     selectOne("vsync", "V-sync", get("VSync", -1),
         {{0,"Off"}, {-1,"Adaptive"}, {1,"On"}}, configure("VSync"))
+
+    -- Keep rendering effects in saved graphics presets regardless of their tab.
+    -- Display mode and V-sync stay independent of quality settings.
+    local firstQualitySetting = #ordered + 1
     local shadowMode = get("Shadows", 2)
     if not active("Shadow Quality Manager") then
         local size = get("ShadowMapSize", 2048)
@@ -123,10 +160,10 @@ local function collect(handler, wg, custom)
     add("decals", "Ground decals", get("GroundDecals", 1) == 1, configure("GroundDecals", "grounddecals"))
     slider("grounddetail", "Ground detail", get("GroundDetail", 100), 60, 200, 1, configure("GroundDetail", "grounddetail"))
     slider("grassdetail", "Grass (restart)", get("GrassDetail", 7), 0, 10, 1, configure("GrassDetail"))
-    slider("featuredrawdist", "Feature distance", getFloat("FeatureDrawDistance", 25000), 2500, 25000, 500,
+    slider("featuredrawdist", "Feature distance", getFloat("FeatureDrawDistance", 6000), 2500, 25000, 500,
         function(value)
-            setFloat("FeatureFadeDistance", value * 0.8)
             setFloat("FeatureDrawDistance", value)
+            setFloat("FeatureFadeDistance", value * 0.8)
         end)
     selectOne("water", "Water", get("Water", 1), {{0,"Basic"}, {1,"Reflective"}, {2,"Dynamic"},
         {3,"Reflective and refractive"}, {4,"Bump-mapped"}}, configure("Water", "water"))
@@ -187,18 +224,19 @@ local function collect(handler, wg, custom)
         add("shader", "Highlight edges", c.getShader(), c.setShader)
         add("teamcolor", "Use team color", c.getTeamcolor(), c.setTeamcolor)
     end
+    for i = firstQualitySetting, #ordered do ordered[i].graphics = true end
 
     -- These identifiers are shared by the basic and detail views.
-    slider("scale", "Panel size", floor(getFloat("TechaHUDScale", 1) * 100 + 0.5), 90, 105, 5,
-        function(v) setFloat("TechaHUDScale", v / 100) resize = true end, "%")
-    slider("opacity", "Panel opacity", floor(getFloat("TechaHUDOpacity", 0.82) * 100 + 0.5), 60, 100, 1,
+    slider("scale", "HUD scale", max(50, math.min(110, floor(getFloat("TechaHUDScale", 1) * 100 + 0.5))), 50, 110, 5,
+        function(v) setFloat("TechaHUDScale", v / 100) refreshHUD() end, "%")
+    slider("opacity", "Panel opacity", floor(getFloat("TechaHUDOpacity", 0.82) * 100 + 0.5), 10, 100, 1,
         function(v)
             setFloat("TechaHUDOpacity", v / 100)
             if wg.background_opacity_custom then
                 wg.background_opacity_custom[4] = v / 100
                 wg.background_opacity = v / 100
             end
-            resize = true
+            refreshHUD()
         end, "%")
     if wg.healthbars then
         add("bars", "Unit health bars", wg.healthbars.getVisible(), wg.healthbars.setVisible)
@@ -218,7 +256,7 @@ local function collect(handler, wg, custom)
             setFloat("MiniMapUnitSize", v / 40)
             send("minimap unitsize " .. v / 40)
         end, "%")
-    slider("disticon", "Strategic icon distance", get("UnitIconDist", 200), 0, 700, 10, configure("UnitIconDist", "disticon"))
+    slider("disticon", "Icon distance", get("UnitIconDist", 200), 0, 700, 10, configure("UnitIconDist", "disticon"))
     add("colors", "Simple minimap colors", get("SimpleMiniMapColors", 0) == 1, configure("SimpleMiniMapColors", "minimap simplecolors"))
     toggle("commander", "Commander alerts", "Commander Warning")
     toggle("dps", "Damage numbers", "Display DPS")
@@ -265,30 +303,40 @@ local function collect(handler, wg, custom)
                 end
             end, "%")
     end
+    local mode = Spring.GetCameraState().mode
+    selectOne("camera", "Camera mode", mode,
+        {{2,"Spring"}, {1,"Overhead"}, {3,"Rotating overhead"}, {4,"Free"}, {0,"First person"}, {5,"Overview"}},
+        function(value)
+            set("CamMode", value)
+            send(cameras[value].command)
+            rebuild = true
+        end)
+    local key = cameras[mode] and cameras[mode].speed
+    if key then
+        if mode == 4 then
+            local speed = getFloat(key, 500)
+            slider("movespeed", "Move Speed", speed, 10, max(5000, speed), 10, function(v) setFloat(key, v) end)
+        else
+            local speed = get(key, 10)
+            slider("movespeed", "Move Speed", speed, 1, max(100, speed), 1, configure(key))
+        end
+    end
+    -- Recoil's default wheel direction uses a negative speed.
     local wheel = getFloat("ScrollWheelSpeed", -25)
     local function changeWheel()
-        setFloat("ScrollWheelSpeed", fields.speed.value * (fields.reverse.value and -1 or 1))
+        setFloat("ScrollWheelSpeed", fields.speed.value * (fields.reverse.value and 1 or -1))
     end
-    slider("speed", "Zoom speed", abs(wheel), 1, max(100, abs(wheel)), 1, changeWheel)
-    add("reverse", "Reverse zoom", wheel < 0, changeWheel)
-    local edge = fullscreen and "FullscreenEdgeMove" or "WindowedEdgeMove"
-    add("edge", "Edge scrolling", get(edge, 1) == 1, function(v)
-        set("FullscreenEdgeMove", flag(v))
-        set("WindowedEdgeMove", flag(v))
-    end)
+    slider("speed", "Zoom Scroll Speed", abs(wheel), 1, max(100, abs(wheel)), 1, changeWheel)
+    add("reverse", "Invert Zoom Scroll", wheel > 0, changeWheel)
+    local edge = edgeWidth(fullscreen)
+    slider("edge", "Edge scroll width (0 = off)", edge, 0, max(5, edge), 0.1, setEdgeWidth, "%")
+    add("edgedynamic", "Gradual edge scrolling", get("EdgeMoveDynamic", 1) == 1, configure("EdgeMoveDynamic"))
     add("cursor", "Hardware cursor", get("HardwareCursor", 0) == 1, configure("HardwareCursor", "hardwarecursor"))
     if active("Cursors") and wg.cursors then
         local sets = {}
         for _, name in ipairs(wg.cursors.getcursorsets()) do sets[#sets + 1] = {name, name} end
         selectOne("cursorstyle", "Cursor style", wg.cursors.getcursor(), sets, wg.cursors.setcursor)
     end
-    local cameras = {[0]="viewfps", "viewta", "viewspring", "viewrot", "viewfree", "viewov"}
-    selectOne("camera", "Camera mode", Spring.GetCameraState().mode or get("CamMode", 2),
-        {{2,"Spring"}, {1,"Overhead"}, {3,"Rotating overhead"}, {4,"Free"}, {0,"First person"}, {5,"Overview"}},
-        function(value)
-            set("CamMode", value)
-            send(cameras[value])
-        end)
     toggle("shake", "Camera shake", "CameraShake")
     if active("Ally Selected Units") and wg.allyselectedunits then
         add("tracked", "Select tracked player's units", wg.allyselectedunits.getSelectPlayerUnits(), wg.allyselectedunits.setSelectPlayerUnits)
@@ -317,7 +365,7 @@ local function collect(handler, wg, custom)
         local values = {}
         for id, value in pairs(profile) do
             local f = fields[id]
-            if f and f.graphics and type(value) == type(f.initial) then
+            if f and f.graphics and type(value) == type(f.value) then
                 if f.min then value = math.max(f.min, math.min(f.max, value)) end
                 if not f.choices or indexOf(f.choices, value) then values[id] = value end
             end
@@ -331,12 +379,7 @@ local function collect(handler, wg, custom)
             local rows = {name=group[1]}
             for id in group[2]:gmatch("%S+") do
                 local field = fields[id]
-                if field then
-                    rows[#rows + 1] = field
-                    if name == "Graphics" and id ~= "preset" and id ~= "mode" and id ~= "vsync" then
-                        field.graphics = true
-                    end
-                end
+                if field then rows[#rows + 1] = field end
             end
             if #rows > 0 then pages[#pages + 1] = rows end
         end
@@ -344,21 +387,22 @@ local function collect(handler, wg, custom)
     end
     local preset = add("preset", "Graphics quality", 0)
     preset.choices = choices
-    tab("Quick", "preset scale speed master bars")
-    tab("Graphics", {
-        {"Display", "preset mode vsync shadows msaa decals grounddetail grassdetail featuredrawdist water edges"},
-        {"Particles & lighting", "particles lups lupseffectlevel lupsdynamic nanobeamamount lupsnanoeffect " ..
-            "lighteffects light radius laser laserradius"},
-        {"Map & effects", "darkenmap darkenmap_darkenfeatures snow snowmap snowauto snowamount " ..
-            "commandsfx commandopacity mousefx construction highlight shader teamcolor"},
-    })
+    tab("Quick", "preset scale movespeed speed reverse edge master")
     tab("Interface", {
-        {"Panels & icons", "scale ota opacity icons disticon colors bars commander pause dps"},
-        {"Overlays & ranges", "teams enemyspotter ally allyair allyground allynuke enemy enemyair enemyground enemynuke"},
+        {"HUD & icons", "scale opacity bars dps ota disticon featuredrawdist icons colors"},
+        {"Overlays", "teams enemyspotter queue commandsfx commandopacity commander pause"},
+        {"Defense ranges", "ally allyground allyair allynuke enemy enemyground enemyair enemynuke"},
+    })
+    tab("Controls", "camera movespeed speed reverse edge edgedynamic shake cursor cursorstyle mousefx tracked")
+    tab("Game", "repeat passive guard fighters snap area auto reclaim group target cloak quit")
+    tab("Graphics", {
+        {"Display", "preset mode vsync msaa shadows lighteffects light radius laser laserradius"},
+        {"Map", "grounddetail grassdetail decals featuredrawdist water edges darkenmap darkenmap_darkenfeatures " ..
+            "snow snowmap snowamount snowauto"},
+        {"Effects", "particles lupseffectlevel lupsdynamic lups lupsnanoeffect nanobeamamount " ..
+            "construction highlight shader teamcolor"},
     })
     tab("Sound", "master battle replies ui musicplayer music")
-    tab("Control", "camera speed reverse edge shake cursor cursorstyle tracked")
-    tab("Game", "repeat guard auto queue area snap fighters passive reclaim cloak target group quit")
     for _, pair in ipairs(profiles) do addProfile(pair[1], pair[2]) end
     local names = {}
     for name in pairs(custom) do names[#names + 1] = name end
@@ -367,7 +411,7 @@ local function collect(handler, wg, custom)
 
     local function detectProfile()
         for i, choice in ipairs(choices) do
-            local match = not choice.removed
+            local match = true
             for key, value in pairs(choice[3]) do
                 if fields[key].value ~= value then match = false break end
             end
@@ -376,30 +420,7 @@ local function collect(handler, wg, custom)
         return 0
     end
     preset.value = detectProfile()
-    local function edit(f, value)
-        f.value = value
-        if f == preset then
-            for id, v in pairs(choices[value][3]) do fields[id].value = v end
-        elseif f.graphics then
-            preset.value = detectProfile()
-        elseif f.id == "ally" or f.id == "enemy" then
-            for _, pair in ipairs(rangeTypes) do fields[f.id .. pair[1]].value = value end
-        elseif f.side then
-            local side = f.side
-            fields[side].value = fields[side.."air"].value or fields[side.."ground"].value or fields[side.."nuke"].value
-        end
-    end
-
     local function applyRanges()
-        if not fields.ally then return end
-        local changed = false
-        for _, side in ipairs({"ally", "enemy"}) do
-            for _, pair in ipairs(rangeTypes) do
-                local f = fields[side .. pair[1]]
-                if f.value ~= f.initial then changed = true end
-            end
-        end
-        if not changed then return end
         local on = fields.ally.value or fields.enemy.value
         if on then enable("Defense Range", true) end
         if wg.defrange then
@@ -412,24 +433,49 @@ local function collect(handler, wg, custom)
         if not on then enable("Defense Range", false) end
     end
 
-    local function apply()
-        for _, choice in ipairs(choices) do
-            if choice.removed then custom[choice[2]] = nil end
-        end
-        -- Save child controls before shutting down their providers.
-        local disable = {}
-        for _, f in ipairs(ordered) do
-            if f.apply and f.initial ~= f.value then
-                if f.provider and not f.value then
-                    disable[#disable + 1] = f
-                else
-                    f.apply(f.value)
-                end
+    local function write(f, v)
+        if f.value == v then return end
+        f.value = v
+        f.apply(v)
+    end
+
+    local function edit(f, value)
+        local oldPreset = preset.value
+        rebuild = false
+        if f == preset then
+            local values = choices[value][3]
+            -- Apply child controls before shutting down their providers.
+            for _, field in ipairs(ordered) do
+                local v = values[field.id]
+                if v ~= nil and not (field.provider and not v) then write(field, v) end
             end
+            for _, field in ipairs(ordered) do
+                if field.provider and values[field.id] == false then write(field, false) end
+            end
+            preset.value = value
+        elseif f.id == "ally" or f.id == "enemy" then
+            f.value = value
+            for _, pair in ipairs(rangeTypes) do fields[f.id .. pair[1]].value = value end
+            applyRanges()
+        elseif f.side then
+            f.value = value
+            local side = f.side
+            fields[side].value = fields[side.."air"].value or fields[side.."ground"].value or fields[side.."nuke"].value
+            applyRanges()
+        else
+            write(f, value)
+            if f.graphics then preset.value = detectProfile() end
         end
-        for _, f in ipairs(disable) do f.apply(false) end
-        applyRanges()
-        if resize then handler:ViewResize(Spring.GetViewGeometry()) end
+        -- Widget toggles and camera changes can replace controls and callbacks.
+        return rebuild, oldPreset ~= preset.value
+    end
+    local function deletePreset(index)
+        local choice = choices[index]
+        if not choice[4] then return end
+        custom[choice[2]] = nil
+        table.remove(choices, index)
+        for i = index, #choices do choices[i][1] = i end
+        preset.value = detectProfile()
     end
     local function save(name)
         for _, choice in ipairs(choices) do
@@ -443,7 +489,7 @@ local function collect(handler, wg, custom)
         addProfile(name, data, true)
         return true
     end
-    return {tabs=tabs, edit=edit, apply=apply, save=save, detectProfile=detectProfile}
+    return {tabs=tabs, edit=edit, save=save, deletePreset=deletePreset}
 end
 
 return collect

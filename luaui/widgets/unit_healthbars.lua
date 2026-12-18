@@ -72,7 +72,7 @@ local drawnFeature = {}
 local bkBottom   = { 0.40,0.40,0.40,barAlpha }
 local bkTop      = { 0.10,0.10,0.10,barAlpha }
 local hpcolormap = { {0.8, 0.0, 0.0, barAlpha},  {0.8, 0.6, 0.0, barAlpha}, {0.0,0.70,0.0,barAlpha} }
-local bfcolormap = {}
+local bfcolormap, healthLabels = {}, {}
 
 local fbkBottom   = { 0.40,0.40,0.40,featureBarAlpha }
 local fbkTop      = { 0.06,0.06,0.06,featureBarAlpha }
@@ -102,8 +102,60 @@ local gameFrame = 0
 local empDecline = 1/40
 
 local cx, cy, cz = 0,0,0 --// camera pos
-local smoothheight = 0 -- smoothmesh under camera
 local paraUnits   = {}
+
+-- At tactical zoom most damaged units have a single unlabeled bar.
+-- Send one point per bar and expand it in view space, without changing
+-- the model-view matrix or calling a display list for every unit.
+local batchShader
+local function createBatchShader()
+  return gl.CreateShader({
+    vertex = [[
+      #version 150 compatibility
+      out vec4 fill;
+      out float progress;
+      void main() {
+        fill = gl_Color;
+        progress = gl_Vertex.w;
+        gl_Position = gl_ModelViewMatrix * vec4(gl_Vertex.xyz, 1.0);
+      }
+    ]],
+    geometry = [[
+      #version 150 compatibility
+      layout(points) in;
+      layout(triangle_strip, max_vertices = 8) out;
+      in vec4 fill[];
+      in float progress[];
+      uniform vec2 size;
+      uniform vec4 backgroundTop, backgroundBottom;
+      out vec4 tint;
+
+      void corner(float x, float y, vec4 color) {
+        tint = color;
+        gl_Position = gl_ProjectionMatrix * (gl_in[0].gl_Position + vec4(x, y, 0.0, 0.0));
+        EmitVertex();
+      }
+      void strip(float left, float right, vec4 bottom, vec4 top) {
+        corner(left, 0.0, bottom);
+        corner(right, 0.0, bottom);
+        corner(left, size.y, top);
+        corner(right, size.y, top);
+        EndPrimitive();
+      }
+      void main() {
+        float split = mix(-size.x, size.x, progress[0]);
+        strip(-size.x, split, fill[0], vec4(fill[0].rgb * 1.5, fill[0].a));
+        strip(split, size.x, backgroundBottom, backgroundTop);
+      }
+    ]],
+    fragment = [[
+      #version 150 compatibility
+      in vec4 tint;
+      void main() { gl_FragColor = tint; }
+    ]],
+    uniformFloat = {size = {barWidth, barHeight}, backgroundTop = bkTop, backgroundBottom = bkBottom},
+  })
+end
 
 local barShader
 local barDList
@@ -201,10 +253,13 @@ function widget:Initialize()
   --// wow, using a buffered list can give 1-2 frames in extreme(!) situations :p
   for hp=0,100 do
     bfcolormap[hp] = {GetColor(hpcolormap,hp*0.01)}
+    healthLabels[hp] = hp .. "%"
   end
 
   --// create bar shader
   if (gl.CreateShader) then
+    batchShader = createBatchShader()
+    if not batchShader then Spring.Echo('[HealthBars] Batch shader failed', gl.GetShaderLog()) end
     barShader = gl.CreateShader({
       vertex = [[
         #define barColor gl_MultiTexCoord1
@@ -302,6 +357,7 @@ function widget:Shutdown()
   if (barShader) then
     gl.DeleteShader(barShader)
   end
+  if batchShader then gl.DeleteShader(batchShader) end
   if (barDList) then
     gl.DeleteList(barDList)
     gl.DeleteList(barFeatureDList)
@@ -414,6 +470,7 @@ end --//end do
 local AddBar
 local DrawBars
 local barsN = 0
+local bars = {}
 
 do
   --//speedup
@@ -421,7 +478,6 @@ do
   local glText       = gl.Text
 
   local maxBars = 20
-  local bars    = {}
   local barHeightL = barHeight + 2
   local barStart   = -(barWidth + 1)
   local fBarHeightL = featureBarHeight + 2
@@ -438,46 +494,39 @@ do
     barInfo.text     = text
   end
 
-  function DrawBars(fullText)
-    local yoffset = 0
-    for i=1,barsN do
-      local barInfo = bars[i]
-      DrawUnitBar(yoffset,barInfo.progress,barInfo.color)
-      if (fullText) then
-        if (barShader) then glMyText(1) end
-        glColor(1,1,1,barAlpha)
-        glText(barInfo.text,barStart,yoffset,4,"r")
-        if (drawBarTitles) then
-          glColor(1,1,1,titlesAlpha)
-          glText(barInfo.title,0,yoffset,2.5,"cd")
-        end
-        if (barShader) then glMyText(0) end
+  -- Batch all labels sharing this billboard's transform.
+  local function drawLabels(startX, step, alpha, titleAlpha)
+    if barShader then glMyText(1) end
+    gl.BeginText()
+    local y = 0
+    for i = 1, barsN do
+      local bar = bars[i]
+      glColor(1, 1, 1, alpha)
+      glText(bar.text, startX, y, 4, "r")
+      if drawBarTitles then
+        glColor(1, 1, 1, titleAlpha)
+        glText(bar.title, 0, y, 2.5, "cd")
       end
-      yoffset = yoffset - barHeightL
+      y = y - step
     end
+    gl.EndText()
+    if barShader then glMyText(0) end
+  end
 
-    barsN = 0 --//reset!
+  function DrawBars(fullText)
+    for i = 1, barsN do
+      DrawUnitBar(-(i-1)*barHeightL, bars[i].progress, bars[i].color)
+    end
+    if fullText and barsN > 0 then drawLabels(barStart, barHeightL, barAlpha, titlesAlpha) end
+    barsN = 0
   end
 
   function DrawBarsFeature(fullText)
-    local yoffset = 0
-    for i=1,barsN do
-      local barInfo = bars[i]
-      DrawFeatureBar(yoffset,barInfo.progress,barInfo.color)
-      if (fullText) then
-        if (barShader) then glMyText(1) end
-        glColor(1,1,1,featureBarAlpha)
-        glText(barInfo.text,fBarStart,yoffset,4,"r")
-        if (drawBarTitles) then
-          glColor(1,1,1,featureTitlesAlpha)
-          glText(barInfo.title,0,yoffset,2.5,"cd")
-        end
-        if (barShader) then glMyText(0) end
-      end
-      yoffset = yoffset - fBarHeightL
+    for i = 1, barsN do
+      DrawFeatureBar(-(i-1)*fBarHeightL, bars[i].progress, bars[i].color)
     end
-
-    barsN = 0 --//reset!
+    if fullText then drawLabels(fBarStart, fBarHeightL, featureBarAlpha, featureTitlesAlpha) end
+    barsN = 0
   end
 
 end --//end do
@@ -489,11 +538,13 @@ end --//end do
 local DrawUnitInfos
 -- Simulation data is stable between ticks. Skip only units that have
 -- actually been checked and had nothing to draw, never distance-only skips.
+local visibleFeatures, visibleUnits = {}, {}
 local emptyFrame = {}
 local candidates, candidateCount, candidateFrame = {}, 0, nil
 
 function widget:PlayerChanged()
   emptyFrame, candidateFrame = {}, nil
+  for i = 1, #visibleFeatures do visibleFeatures[i].emptyFrame = nil end
 end
 
 do
@@ -577,10 +628,10 @@ do
 
       --// HEALTH
       if (health) and ((drawFullHealthBars)or(hp<1)) and ((build==1)or(build-hp>=0.01)) then
-        hp100 = hp*100; hp100 = hp100 - hp100%1; --//same as floor(hp*100), but 10% faster
+        hp100 = floor(hp*100)
         if (hp100<0) then hp100=0 elseif (hp100>100) then hp100=100 end
         if (drawFullHealthBars)or(hp100<100) and not (hp<0) then
-          AddBar("health",hp,nil,(fullText and hp100..'%') or '',bfcolormap[hp100])
+          AddBar("health", hp, nil, healthLabels[hp100], bfcolormap[hp100])
         end
       end
 
@@ -609,7 +660,7 @@ do
       if morph then
         local infotext = ''
         infotext = floor(morph.progress*100)..'%'
-        if (morph.progress >= 1.0) and #Spring.GetTeamUnits(Spring.GetUnitTeam(unitID)) > (MAXunits) then
+        if (morph.progress >= 1.0) and Spring.GetTeamUnitCount(Spring.GetUnitTeam(unitID)) > MAXunits then
           AddBar("Stalled",0.99,"stalled",infotext or '')
         else
           AddBar("morph",morph.progress,"build",infotext or '')
@@ -662,6 +713,10 @@ do
         end
       end
 
+    if batchShader and not fullText and not numStockpiled and barsN == 1 and bars[1].title == "health" then
+      barsN = 0
+      return ci.height, bars[1].progress, bars[1].color, ux, uy, uz
+    end
     if (barsN>0)or(numStockpiled) then
       glPushMatrix()
       glTranslate(ux, uy+ci.height, uz )
@@ -710,7 +765,8 @@ do
   local customInfo = {}
   local ci
 
-  function DrawFeatureInfos(featureID,featureDefID,fullText,fx,fy,fz)
+  function DrawFeatureInfos(feature, fullText)
+    local featureID, featureDefID = feature.id, feature.defID
     if (not customInfo[featureDefID]) then
       local featureDef   = FeatureDefs[featureDefID or -1] or {height=0,name=''}
       customInfo[featureDefID] = {
@@ -721,6 +777,7 @@ do
     ci = customInfo[featureDefID]
 
     health,maxHealth,resurrect = GetFeatureHealth(featureID)
+    if not health then return end
     _,_,_,_,reclaimLeft        = GetFeatureResources(featureID)
     if (not resurrect)   then resurrect=0 end
     if (not reclaimLeft) then reclaimLeft=1 end
@@ -730,8 +787,11 @@ do
     --// filter all walls and none resurrecting features
     if (resurrect == 0) and 
        (reclaimLeft == 1) and
-       (hp > featureHpThreshold)
-    then return end
+       (hp >= featureHpThreshold)
+    then
+      feature.emptyFrame = gameFrame
+      return
+    end
 
     --// BARS //-----------------------------------------------------------------------------
       --// HEALTH
@@ -753,7 +813,7 @@ do
 
     if (barsN>0) then
       glPushMatrix()
-      glTranslate(fx,fy+ci.height,fz)
+      glTranslate(feature.x, feature.y + ci.height, feature.z)
       glBillboard()
 
       --// DRAW BARS
@@ -836,8 +896,6 @@ end --//end do
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
-local visibleFeatures = {}
-local visibleUnits = {}
 
 do
   local GetCameraPosition    = Spring.GetCameraPosition
@@ -846,141 +904,160 @@ do
   local IsGUIHidden         = Spring.IsGUIHidden
   local glDepthMask          = gl.DepthMask
 
-  function widget:DrawWorld()
-  if ( HighPing == true ) then 
-    return
-  end
-    
-    
-    if (#visibleUnits+#visibleFeatures==0) then
-      return
+  local GetUnitViewPosition = Spring.GetUnitViewPosition
+  local glVertex = gl.Vertex
+  local batch, batchCount = {}, 0
+
+  local function emitPoints()
+    for i = 1, batchCount do
+      local p = batch[i]
+      glColor(p.color)
+      glVertex(p.x, p.y + p.height, p.z, p.progress)
     end
-
-    cx, cy, cz = GetCameraPosition()
-	
-	--if the camera is too far up, higher than maxDistance on smoothmesh, dont even call any visibility checks or nothing 
-	local smoothheight=GetSmoothMeshHeight(cx,cz) --clamps x and z
-	if (not IsGUIHidden() and (cy-smoothheight)^2 < maxUnitDistance) then 
-		
-		--gl.Fog(false)
-		--gl.DepthTest(true)
-		glDepthMask(true)
-		
-		if (barShader) then gl.UseShader(barShader); glMyText(0); end
-
-		-- Compact the list once per tick or visibility change. On subsequent
-		-- draws only revisit possible bars, keeping their positions live.
-		local collect = candidateFrame ~= gameFrame
-		local units, count = candidates, candidateCount
-		if collect then
-			units, count = visibleUnits, #visibleUnits
-			candidateCount, candidateFrame = 0, gameFrame
-		end
-		for i=1,count do
-			local id = units[i]
-			if emptyFrame[id] ~= gameFrame then
-				local defID = GetUnitDefID(id)
-				local def = UnitDefs[defID or -1]
-				if def then DrawUnitInfos(id, defID, def) end
-				if collect and emptyFrame[id] ~= gameFrame then
-					candidateCount = candidateCount + 1
-					candidates[candidateCount] = id
-				end
-			end
-		end
-
-		--// draw bars for features
-		if ((cy-smoothheight)^2 < maxFeatureDistance) then
-			
-			local wx, wy, wz, dx, dy, dz, dist
-			local featureInfo
-			for i=1,#visibleFeatures do
-			  featureInfo = visibleFeatures[i]
-			  wx, wy, wz = featureInfo[1],featureInfo[2],featureInfo[3]
-			  dx, dy, dz = wx-cx, wy-cy, wz-cz
-			  dist = dx*dx + dy*dy + dz*dz
-			  if (dist < maxFeatureDistance) then
-				if (dist < maxFeatureInfoDistance) then
-				  DrawFeatureInfos(featureInfo[4], featureInfo[5], true, wx,wy,wz)
-				else
-				  DrawFeatureInfos(featureInfo[4], featureInfo[5], false, wx,wy,wz)
-				end
-			  end
-			end
-		--else
-			--Spring.Echo('healthbars cam too high to draw features')
-		end
-		
-		if (barShader) then gl.UseShader(0) end
-		glDepthMask(false)
-	end
-    DrawOverlays()
-
-    glColor(1,1,1,1)
-    --gl.DepthTest(false)
   end
-end --//end do
 
-do
-  local GetGameFrame         = Spring.GetGameFrame
-  local GetVisibleUnits      = Spring.GetVisibleUnits
-  local GetVisibleFeatures   = Spring.GetVisibleFeatures
-  local GetFeatureDefID      = Spring.GetFeatureDefID
-  local GetFeaturePosition   = Spring.GetFeaturePosition
-  local GetFeatureResources  = Spring.GetFeatureResources
-  local IsGUIHidden         = Spring.IsGUIHidden
-  local select = select
+  local function enqueue(p, x, y, z)
+    p.x, p.y, p.z = x, y, z
+    batchCount = batchCount + 1
+    batch[batchCount] = p
+  end
 
-  local sec = 0
-  local sec1 = 0
-  local sec2 = 0
+  -- Reuse candidate slots across scans. Only an unlabeled health bar
+  -- can bypass the live checks for stockpiles, stuns and other effects.
+  local function checkUnit(id, slot)
+    if emptyFrame[id] == gameFrame then return false end
+    local defID = GetUnitDefID(id)
+    local def = UnitDefs[defID or -1]
+    if not def then return false end
+    local height, progress, color, x, y, z = DrawUnitInfos(id, defID, def)
+    if emptyFrame[id] == gameFrame then return false end
 
-  local videoFrame   = 0
-  
-
-  function widget:Update(dt)
-    sec=sec+dt
-    blink = (sec%1)<0.5
-
-    gameFrame = GetGameFrame()
-
-    videoFrame = videoFrame+1
-    sec1=sec1+dt
-	
-	if IsGUIHidden() == true  or ( HighPing == true ) then 
-		return
-	end
-	
-    if (sec1>1/25) and ((cy-smoothheight)^2 < maxUnitDistance) then
-      sec1 = 0
-      visibleUnits = GetVisibleUnits(-1,nil,false)
-      candidateFrame = nil
+    local p = candidates[slot]
+    if not p then
+      p = {}
+      candidates[slot] = p
     end
+    p.id, p.height = id, height
+    if height then
+      p.progress, p.color = progress, color
+      enqueue(p, x, y, z)
+    end
+    return true
+  end
 
-    sec2=sec2+dt
-    if (sec2>1/3) and  ((cy-smoothheight)^2 < maxFeatureDistance)  then
-      sec2 = 0
-      visibleFeatures = GetVisibleFeatures(-1,nil,false,false)
-      local cnt = #visibleFeatures
-      local featureID,featureDefID,featureDef
-      for i=cnt,1,-1 do  --TODO:  this is very inefficient 
-        featureID    = visibleFeatures[i]
-        featureDefID = GetFeatureDefID(featureID) or -1
-        --// filter trees and none destructable features
-        if destructableFeature[featureDefID] and (drawnFeature[featureDefID] or (select(5,GetFeatureResources(featureID))<1)) then
-          local fx,fy,fz = GetFeaturePosition(featureID)
-          visibleFeatures[i] = {fx,fy,fz, featureID, featureDefID}
+  local function drawUnits()
+    batchCount = 0
+    if candidateFrame ~= gameFrame then
+      candidateCount, candidateFrame = 0, gameFrame
+      for i = 1, #visibleUnits do
+        if checkUnit(visibleUnits[i], candidateCount + 1) then
+          candidateCount = candidateCount + 1
+        end
+      end
+    else
+      -- Positions are interpolated between simulation ticks. The camera
+      -- can also cross the label threshold while the game is paused.
+      for i = 1, candidateCount do
+        local p = candidates[i]
+        if p.height then
+          local x, y, z = GetUnitViewPosition(p.id)
+          if x then
+            local dx, dy, dz = x - cx, y - cy, z - cz
+            local dist = dx*dx + dy*dy + dz*dz
+            if dist <= infoDistance then
+              checkUnit(p.id, i)
+            elseif dist <= maxUnitDistance then
+              enqueue(p, x, y, z)
+            end
+          end
         else
-          visibleFeatures[i] = visibleFeatures[cnt]
-          visibleFeatures[cnt] = nil
-          cnt = cnt-1
+          checkUnit(p.id, i)
         end
       end
     end
-
+    if batchCount > 0 then
+      gl.UseShader(batchShader)
+      gl.BeginEnd(GL.POINTS, emitPoints)
+      gl.UseShader(barShader or 0)
+    end
   end
 
-end --//end do
+  local function drawFeatures()
+    for i = 1, #visibleFeatures do
+      local f = visibleFeatures[i]
+      if f.emptyFrame ~= gameFrame then
+        local dx, dy, dz = f.x - cx, f.y - cy, f.z - cz
+        local dist = dx*dx + dy*dy + dz*dz
+        if dist < maxFeatureDistance then DrawFeatureInfos(f, dist < maxFeatureInfoDistance) end
+      end
+    end
+  end
+
+  function widget:DrawWorld()
+    if HighPing or IsGUIHidden() or (#visibleUnits == 0 and #visibleFeatures == 0) then return end
+    cx, cy, cz = GetCameraPosition()
+    local altitude = cy - GetSmoothMeshHeight(cx, cz)
+    if altitude*altitude >= maxUnitDistance then return end
+
+    glDepthMask(true)
+    if barShader then gl.UseShader(barShader); glMyText(0) end
+    drawUnits()
+    if altitude*altitude < maxFeatureDistance then drawFeatures() end
+    if barShader then gl.UseShader(0) end
+    glDepthMask(false)
+    DrawOverlays()
+    glColor(1,1,1,1)
+  end
+
+  local GetGameFrame = Spring.GetGameFrame
+  local GetVisibleUnits = Spring.GetVisibleUnits
+  local GetVisibleFeatures = Spring.GetVisibleFeatures
+  local GetFeatureDefID = Spring.GetFeatureDefID
+  local GetFeaturePosition = Spring.GetFeaturePosition
+  local GetFeatureResources = Spring.GetFeatureResources
+  local sec, unitTime, featureTime = 0, 0, 0
+
+  function widget:Update(dt)
+    sec = sec + dt
+    blink = (sec % 1) < 0.5
+    gameFrame = GetGameFrame()
+    if HighPing or IsGUIHidden() then return end
+    unitTime, featureTime = unitTime + dt, featureTime + dt
+    if unitTime <= 1/25 and featureTime <= 1/3 then return end
+
+    -- DrawWorld can be idle with no visible objects. Use the current
+    -- camera and terrain here so zooming back in always resumes scans.
+    local x, y, z = GetCameraPosition()
+    local altitude = y - GetSmoothMeshHeight(x, z)
+    if unitTime > 1/25 then
+      unitTime = 0
+      if altitude*altitude < maxUnitDistance then
+        visibleUnits = GetVisibleUnits(-1, nil, false)
+        candidateFrame = nil
+      end
+    end
+    if featureTime > 1/3 then
+      featureTime = 0
+      if altitude*altitude >= maxFeatureDistance then return end
+      local ids = GetVisibleFeatures(-1, nil, false, false)
+      local count = 0
+      for i = 1, #ids do
+        local id = ids[i]
+        local def = GetFeatureDefID(id)
+        if destructableFeature[def] and (drawnFeature[def] or (select(5, GetFeatureResources(id)) or 1) < 1) then
+          local fx, fy, fz = GetFeaturePosition(id)
+          if fx then
+            count = count + 1
+            local f = visibleFeatures[count] or {}
+            f.x, f.y, f.z, f.id, f.defID, f.emptyFrame = fx, fy, fz, id, def, nil
+            visibleFeatures[count] = f
+          end
+        end
+      end
+      for i = #visibleFeatures, count + 1, -1 do visibleFeatures[i] = nil end
+    end
+  end
+end
 
 function MorphUpdate(morphTable)
   UnitMorphs = morphTable

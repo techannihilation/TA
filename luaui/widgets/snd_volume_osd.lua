@@ -33,7 +33,6 @@ local TextDraw            		 			= fontHandler.Draw
 local vsx,vsy                    			= gl.GetViewSizes()
 local widgetPosX 							= vsx/3
 local widgetPosY 							= vsy/6
-local pressedToMove		 					= false
 local dt									= -1
 --------------------------------------------------------------------------------
 -- SETTINGS, configurable
@@ -124,91 +123,6 @@ function widget:DrawScreen()
 			end
 		end
 	end
-
-function widget:TweakDrawScreen()
-	local y1 = widgetPosY 
-	local y2 = widgetPosY + widgetHeight
-	local x1 = widgetPosX
-	local x2 = widgetPosX + widgetWidth
-	fontHandler.UseFont(font)
-	gl.Color(0,0,0.5,1)
-	gl.Rect(x1-1,y1-1,x1,y2+1)
-	gl.Rect(x2-1,y1-1,x2,y2+1)
-	gl.Rect(x1-1,y1-1,x2,y1)
-	gl.Rect(x1-1,y2,x2,y2+1)
-	gl.Color(0.5,1,0.5,1)
-	TextDraw("Volume: ".. volume .. "%",x1+5,y2+5)
-	gl.Color(0,0,0,0.2)                              -- draws empty rectangles
-	for i = 1,40 do
-		local u1 = x1+(i-1)*10
-		local u2= u1+8
-		gl.Rect(u1,y1,u2,y2)
-	end
-	
-	local vol2 = math.floor(volume/2.5)
-	gl.Color(0,0.8,0,1)                              -- draws filled rectangles
-	for i = 1,vol2 do
-		local u1 = x1+(i-1)*10
-		local u2= u1+8
-		gl.Rect(u1+1,y1+1,u2-1,y2-1)
-	end	
-end
-
-	-----------------
-	-- AID --
-	-----------------
-
-function widget:TweakMouseMove(x,y,dx,dy,button)
-		if pressedToMove then
-		if moveStartX == nil then                                                      -- move widget on y axis
-			moveStartX = x - widgetPosX
-		end
-		if moveStartY == nil then                                                      -- move widget on y axis
-			moveStartY = y - widgetPosY
-		end
-		widgetPosX = widgetPosX + dx
-		widgetPosY = widgetPosY + dy
-
-		if widgetPosY <= 0 then
-			widgetPosY = 0
-		end
-		if widgetPosY + widgetHeight >= vsy then
-			widgetPosY = vsy - widgetHeight
-		end
-		if widgetPosX < 5 then
-			widgetPosX = 5
-		end
-		if widgetPosX + widgetWidth + 5 > vsx then
-			widgetPosX = vsx - widgetWidth - 5
-		end
-	end
-	
-end
-
-function widget:TweakMousePress(x, y, button)
-	if button == 1 then
-		if IsOnButton(x,y,widgetPosX,widgetPosY,widgetPosX+widgetWidth,widgetPosY+widgetHeight) then
-			pressedToMove = true
-			return true
-		end
-	else
-		return false
-	end
-end
-
-function widget:TweakMouseRelease(x,y,button)
-	pressedToMove = false                                             
-end
-
-function IsOnButton(x, y, BLcornerX, BLcornerY,TRcornerX,TRcornerY)
-	if BLcornerX == nil then return false end
-	-- check if the mouse is in a rectangle
-
-	return x >= BLcornerX and x <= TRcornerX
-						  and y >= BLcornerY
-						  and y <= TRcornerY
-
-end
 
 	-----------------
 	-- SAVE/LOAD --

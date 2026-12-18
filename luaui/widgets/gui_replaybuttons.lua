@@ -119,7 +119,7 @@ function widget:Update()
 			wantedSpeed = nil
 		end
 	end
-	if #Spring.GetSelectedUnits () ~=0 then isActive = false else isActive = true end
+	isActive = Spring.GetSelectedUnitsCount() == 0
 end
 
 function widget:GameFrame (f)	

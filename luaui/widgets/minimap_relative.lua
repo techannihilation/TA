@@ -58,6 +58,8 @@ end
 
 
 function widget:ViewResize(viewSizeX, viewSizeY)
+  -- The draggable minimap owns both its geometry and its hit targets.
+  if WG.redMinimapActive then return end
   -- the extra 2 pixels are for the minimap border
   local xp = math.floor(viewSizeX * xmax) - xoff - 2
   local yp = math.floor(viewSizeY * ymax) - yoff - 2

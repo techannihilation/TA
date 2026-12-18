@@ -61,7 +61,6 @@ local function IncludeRedUIFrameworkFunctions()
 	SetTooltip = WG.Red.SetTooltip
 	GetSetTooltip = WG.Red.GetSetTooltip
 	Screen = WG.Red.Screen
-	GetWidgetObjects = WG.Red.GetWidgetObjects
 end
 
 local function RedUIchecks()
@@ -85,45 +84,25 @@ local function RedUIchecks()
 	return true
 end
 
-local function AutoResizeObjects() --autoresize v2
-	local vsx, vsy = Screen.vsx, Screen.vsy
-	local newScale = mapScale()
-	if newScale ~= lastScale then
-		local lx = LastAutoResizeX or 1272
-		local objects = GetWidgetObjects(widget)
-		local scale = newScale / lastScale
-		for i=1,#objects do
-			local o = objects[i]
-			local adjust = 0
-			if ((o.movableslaves) and (#o.movableslaves > 0)) then
-				adjust = (o.px*scale+o.sx*scale)-vsx
-				if (((o.px+o.sx)-lx) == 0) then
-					o._moveduetoresize = true
-				end
-			end
-			if (o.px) then o.px = o.px * scale end
-			if (o.py) then o.py = o.py * scale end
-			if (o.sx) then o.sx = o.sx * scale end
-			if (o.sy) then o.sy = o.sy * scale end
-			if (o.fontsize) then o.fontsize = o.fontsize * scale end
-			if (adjust > 0) then
-				o._moveduetoresize = true
-				o.px = o.px - adjust
-				for j=1,#o.movableslaves do
-					local s = o.movableslaves[j]
-					s.px = s.px - adjust/scale
-				end
-			elseif ((adjust < 0) and o._moveduetoresize) then
-				o._moveduetoresize = nil
-				o.px = o.px - adjust
-				for j=1,#o.movableslaves do
-					local s = o.movableslaves[j]
-					s.px = s.px - adjust/scale
-				end
-			end
-		end
-		LastAutoResizeX, lastScale = vsx, newScale
-	end
+local rMinimap, moveHandle, resizeHandle
+
+local function AutoResizeObjects()
+	-- Scale the panel once, then place both handles from the same corner.
+	-- Keep the handles on screen even after shrinking the window.
+	local scale = mapScale()
+	local ratio = scale / lastScale
+	lastScale = scale
+	local bw, bh = Config.minimap.bsx * scale, Config.minimap.bsy * scale
+	local panel = rMinimap
+	panel.sx = math.min(Screen.vsx, math.max(2 * bw, panel.sx * ratio))
+	panel.sy = math.min(Screen.vsy - bh, math.max(bh + 1, panel.sy * ratio))
+	panel.px = math.max(0, math.min(panel.px * ratio, Screen.vsx - panel.sx))
+	panel.py = math.max(0, math.min(panel.py * ratio, Screen.vsy - panel.sy - bh))
+	resizeHandle.sx, resizeHandle.sy = bw, bh
+	moveHandle.sx, moveHandle.sy = bw, bh
+	resizeHandle.px = panel.px + panel.sx - bw
+	resizeHandle.py = panel.py + panel.sy - 1
+	moveHandle.px, moveHandle.py = resizeHandle.px - bw, resizeHandle.py
 end
 
 local function createminimap(r)
@@ -174,6 +153,16 @@ local function createminimap(r)
 		},
 	}
 	
+	widget.RedUIIdle = function(x, y)
+		-- Include both handles below the map so a direct entry wakes them.
+		return movebutton.active == false and resizebutton.active == false
+			and movebutton.wasActive == false and resizebutton.wasActive == false
+			and not movebutton.fadeStart and not resizebutton.fadeStart
+			and not movebutton.wasclicked and not resizebutton.wasclicked
+			and (x < minimap.px or y < minimap.py or x > resizebutton.px + resizebutton.sx
+				or y > resizebutton.py + resizebutton.sy)
+	end
+
 	New(movebutton)
 	New(resizebutton)
 	New(minimap)
@@ -190,7 +179,7 @@ local function createminimap(r)
 		self._mouseover = true
 	end
 	resizebutton.mousenotover = function(mx,my,self)
-		if ((not minimap._mouseover) and (not movebutton._mouseover)) then
+		if not self.wasclicked and not minimap._mouseover and not movebutton._mouseover then
 			self.active = false --deactivate
 		end
 		
@@ -213,7 +202,7 @@ local function createminimap(r)
 		self._mouseover = true
 	end
 	movebutton.mousenotover = function(mx,my,self)
-		if ((not minimap._mouseover) and (not resizebutton._mouseover)) then
+		if not self.wasclicked and not minimap._mouseover and not resizebutton._mouseover then
 			self.active = false --deactivate
 		end
 		
@@ -227,15 +216,18 @@ local function createminimap(r)
 	minimap.onupdate=function(self)
 		self.sx = resizebutton.px-self.px+resizebutton.sx
 		self.sy = resizebutton.py-self.py+1
+
+		-- Entering the handles directly from below must also wake them.
+		local mouse = WG.Red.Mouse
+		if mouse.y >= resizebutton.py and mouse.y <= resizebutton.py + resizebutton.sy
+				and mouse.x >= movebutton.px and mouse.x <= resizebutton.px + resizebutton.sx then
+			movebutton.active, resizebutton.active = nil, nil
+		end
 	end
 	resizebutton.onupdate=function(self)
-		if (self._mouseover) then
-			self.minpx = minimap.px+r.bsx-1
-			self.minpy = minimap.py+r.bsx
-		else
-			self.minpx = 0
-			self.minpy = 0
-		end
+		-- Moving both handles together must not enforce the resize minimum.
+		self.minpx = self.wasclicked and minimap.px + movebutton.sx or 0
+		self.minpy = self.wasclicked and minimap.py + self.sy or 0
 		self.maxpx = Screen.vsx
 		self.maxpy = Screen.vsy
 	end
@@ -261,7 +253,7 @@ local function createminimap(r)
 		movebutton,
 	}
 	
-	return minimap
+	return minimap, movebutton, resizebutton
 end
 
 function widget:Initialize()
@@ -270,91 +262,61 @@ function widget:Initialize()
 	PassedStartupCheck = RedUIchecks()
 	if (not PassedStartupCheck) then return end
 	
-	rMinimap = createminimap(Config.minimap)
+	rMinimap, moveHandle, resizeHandle = createminimap(Config.minimap)
+	WG.redMinimapActive = true
 	
 	glSlaveMiniMap(true)
 	
 	AutoResizeObjects() --fix for displacement on crash issue
 end
 
+local lastX, lastY, lastWidth, lastHeight
 local frameList, frameDirty = nil, true
 function widget:ViewResize(vsx, vsy)
 	frameDirty = true
+	lastX = nil -- the engine may reset its geometry on a window resize
 	if PassedStartupCheck then
 		Screen.vsx, Screen.vsy = vsx, vsy
 		AutoResizeObjects()
 	end
 end
 
-local lastPos = {}
-local lastResizeX, lastResizeY
 local stateCheckFrame = 0
-local stateCheckRate = 5
 
 function widget:Update()
 	stateCheckFrame = stateCheckFrame + 1
-	if stateCheckFrame >= stateCheckRate then
+	if stateCheckFrame >= 5 then
 		stateCheckFrame = 0
-
-		local _,_,_,_,minimized,maximized = sGetMiniMapGeometry()
-		if (maximized) then
-			--hack to reset state minimap
-			glSlaveMiniMap(false) 
+		local _, _, _, _, minimized, maximized = sGetMiniMapGeometry()
+		if minimized or maximized then
+			glSlaveMiniMap(false)
 			glSlaveMiniMap(true)
-			----
 		end
-		
-		if (minimized) then
+		if minimized or sGetCameraState(false) == "ov" then
 			rMinimap.active = false
-			--hack to reset state minimap
-			glSlaveMiniMap(false) 
-			glSlaveMiniMap(true)
-			----
 		else
 			rMinimap.active = nil
 		end
-		
-		local st = sGetCameraState()
-		if (st.name == "ov") then --overview camera
-			rMinimap.active = false
-		elseif not minimized then
-			rMinimap.active = nil
-		end
 	end
 
-	if lastResizeX ~= Screen.vsx or lastResizeY ~= Screen.vsy then
-		AutoResizeObjects()
-		lastResizeX = Screen.vsx
-		lastResizeY = Screen.vsy
-	end
-
+	local x, y, w, h = rMinimap.px, rMinimap.py, rMinimap.sx, rMinimap.sy
+	if x == lastX and y == lastY and w == lastWidth and h == lastHeight then return end
+	lastX, lastY, lastWidth, lastHeight = x, y, w, h
+	frameDirty = true
 	local pad = math.max(1, math.floor(3 * lastScale))
-	local px = rMinimap.px + pad + 0.5
-	local py = rMinimap.py + pad + 0.5
-	local sx = math.max(1, rMinimap.sx - 2*pad) + 0.5
-	local sy = math.max(1, rMinimap.sy - 2*pad) + 0.5
-	if ((lastPos.px ~= px) or (lastPos.py ~= py) or (lastPos.sx ~= sx) or (lastPos.sy ~= sy)) then
-		frameDirty = true
-		sSendCommands(sformat("minimap geometry %i %i %i %i",
-		px,
-		py,
-		sx,
-		sy))
-	end
-	lastPos.px = px
-	lastPos.py = py
-	lastPos.sx = sx
-	lastPos.sy = sy
+	sSendCommands(sformat("minimap geometry %i %i %i %i",
+		x + pad + 0.5, y + pad + 0.5,
+		math.max(1, w - 2*pad) + 0.5, math.max(1, h - 2*pad) + 0.5))
 end
 
 function widget:DrawScreen()
 	if (rMinimap.active ~= nil) then
 		return
 	end
-	-- this makes jK rage
+	-- Start with clean screen state. Recoil restores the matrices and
+	-- blending around its cached minimap draw.
 	glResetState()
 	glResetMatrices()
-	----
 	
 	if frameDirty then
 		local x, y = rMinimap.px, Screen.vsy - rMinimap.py
@@ -364,14 +326,10 @@ function widget:DrawScreen()
 	end
 	gl.CallList(frameList)
 	glDrawMiniMap()
-	
-	-- this makes jK rage
-	glResetState()
-	glResetMatrices()
-	----
 end
 
 function widget:Shutdown()
+	WG.redMinimapActive = nil
 	if frameList then gl.DeleteList(frameList) end
 	glSlaveMiniMap(false)
 	sSendCommands("minimap geometry "..oldMinimapGeometry)

@@ -1,5 +1,4 @@
 include("colors.h.lua")
-include("keysym.h.lua")
 local versionNumber = "2.03"
 
 function widget:GetInfo()
@@ -676,22 +675,5 @@ if showGui then
                 end
             end
         end
-    end
-
-    function widget:TweakMousePress(mx, my, mb)
-        if lockPlayerID ~= nil and (mb == 2 or mb == 3) and widget:IsAbove(mx,my) then
-            return true
-        end
-    end
-
-    function widget:TweakMouseMove(mx, my, dx, dy)
-        if xPos + dx >= -1 and xPos + (panelWidth*sizeMultiplier) + dx - 1 <= vsx then
-            xRelPos = xRelPos + dx/vsx
-        end
-        if yPos + dy >= -1 and yPos + (panelHeight*sizeMultiplier) + dy - 1<= vsy then
-            yRelPos = yRelPos + dy/vsy
-        end
-        xPos, yPos = xRelPos * vsx,yRelPos * vsy
-        createGuiList()
     end
 end

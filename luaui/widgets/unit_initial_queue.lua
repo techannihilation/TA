@@ -390,7 +390,7 @@ function widget:Initialize()
 		WG["faction_change"] = InitializeFaction
 	end
 
-	processGuishader()
+	self:ViewResize(vsx, vsy)
 end
 
 function processGuishader()
@@ -582,13 +582,13 @@ function widget:DrawScreen()
 	local CurMouseState = {Spring.GetMouseState()}
 
 	local row = 1 + math.floor((wt - CurMouseState[2]) / ((iconHeight + borderSize) * widgetScale))
-	local col = 1 + math.floor((wl - CurMouseState[1]) / ((iconWidth + borderSize) * widgetScale))
+	local col = -math.floor((CurMouseState[1] - wl) / ((iconWidth + borderSize) * widgetScale))
 
 	if TraceDefID(CurMouseState[1], CurMouseState[2]) then
 		gl.Translate(-((iconWidth * widgetScale) * col), -((iconHeight * widgetScale) * row), 0)
 		gl.Texture(buttonhighlight)
 		gl.Color(hoverColor)
-		DrawRect(iconPadding * widgetScale, iconPadding * widgetScale, iconWidth - iconPadding * widgetScale, iconHeight - iconPadding * widgetScale)
+		DrawRect(iconPadding * widgetScale, iconPadding * widgetScale, (iconWidth - iconPadding) * widgetScale, (iconHeight - iconPadding) * widgetScale)
 		gl.Color(hoverColor[1], hoverColor[2], hoverColor[3], hoverColor[4] / 1.5)
 		glBlending(GL_SRC_ALPHA, GL_ONE)
 		DrawRect(iconPadding * widgetScale, iconPadding * widgetScale, (iconWidth - iconPadding) * widgetScale, (iconHeight - iconPadding) * widgetScale)
@@ -980,8 +980,8 @@ end
 
 function widget:ViewResize(newX, newY)
 	vsx, vsy = newX, newY
-	widgetScale = (0.6 + (vsx * vsy / 4000000)) * customScale
-	processGuishader()
+	widgetScale = (0.6 + vsx * vsy / 4000000) * customScale * ui.ScaleFactor()
+	if not sDefID then return end
 	local sBuilds = UnitDefs[sDefID].buildOptions
 	local numCols = math.min(#sBuilds, maxCols)
 	local numRows = math.ceil(#sBuilds / numCols)
@@ -1003,6 +1003,7 @@ function widget:ViewResize(newX, newY)
 	if wt > vsy then
 		wt = vsy
 	end
+	processGuishader()
 end
 
 ------------------------------------------------------------

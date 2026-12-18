@@ -13,90 +13,67 @@ end
 -------------------------------------------------------------------------------
 -------------------------------------------------------------------------------
 local CMD_LOAD_UNITS = CMD.LOAD_UNITS
-local unitstodraw = {}
-local transID = nil
-
-local validTrans = {}
+local transports = {}
+local circles, circleCount = {}, 0
 
 function widget:Initialize()
-        for i=1,#UnitDefs do
-                local unitDefID = UnitDefs[i]
-                if unitDefID.transportSize and unitDefID.transportSize > 0 then
-                    validTrans[i] = true
-                end
+    for id = 1, #UnitDefs do
+        local def = UnitDefs[id]
+        if def.transportSize and def.transportSize > 0 then
+            transports[id] = def
         end
+    end
 end
 
 function widget:GameFrame(n)
-    local unitcount = 0
-	if (n % 2 == 1) then
-    unitstodraw = {}
-	local _,cmdID,_ = Spring.GetActiveCommand()
-	local selectedUnits = Spring.GetSelectedUnits()
-	if #selectedUnits == 1 then
-		if validTrans[Spring.GetUnitDefID(selectedUnits[1])] then
-        		transID = selectedUnits[1]
-		end
-        elseif #selectedUnits > 1 then
-                for _,unitID in pairs(selectedUnits) do
-                    
-                    local unitdefID = Spring.GetUnitDefID(unitID)
-                    if validTrans[unitdefID] then
-                       transID = unitID
-                       unitcount = unitcount + 1
-                       if unitcount > 1 then 
-                           transID = nil
-                           return end
-                    end
-                end
-        else
-		transID = nil
-		return
-	end
+    if n % 2 == 0 then return end
+    circleCount = 0
+    local _, command = Spring.GetActiveCommand()
+    if command ~= CMD_LOAD_UNITS then return end
 
-        
-        if transID then
-        local TransDefID = Spring.GetUnitDefID(transID)
-        local udTrans = UnitDefs[TransDefID]
-	local transMassLimit = udTrans.transportMass
-        local transCapacity = udTrans.transportCapacity
-        local transportSize = udTrans.transportSize
-	if cmdID == CMD_LOAD_UNITS then
-		local visibleUnits = Spring.GetVisibleUnits()
-		if #visibleUnits then
-                        for i=1, #visibleUnits do
-                        local unitID = visibleUnits[i]
-                        local visableID = Spring.GetUnitDefID(unitID)
-			local isinTrans = Spring.GetUnitIsTransporting(transID)
-                        if #isinTrans >= transCapacity then
-                            return
-                        end
-			if transID and transID ~= visableID then
-				local ud = UnitDefs[visableID]
-				local passengerMass = ud.mass
-                                local passengerX = ud.xsize/2
-                                if (passengerMass <= transMassLimit) and (passengerX <= transportSize) and not ud.cantBeTransported and not Spring.IsUnitIcon(unitID) then 
-                                    local x, y, z = Spring.GetUnitBasePosition(unitID)
-                                    if (x) then
-                                         unitstodraw[unitID] = {pos = {x,y,z},size = (passengerX*24)}
-                                    end
-                                end
-                               end
-                            end
-			end
-		end
-	end
+    -- Show capacity for exactly one transport, even in a mixed selection.
+    local transportID, transport
+    local selected = Spring.GetSelectedUnits()
+    for i = 1, #selected do
+        local def = transports[Spring.GetUnitDefID(selected[i])]
+        if def then
+            if transportID then return end
+            transportID, transport = selected[i], def
+        end
+    end
+    if not transportID then return end
+
+    local passengers = Spring.GetUnitIsTransporting(transportID)
+    if not passengers or #passengers >= transport.transportCapacity then return end
+
+    local maxMass, maxSize = transport.transportMass, transport.transportSize
+    local visible = Spring.GetVisibleUnits(-1, nil, false)
+    if not visible then return end
+    for i = 1, #visible do
+        local unitID = visible[i]
+        local def = UnitDefs[Spring.GetUnitDefID(unitID)]
+        if unitID ~= transportID and def and not def.cantBeTransported
+                and def.mass <= maxMass and def.xsize / 2 <= maxSize then
+            local x, y, z = Spring.GetUnitBasePosition(unitID)
+            if x then
+                -- Reuse the circle storage across scans.
+                circleCount = circleCount + 1
+                local circle = circles[circleCount] or {}
+                circle[1], circle[2], circle[3], circle[4] = x, y, z, def.xsize * 12
+                circles[circleCount] = circle
+            end
+        end
     end
 end
 
 function widget:DrawWorldPreUnit()
+    if circleCount == 0 then return end
     gl.LineWidth(6)
     gl.Color(0, 0.8, 0, 0.37)
-    for unitID,_ in pairs(unitstodraw) do
-        local pos = unitstodraw[unitID].pos
-        local size = unitstodraw[unitID].size
-        gl.DrawGroundCircle(pos[1], pos[2], pos[3], size, 3)
+    for i = 1, circleCount do
+        local circle = circles[i]
+        gl.DrawGroundCircle(circle[1], circle[2], circle[3], circle[4], 3)
     end
-    gl.Color(1,1,1,1)
+    gl.Color(1, 1, 1, 1)
     gl.LineWidth(1)
 end
