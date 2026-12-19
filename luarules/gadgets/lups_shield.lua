@@ -1,7 +1,7 @@
 function gadget:GetInfo()
 	return {
 		name = "Lups Shield",
-		desc = "Displays shield domes and brief flashes at projectile contacts",
+		desc = "Displays shield domes and expanding impact waves",
 		author = "GoogleFrog, Tech Annihilation contributors",
 		license = "GNU GPL, v2 or later",
 		layer = 1500,
@@ -15,7 +15,15 @@ if gadgetHandler:IsSyncedCode() then
 		startX, startY, startZ, hitX, hitY, hitZ)
 		-- Subsequent repulsion ticks may carry an empty contact position.
 		if hitX ~= 0 or hitY ~= 0 or hitZ ~= 0 then
-			SendToUnsynced(hitAction, unitID, Spring.GetGameFrame(), hitX, hitY, hitZ)
+			-- Base damage only controls the visual intensity. The engine resolves the hit.
+			local damage
+			if projectileID >= 0 then
+				damage = Spring.GetProjectileDamages(projectileID, 0)
+			elseif beamUnit and beamSlot then
+				damage = Spring.GetUnitWeaponDamages(beamUnit, beamSlot, 0)
+			end
+			local strength = math.sqrt(math.min(1, math.max(0.09, (damage or 100) / 400)))
+			SendToUnsynced(hitAction, unitID, Spring.GetGameFrame(), hitX, hitY, hitZ, strength)
 		end
 		return false
 	end
@@ -108,21 +116,11 @@ function gadget:GameFrame(frame)
 	end
 end
 
-local function shieldHit(_, unitID, frame, x, y, z)
+local function shieldHit(_, unitID, frame, x, y, z, strength)
 	local fx = shields[unitID]
 	if not fx or not fx.visibleToMyAllyTeam then return end
 	if enemyShields[unitID] and not Spring.IsPosInLos(x, y, z, myAllyTeam) then return end
-
-	-- Reuse slots under sustained fire and cap work per visible shield.
-	local hits = fx.hits
-	if not hits then
-		hits = {}
-		fx.hits = hits
-	end
-	local slot = (fx.lastHitSlot or 0) % 4 + 1
-	local hit = hits[slot] or {}
-	hit.x, hit.y, hit.z, hit.frame = x, y, z, frame
-	hits[slot], fx.lastHitSlot = hit, slot
+	fx:AddImpact(frame, x, y, z, strength)
 end
 
 function gadget:Initialize()
