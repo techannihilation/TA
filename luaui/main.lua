@@ -15,6 +15,29 @@ VFS.Include("init.lua", nil, VFS.ZIP)
 
 Spring.SendCommands({"ctrlpanel " .. LUAUI_DIRNAME .. "ctrlpanel.txt"})
 
+-- Set the far limit before the terrain renderer caches its first visible patches.
+do
+  local x, z = Game.mapSizeX, Game.mapSizeZ
+  local span = math.max(x, z)
+  local limit = 65536 -- Recoil's MAX_VIEW_RANGE
+  -- Match the zoom distances in OverheadController and SpringController.
+  local baseHeight = 9.5 * span / Game.squareSize
+  local taZoom = baseHeight * Spring.GetConfigFloat("OverheadMaxHeightFactor", 1)
+  local zoom = math.max(taZoom, 1.333 * span)
+  local required = math.min(limit, math.ceil(zoom + math.sqrt(x*x + z*z)))
+  local _, _, _, current = gl.GetViewRange()
+  if required > current then
+    Spring.SendCommands("maxviewrange " .. required)
+  end
+
+  -- At the default TA tilt and FOV the top of the view is ~1.26 times as
+  -- distant as the focus. Leave extra room for fog when panning to a corner.
+  local safeZoom = limit * 0.65
+  if taZoom > safeZoom then
+    Spring.SetConfigFloat("OverheadMaxHeightFactor", safeZoom / baseHeight, true)
+  end
+end
+
 VFS.Include(LUAUI_DIRNAME .. 'utils.lua', utilFile)
 
 include("setupdefs.lua")
