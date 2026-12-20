@@ -41,8 +41,9 @@ local env = setmetatable({
         end,
     },
 }, {__index = _G})
-env.VFS.Include = function()
-    return setfenv(assert(loadfile('luaui/widgets/Include/Classic.lua')), env)()
+env.VFS.Include = function(path)
+    local file = assert(path:match("^LuaUI/Widgets/(.*)"))
+    return setfenv(assert(loadfile("luaui/widgets/" .. file)), env)()
 end
 local function loadWidget(name)
     env.widget = {}
@@ -121,7 +122,9 @@ local stock = 10
 spring.GetTeamResources = function() return stock, 100, 0, 5, 0, 0, 0, 0 end
 spring.GetTeamColor = function() return 1, 1, 1 end
 spring.GetPlayerList = function() return {} end
-spring.GetPlayerInfo, spring.GetSpectatingState, spring.IsReplay = noop, noop, noop
+local spectating = false
+spring.GetPlayerInfo, spring.IsReplay = noop, noop
+spring.GetSpectatingState = function() return spectating end
 spring.ShareResources = function(id, kind, amount)
     assert(amount > 0)
     transfers[kind] = id
@@ -153,6 +156,59 @@ allies:GameFrame(32)
 allies:Update()
 allies:MouseRelease(1380,776,1)
 assert(transfers.metal == 1, "one-pixel metal bar did not send resources")
+spectating = true
+assert(not allies:MousePress(1380,776,1))
+assert(allies:MousePress(1380,776,2))
+local beforeDrag = lists
+for i=1,10 do
+    allies:MouseMove(1380-i*10,776-i*10,-10,-10,2)
+    allies:DrawScreen()
+end
+assert(lists == beforeDrag, "dragging should reuse cached bars")
+allies:MouseRelease(1280,676,2)
+assert(allies:IsAbove(1280,676) and not allies:IsAbove(1380,776))
+allies:ViewResize(1600,900)
+spectating = false
+assert(allies:MousePress(1280,676,1), "resource hit area did not move with bars")
+allies:MouseRelease(1280,676,1)
 allies:Shutdown()
 assert(lists == deleted)
-print("Live factory, selection and ally resource scaling and display list reuse passed")
+-- Stats should move both cached lists and keep sorting and close targets aligned.
+scale = 1
+env.gl.GetViewSizes = screen
+env.widgetHandler.UpdateCallIn, env.widgetHandler.RemoveCallIn = noop, noop
+spring.GetAllyTeamList = function() return {} end
+local hoverRect
+env.gl.Rect = function(...) hoverRect = {...} end
+local stats = loadWidget("gui_teamstats")
+env.WG.teamstats.toggle(true)
+local startLists = lists
+assert(stats:MousePress(960,540,2))
+stats:MouseMove(1080,330)
+stats:MouseRelease(1080,330,2)
+assert(stats:IsAbove(1080,330) == "mainPanel" and not stats:IsAbove(960,540))
+stats:DrawScreen()
+assert(lists == startLists, "dragging should reuse both Stats lists")
+stats:MousePress(5,5,1)
+stats:MouseRelease(5,5,1)
+stats:GameFrame(30)
+assert(stats:IsAbove(1080,330) == "mainPanel", "Stats closed or moved after refresh")
+stats:MousePress(650,330,1)
+stats:MouseRelease(650,330,1)
+assert(stats:GetConfigData().sortVar == "frame", "moved Stats header did not sort")
+x, y = 1520, 360
+assert(stats:IsAbove(x,y) == "close")
+local cached = lists
+hoverRect = nil
+stats:DrawScreen()
+assert(hoverRect and x-120 >= hoverRect[1] and x-120 <= hoverRect[3]
+    and y+210 >= hoverRect[2] and y+210 <= hoverRect[4], "missing hover on moved Stats close button")
+x, hoverRect = 1300, nil
+stats:DrawScreen()
+assert(not hoverRect and lists == cached, "Stats hover lingered or rebuilt the lists")
+stats:MousePress(1520,360,1)
+stats:MouseRelease(1520,360,1)
+assert(not stats:IsAbove(1080,330))
+stats:Shutdown()
+assert(lists == deleted)
+print("Live factory, selection, ally resources and Stats layout checks passed")

@@ -447,7 +447,7 @@ function widget:MousePress(x, y, button)
 	local cell = hitTest(x, y)
 	if cell then
 		if cell.pageDelta then
-			changePage(cell.grid, cell.pageDelta)
+			if button == 1 then changePage(cell.grid, cell.pageDelta) end
 		elseif button == 1 or button == 3 then
 			local command = cell.grid.commands[cell.index]
 			local index = Spring.GetCmdDescIndex(command.id)
@@ -476,12 +476,8 @@ function widget:MouseRelease(x, y, button)
 	return -1
 end
 
-function widget:MouseWheel(up)
-	local x, y = Spring.GetMouseState()
-	if not self:IsAbove(x, y) then return false end
-	local cell = hitTest(x, y)
-	if cell then changePage(cell.grid, up and -1 or 1) end
-	return true
+function widget:MouseWheel()
+	return self:IsAbove(Spring.GetMouseState())
 end
 
 -- Let the engine assemble its real command descriptions, including orders

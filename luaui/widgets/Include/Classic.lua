@@ -29,6 +29,45 @@ function ui.Scale(vsx, vsy)
     return ui.BaseScale(vsx, vsy) * ui.ScaleFactor()
 end
 
+-- Keep cached geometry in its original coordinates. Each window owns its
+-- screen-space offset, independent of the current UI scale.
+local WindowDrag = {}
+WindowDrag.__index = WindowDrag
+
+function ui.WindowDrag()
+    return setmetatable({x = 0, y = 0}, WindowDrag)
+end
+
+function WindowDrag:SetBounds(w, h, left, bottom, right, top)
+    self.left, self.bottom, self.right, self.top = left, bottom, right, top
+    local reserved = WG.topbar and 31 * ui.Scale(w, h) or 0
+    self.maxX = w - right
+    self.maxY = math.max(0, h - top - reserved)
+    self.x = math.min(self.maxX, math.max(-left, self.x))
+    self.y = math.min(self.maxY, math.max(-bottom, self.y))
+end
+
+function WindowDrag:Contains(x, y)
+    x, y = x - self.x, y - self.y
+    return x >= self.left and x <= self.right and y >= self.bottom and y <= self.top
+end
+
+function WindowDrag:Start(x, y)
+    if self:Contains(x, y) then
+        self.grabX, self.grabY = x - self.x, y - self.y
+    end
+end
+
+function WindowDrag:Move(x, y)
+    if not self.grabX then return end
+    self.x = math.min(self.maxX, math.max(-self.left, x - self.grabX))
+    self.y = math.min(self.maxY, math.max(-self.bottom, y - self.grabY))
+end
+
+function WindowDrag:Stop()
+    self.grabX, self.grabY = nil, nil
+end
+
 -- Keep reference windows compact while preserving readable text on smaller screens.
 function ui.ReferenceScale(vsx, vsy)
     local base = ui.BaseScale(vsx, vsy)

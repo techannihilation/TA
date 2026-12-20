@@ -106,8 +106,8 @@ local gl = setmetatable({
         return true
     end,
     TexRect = function(x, y, right, top)
-        -- 57 pixel cells previously had a six pixel frame on each side.
-        assert(math.abs(right - x - 53.4) < 0.001 and math.abs(top - y - 53.4) < 0.001)
+        -- 46 pixel selection cells have a 1.5 pixel frame on each side.
+        assert(math.abs(right - x - 43) < 0.001 and math.abs(top - y - 43) < 0.001)
         pictures = pictures + 1
     end,
     CreateList = function(draw)

@@ -87,7 +87,7 @@ end
 -- Supported controls survive filtering. Custom profiles from the old UI use
 -- a one-based water index and numeric decals. Removed keys are not applied.
 local buildModel = load("Include/ClassicSettings.lua")
-local profiles = {old = {water=5, decals=2, treeradius=300, shadows=false}}
+local profiles = {old = {water=5, decals=2, treeradius=300, shadows=false, msaa=8}}
 local minimal = buildModel({knownWidgets={}}, {}, {})
 assert(#minimal.tabs == 5, "no empty Game tab without game widgets")
 for _, section in ipairs(minimal.tabs) do assert(#section.pages >= 1) end
@@ -103,12 +103,13 @@ for _, section in ipairs(effects.tabs) do
         for _, f in ipairs(page) do graphicFields[f.id] = f end
     end
 end
+effects.edit(graphicFields.msaa, 2)
 effects.edit(graphicFields.preset, 1)
 assert(graphicFields.nanobeamamount.value == 4 and not graphicFields.lups.value)
 assert(prefs.NanoBeamAmount == 4 and not commands["water 1"])
 assert(effects.edit(graphicFields.preset, 2), "changed providers require a fresh model")
 assert(graphicFields.nanobeamamount.value == 6 and graphicFields.lups.value and lups.active)
-assert(prefs.NanoBeamAmount == 6 and prefs.MSAALevel == 4 and commands["water 3"])
+assert(prefs.NanoBeamAmount == 6 and prefs.MSAALevel == 2 and commands["water 3"])
 local before = writes
 assert(not effects.edit(graphicFields.preset, 2) and writes == before, "unchanged preset was rewritten")
 effects.edit(graphicFields.preset, 1)
@@ -127,7 +128,7 @@ for _, section in ipairs(model.tabs) do
         end
     end
 end
-assert(#model.tabs == 6 and #tabs.Quick[1] == 7)
+assert(#model.tabs == 6 and #tabs.Quick[1] == 9)
 assert(#tabs.Graphics == 3 and #tabs.Interface == 3, "compact detail pages")
 local function shows(page, field)
     for _, row in ipairs(page) do
@@ -136,13 +137,17 @@ local function shows(page, field)
     return false
 end
 assert(not shows(tabs.Quick[1], fields.bars))
+assert(tabs.Quick[1][2] == fields.msaa and shows(tabs.Graphics[1], fields.msaa))
+for _, choice in ipairs(fields.preset.choices) do
+    assert(choice[3].msaa == nil, "Presets must ignore anti-aliasing")
+end
 assert(tabs.Interface[1][3] == fields.bars and tabs.Interface[1][4] == fields.dps)
 assert(shows(tabs.Interface[2], fields.queue) and not shows(tabs.Game[1], fields.queue))
 assert(shows(tabs.Interface[3], fields.ally) and shows(tabs.Interface[3], fields.enemy))
 assert(shows(tabs.Controls[1], fields.mousefx))
 assert(shows(tabs.Interface[1], fields.ota), "old icons should be on the first Interface page")
 assert(shows(tabs.Interface[1], fields.featuredrawdist) and shows(tabs.Graphics[2], fields.featuredrawdist))
-for _, id in ipairs({"movespeed", "speed", "reverse", "edge"}) do
+for _, id in ipairs({"movespeed", "speed", "reverse", "edgescroll", "edge"}) do
     assert(shows(tabs.Quick[1], fields[id]) and shows(tabs.Controls[1], fields[id]))
 end
 model.edit(fields.ota, true)
@@ -151,6 +156,7 @@ assert(not fields.bloom and not fields.treeradius and not fields.laser)
 assert(fields.shadows.value == 0 and fields.vsync.value == -2)
 assert(fields.ally.value and fields.allyair.value and not fields.allyground.value)
 model.edit(fields.preset, #fields.preset.choices)
+assert(fields.msaa.value == 2 and prefs.MSAALevel == 2)
 assert(fields.water.value == 4 and fields.decals.value == true)
 model.edit(fields.speed, 28)
 model.edit(fields.ally, true)
@@ -173,30 +179,34 @@ model.edit(fields.reverse, false)
 model.edit(fields.speed, 28)
 assert(prefs.ScrollWheelSpeed == -28)
 
--- A zero width alone still scrolls at the outermost pixel in Recoil.
+-- Width and scrolling are independent in both display modes.
+assert(not fields.edgedynamic and fields.edgescroll.value)
+assert(fields.edge.min == 0 and fields.edge.max == 2 and fields.edge.step == 0.01)
 assert(fields.edge.value == 2)
-model.edit(fields.edge, 0)
-assert(prefs.EdgeMoveWidth == 0 and prefs.FullscreenEdgeMove == 0 and prefs.WindowedEdgeMove == 0)
-model.edit(fields.edge, 0.3)
-assert(math.abs(prefs.EdgeMoveWidth - 0.003) < 1e-8)
-assert(prefs.FullscreenEdgeMove == 1 and prefs.WindowedEdgeMove == 1)
 local edgeWrites = writes
-model.edit(fields.edge, 0.5)
-assert(writes == edgeWrites + 1 and prefs.ScrollWheelSpeed == -28)
-model.edit(fields.edgedynamic, false)
-assert(prefs.EdgeMoveDynamic == 0)
+model.edit(fields.edge, 0)
+assert(prefs.EdgeMoveWidth == 0 and fields.edgescroll.value and writes == edgeWrites + 1)
+model.edit(fields.edgescroll, false)
+assert(prefs.FullscreenEdgeMove == 0 and prefs.WindowedEdgeMove == 0)
+model.edit(fields.edge, 0.01)
+assert(math.abs(prefs.EdgeMoveWidth - 0.0001) < 1e-8)
+assert(prefs.FullscreenEdgeMove == 0 and prefs.WindowedEdgeMove == 0)
+model.edit(fields.edgescroll, true)
+assert(prefs.FullscreenEdgeMove == 1 and prefs.WindowedEdgeMove == 1)
 prefs.WindowedEdgeMove = 0
 model.edit(fields.mode, 3)
-assert(fields.edge.value == 0, "windowed mode has edge scrolling disabled")
+assert(not fields.edgescroll.value and fields.edge.value == 0.01)
 model.edit(fields.mode, 1)
-assert(fields.edge.value == 0.5)
+assert(fields.edgescroll.value and fields.edge.value == 0.01)
 
 -- Exercise the widget itself with the mouse and keyboard.
 load("gui_options.lua")
 local presets = {}
 for i=1,10 do presets["User "..i] = {version=2, particles=i*500} end
 widget:SetConfigData({customPresets=presets})
+prefs.EdgeMoveDynamic, prefs.EdgeMoveWidth = 0, 0.05
 widget:Initialize()
+assert(prefs.EdgeMoveDynamic == 1 and prefs.EdgeMoveWidth == 0.02)
 assert(next(callbacks) == nil)
 local function click(name, button)
     button = button or 1
@@ -230,11 +240,23 @@ click("Fast")
 assert(prefs.Water == 1 and writes > previous, "preset changes must be live")
 previous = writes
 assert(labels.Fast and not labels.Balanced, "the preset menu should close after selection")
+click(fields.msaa.name)
+click("8x")
+assert(prefs.MSAALevel == 8 and labels.Fast, "MSAA must not change the active preset")
+click("Graphics")
+assert(labels["8x"] and labels.Fast)
+click(fields.preset.name)
+click("High")
+click("Quick")
+assert(labels.High and labels["8x"] and prefs.MSAALevel == 8)
+click(fields.preset.name)
+click("Fast")
+assert(labels.Fast and labels["8x"] and prefs.MSAALevel == 8)
 for _, size in ipairs({{1024, 576}, {1280, 960}, {1920, 1080}}) do
     width, height = unpack(size)
     widget:ViewResize()
     widget:DrawScreen()
-    local spacing = labels[fields.preset.name][2] - labels[fields.scale.name][2]
+    local spacing = labels[fields.preset.name][2] - labels[fields.msaa.name][2]
     assert(spacing > 0 and spacing <= 30*scale, "Quick settings should use compact rows")
     assert(width - 2*left < 520*scale, "settings should fit a compact window")
     for tab=1,#model.tabs do
@@ -262,8 +284,17 @@ click(fields.bars.name)
 assert(visible, "undoing a change must also be live")
 local distanceY = labels["Feature distance"][2]
 local trackMid = left + 324*scale
-assert(widget:MousePress(trackMid, distanceY, 1))
-widget:MouseRelease(trackMid, distanceY, 1)
+local beforeDrag, oldWrites = lists, writes
+assert(widget:MousePress(trackMid, distanceY, 2))
+widget:MouseMove(trackMid+120, distanceY-50)
+widget:MouseRelease(trackMid+120, distanceY-50, 2)
+widget:DrawScreen()
+assert(lists == beforeDrag and writes == oldWrites, "middle drag changed settings or rebuilt Options")
+assert(widget:MousePress(trackMid+120, distanceY-50, 1))
+widget:MouseRelease(trackMid+120, distanceY-50, 1)
+assert(widget:MousePress(trackMid+120, distanceY-50, 2))
+widget:MouseMove(trackMid, distanceY)
+widget:MouseRelease(trackMid, distanceY, 2)
 widget:DrawScreen()
 assert(prefs.FeatureDrawDistance == 14000 and prefs.FeatureFadeDistance == 11200)
 click("Graphics")
@@ -310,12 +341,26 @@ click("Controls")
 previous = writes
 local edgeY = labels[fields.edge.name][2]
 local trackStart = left + 214*scale
-assert(widget:MousePress(trackStart, edgeY, 1))
-widget:MouseRelease(trackStart, edgeY, 1)
-widget:DrawScreen()
+assert(not labels["Gradual edge scrolling"] and labels["2%"])
+for i=0,200 do
+    local x = math.floor(trackStart + 216*scale*i/200 + 0.5)
+    assert(widget:MousePress(x, edgeY, 1))
+    widget:MouseRelease(x, edgeY, 1)
+    assert(math.abs(prefs.EdgeMoveWidth - i/10000) < 1e-8)
+end
+assert(writes == previous + 201, "each width step should only write the width")
+assert(prefs.WindowedEdgeMove == 0 and prefs.FullscreenEdgeMove == 1)
+click("Edge scrolling")
 assert(prefs.WindowedEdgeMove == 0 and prefs.FullscreenEdgeMove == 0)
 click("Quick")
-assert(labels["0%"] and writes == previous + 2, "skip the already disabled windowed flag")
+assert(labels["2%"])
+local quickY = labels["Edge scroll width"][2]
+assert(widget:MousePress(trackStart, quickY, 1))
+widget:MouseRelease(trackStart, quickY, 1)
+widget:DrawScreen()
+assert(labels["0%"] and prefs.EdgeMoveWidth == 0)
+click("Edge scrolling")
+assert(prefs.WindowedEdgeMove == 1 and prefs.FullscreenEdgeMove == 1 and prefs.EdgeMoveWidth == 0)
 previous = writes
 -- Drag through both endpoints, with enough motion events to exercise
 -- coalescing. The Options panel must stay still during live HUD changes.
@@ -399,12 +444,15 @@ widget:MouseRelease(x, row[2], 1)
 assert(alpha == 0.30)
 assert(widget:TextCommand("savepreset Effects"))
 local saved = presets.Effects
+assert(saved.msaa == nil, "Custom presets must not save anti-aliasing")
 assert(saved.commandsfx and saved.commandopacity == alpha and saved.mousefx, "moved effects must stay in presets")
 assert(saved.bars == nil and saved.queue == nil and saved.mode == nil and saved.vsync == nil)
 click("Command lines")
 assert(not fx.active and not labels["Command line opacity"])
 assert(widget:MousePress(0, 0, 1))
 widget:MouseRelease(0, 0, 1)
+assert(wg.options.isvisible(), "click outside closed Options")
+widget:KeyPress(27)
 assert(not wg.options.isvisible() and next(callbacks) == nil)
 widget:Shutdown()
 assert(not wg.options)

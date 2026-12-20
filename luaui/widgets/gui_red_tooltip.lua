@@ -46,7 +46,7 @@ end
 
 local function resource(texture, x, y, value)
     image(texture, x - 3.5, y - 8.5, 17)
-    fit(value, x + 13, y, 11.6, 70)
+    fit(value, x + 13, y, 12.6, 70)
 end
 
 local function panel()
@@ -73,37 +73,37 @@ local function panel()
         local x = d.icon and 73 or 8
         -- With health on the second row, keep the role in the heading.
         -- Give long roles their own line instead of shrinking the unit name.
-        local titleEnd = d.owner and 241 - min(51, ui.Width(d.owner, 11.5)) or 247
+        local titleEnd = d.owner and 241 - min(51, ui.Width(d.owner, 12.5)) or 247
         local role = d.hp and d.description
         local roleX = role and x + ui.Width(d.name, 14) + 6
-        local stacked = role and roleX + ui.Width(role, 10.5) > titleEnd
+        local stacked = role and roleX + ui.Width(role, 11.5) > titleEnd
         local titleY = stacked and 63 or 59
         color(ui.text)
         fit(d.name, x, titleY, 14, titleEnd - x)
         if d.owner then
             color(d.r, d.g, d.b, 1)
-            fit(d.owner, 247, titleY, 11.5, 51, "rv")
+            fit(d.owner, 247, titleY, 12.5, 51, "rv")
         end
         color(ui.muted)
         if stacked then
-            fit(role, x, 50, 11.5, 247 - x)
+            fit(role, x, 50, 12.5, 247 - x)
         elseif role then
-            fit(role, roleX, titleY, 11.5, titleEnd - roleX)
+            fit(role, roleX, titleY, 12.5, titleEnd - roleX)
         end
         if d.hp then
             local y = stacked and 37 or 42
-            local barEnd = min(178, 240 - ui.Width(d.hp, 11))
+            local barEnd = min(178, 240 - ui.Width(d.hp, 12))
             color(0.026, 0.044, 0.048, 1)
             rect(x, y - 2, barEnd, y + 3)
             color(d.fraction > 0.55 and ui.green or d.fraction > 0.25 and ui.accent or ui.red)
             rect(x, y - 2, x + (barEnd - x) * d.fraction, y + 3)
             color(ui.text)
-            text(d.hp, 247, y, 11, "rv")
+            text(d.hp, 247, y, 12, "rv")
         else
-            fit(d.description, x, 43, 11.8, 247 - x)
+            fit(d.description, x, 43, 12.8, 247 - x)
         end
         color(ui.muted)
-        fit(d.detail, x, stacked and 24 or 27, 11.2, 247 - x)
+        fit(d.detail, x, stacked and 24 or 27, 12.2, 247 - x)
         if d.m then
             local y = stacked and 10 or 12
             resource(metal, x, y, d.m)

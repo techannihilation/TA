@@ -64,6 +64,7 @@ local BAR_HEIGHT, BAR_SPACER, BAR_WIDTH, BAR_GAP
 local TOTAL_BAR_HEIGHT, TOP_HEIGHT, BAR_OFFSET
 local w, h, selfXoffset
 local x1,y1
+local dragX, dragY, previewX, previewY
 local mx, my
 local sentSomething = false
 local enabled       = false
@@ -109,7 +110,8 @@ local function updateGuishader()
 	if not enabled then
 		WG['guishader_api'].RemoveRect('allyres')
 	else
-		WG['guishader_api'].InsertRect(x1, y1, x1+w, y1+h, 'allyres')
+		local x, y = previewX or x1, previewY or y1
+		WG['guishader_api'].InsertRect(x, y, x+w, y+h, 'allyres')
 	end
   end
 end
@@ -126,6 +128,7 @@ function widget:Shutdown()
 end
 
 local function layoutRows()
+  dragX, dragY, previewX, previewY = nil, nil, nil, nil
   h = TOP_HEIGHT + #teamList * (TOTAL_BAR_HEIGHT + BAR_GAP)
   x1 = math.max(0, math.min(vsx - w, math.floor(vsx * xPercentage / 100 + 0.5)))
   y1 = math.max(0, math.min(vsy - h, math.floor(vsy * yPercentage / 100 + 0.5)))
@@ -465,9 +468,15 @@ end
 
 function widget:DrawScreen()
   if enabled and (not IsGUIHidden()) then
+      if dragX then
+        gl.PushMatrix()
+        gl.Translate(previewX - x1, previewY - y1, 0)
+      end
       gl.CallList(staticList)
       gl.CallList(displayList)
-      if (labelText[1]) then
+      if dragX then
+        gl.PopMatrix()
+      elseif labelText[1] then
         gl.PushMatrix()
         gl.Color(1, 1, 1, 0.8)
         gl.Text(labelText[1].label,labelText[1].x,labelText[1].y,labelText[1].size,labelText[1].config)
@@ -495,19 +504,35 @@ local function resourceAt(x, y, resource)
 end
 
 function widget:MouseMove(x, y, dx, dy, button)
-  if enabled and transferring and button == 1 then
+  if dragX then
+    previewX = math.max(0, math.min(vsx - w, x - dragX))
+    previewY = math.max(0, math.min(vsy - h, y - dragY))
+    updateGuishader()
+  elseif enabled and transferring and button == 1 then
     transferTeam = resourceAt(x, y, transferType)
   end
 end
 
 function widget:MousePress(x, y, button)
-  if button ~= 1 or not self:IsAbove(x,y) or GetSpectatingState() or IsReplay() then return false end
+  if not self:IsAbove(x,y) then return false end
+  if button == 2 and not transferring then
+    dragX, dragY, previewX, previewY = x - x1, y - y1, x1, y1
+    return true
+  end
+  if button ~= 1 or dragX or GetSpectatingState() or IsReplay() then return false end
   transferTeam, transferType = resourceAt(x, y)
   transferring = transferTeam ~= nil
   return transferring
 end
 
 function widget:MouseRelease(x, y, button)
+  if button == 2 and dragX then
+    xPercentage, yPercentage = previewX * 100 / vsx, previewY * 100 / vsy
+    layoutRows()
+    updateStatics()
+    updateBars()
+  end
+  if button ~= 1 then return end
   transferring = false
   transferTeam = nil
 end

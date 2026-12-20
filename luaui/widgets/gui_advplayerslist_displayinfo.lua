@@ -47,8 +47,6 @@ local function drawStatus()
 	local a, b = left + 0.32 * width, right - 0.32 * width
 	gl.Color(0.82, 0.87, 0.90, 0.22)
 	gl.Rect(left + 1, bottom, right - 1, bottom + 1)
-	gl.Rect(a, bottom + 1, a + 1, top - 1)
-	gl.Rect(b, bottom + 1, b + 1, top - 1)
 	-- Fit even when the roster has fewer columns in spectator mode.
 	local size = math.min(11 * scale, (a - left) / (ui.Width(clock, 1) + 2.4),
 		(b - a) / (ui.Width("Speed" .. speed, 1) + 1.4),
