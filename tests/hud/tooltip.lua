@@ -18,7 +18,7 @@ local env = setmetatable({
         PopMatrix = function() assert(not batching, "flush text before leaving the tooltip transform") end,
         Text = function(s, x, y, size)
             assert(batching)
-            labels[s] = {x=x, y=y, width=#s * 0.53 * size}
+            labels[s] = {x=x, y=y, size=size, width=#s * 0.53 * size}
         end,
         CreateList = function(draw)
             labels, builds = {}, builds + 1
@@ -126,5 +126,29 @@ assert(role.y < labels[def.humanName].y and role.y > labels["1510 / 1510"].y)
 env.WG.hoverID = -1
 draw()
 assert(not labels["1510 / 1510"], "build preview kept the previous health bar")
+
+-- The Extend instruction must stay readable, including next to a morph icon.
+local instruction = "Click two ground points, move perpendicular to copy the terrain profile, then click to confirm"
+local tip = instruction
+env.WG.Red = {GetSetTooltip = function() return tip end}
+env.WG.hoverID = 39735
+local function checkInstruction(x)
+    widget:Update(0.1)
+    widget:DrawScreen()
+    local rows = {}
+    for label, pos in pairs(labels) do
+        assert(pos.x == x and pos.x + pos.width <= 247 and pos.size == 10)
+        assert(pos.y >= 5 and pos.y <= 69)
+        rows[#rows + 1] = label
+    end
+    table.sort(rows, function(a, b) return labels[a].y > labels[b].y end)
+    assert(#rows > 1 and table.concat(rows, " ") == instruction, "lost or shrunk instruction")
+end
+checkInstruction(8)
+before = builds
+checkInstruction(8)
+assert(builds == before, "unchanged instructions should reuse the cached panel")
+tip = "UnitDefID 1\n" .. instruction
+checkInstruction(73)
 widget:Shutdown()
-print("Classic unit descriptions and health bars passed")
+print("Classic unit descriptions, health bars and command wrapping passed")

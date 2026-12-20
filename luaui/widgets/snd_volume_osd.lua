@@ -1,141 +1,92 @@
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
---
---  file:    	snd_volume_osd.lua
---  brief:   	volume control OSD
--- version: 	1.1
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
 function widget:GetInfo()
-  return {
-    name      = "Volume OSD",
-    desc      = "A sound control OSD",
-    author    = "Jools",
-    date      = "Jan 10, 2012",
-    license   = "GNU GPL, v2 or later",
-    layer     = 0,
-    enabled   = true  --  loaded by default?
-  }
+    return {
+        name = "Volume OSD",
+        desc = "Classic master volume indicator and shortcuts",
+        author = "Jools, TechA contributors",
+        license = "GNU GPL, v2 or later",
+        layer = 0,
+        enabled = true,
+    }
 end
 
-local pluskey = Spring.GetKeyCode("+")
-local minuskey = Spring.GetKeyCode("-")
-local pluskey2 = Spring.GetKeyCode("numpad+")
-local minuskey2 = Spring.GetKeyCode("numpad-")
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local testSound = LUAUI_DIRNAME .. "sounds/volume_osd/pop.wav"
+local plus, minus = Spring.GetKeyCode("+"), Spring.GetKeyCode("-")
+local padPlus, padMinus = Spring.GetKeyCode("numpad+"), Spring.GetKeyCode("numpad-")
+local equals = Spring.GetKeyCode("=")
+local color, rect, vertex = gl.Color, gl.Rect, gl.Vertex
+local volume, label, shownAt
+local x, y, scale, opacity
+local width, height = 220, 30
 
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
--- SETTINGS, internal, don't edit
---------------------------------------------------------------------------------
-local volume
-local TextDraw            		 			= fontHandler.Draw
-local vsx,vsy                    			= gl.GetViewSizes()
-local widgetPosX 							= vsx/3
-local widgetPosY 							= vsy/6
-local dt									= -1
---------------------------------------------------------------------------------
--- SETTINGS, configurable
---------------------------------------------------------------------------------
-local TEST_SOUND 							= LUAUI_DIRNAME .. 'sounds/volume_osd/pop.wav'
-local font         							= "luaui/fonts/freesansbold_14"
-local step 									= 2 -- how many steps to change sound volume on one key press
-local dtime									= 3 --How long time the volume display is drawn, in seconds
-local ftime 								= 2.5 --How long time before the volume display starts fading, in seconds
-local widgetWidth							= vsx/2.5 -- in pixels (changed from 400)
-local widgetHeight							= vsy/25.6 -- in pixels (changed from 40)
-local rectangles 							= 50 -- number of boxes in volume bar
-local boxspacing 							= 2 -- space between boxes
-local red									= 0.1 -- volume bar colour, 0 to 1.
-local green									= 0.7 -- volume bar colour, 0 to 1.
-local blue									= 0 -- volume bar colour, 0 to 1.
---------------------------------------------------------------------------------
+function widget:ViewResize()
+    local w, h = gl.GetViewSizes()
+    scale = ui.Scale(w, h)
+    x, y = math.floor((w - width * scale) / 2), math.floor(h / 6)
+    opacity = Spring.GetConfigFloat("TechaHUDOpacity", 0.82)
+end
 
 function widget:Initialize()
-  volume = Spring.GetConfigInt("snd_volmaster", 60)
-  fontHandler.UseFont(font)
+    self:ViewResize()
+    widgetHandler:RemoveCallIn("DrawScreen")
 end
 
 function widget:KeyPress(key, mods, isRepeat)
-	if (key == pluskey or key == pluskey2) and (not mods.alt) and (not mods.shift) then -- KEY = pluskey
-		volume = Spring.GetConfigInt("snd_volmaster", 60)
-		volume = volume + step
-		if volume < 0 then volume = 0 end
-		if volume > 100 then volume = 100 end
-		Spring.SetConfigInt("snd_volmaster", volume)
-		--Spring.Echo("Volume = " .. volume)
-		if not isRepeat then Spring.PlaySoundFile(TEST_SOUND, 1.0) end
-		dt = os.clock()
-		return true		
-	elseif (key == minuskey or key == minuskey2) and (not mods.alt) and (not mods.shift) then -- KEY = minuskey
-		volume = Spring.GetConfigInt("snd_volmaster", 60)
-		volume = volume - step
-		if volume < 0 then volume = 0 end
-		if volume > 100 then volume = 100 end
-		Spring.SetConfigInt("snd_volmaster", volume)
-		--Spring.Echo("Volume = " .. volume)
-		if not isRepeat then Spring.PlaySoundFile(TEST_SOUND, 1.0) end
-		dt = os.clock()
-		return true
-	end
-	return false
+    if mods.alt then return false end
+    local up = key == plus or key == padPlus or (key == equals and mods.shift)
+    if not up and key ~= minus and key ~= padMinus then return false end
+    if mods.shift and key ~= equals and key ~= plus then return false end
+
+    local current = Spring.GetConfigInt("snd_volmaster", 60)
+    -- Keep the shortcut ceiling at 100%, without clipping a boost set in Options.
+    volume = up and math.min(current + 2, math.max(100, current)) or math.max(0, current - 2)
+    Spring.SetConfigInt("snd_volmaster", volume)
+    if not isRepeat then Spring.PlaySoundFile(testSound, 1.0) end
+    label = volume .. "%"
+    if not shownAt then widgetHandler:UpdateCallIn("DrawScreen") end
+    shownAt = Spring.GetTimer()
+    return true
+end
+
+local function speaker()
+    vertex(11, 12)
+    vertex(15, 12)
+    vertex(15, 18)
+    vertex(11, 18)
+    vertex(15, 12)
+    vertex(20, 8)
+    vertex(20, 22)
+    vertex(15, 18)
 end
 
 function widget:DrawScreen()
-		local y1 = widgetPosY 
-		local y2 = widgetPosY + widgetHeight
-		local x1 = widgetPosX
-		local x2 = widgetPosX + widgetWidth
-		local ostime = os.clock()
-		local t = ostime - dt
-		local boxwidth = widgetWidth/rectangles
-		
-		fontHandler.UseFont(font)
-		
-		if t < dtime and dt >= 0 then --dtime = 3
-			local alpha
-			if t < ftime then --ftime = 2
-				alpha = 1
-			else
-				alpha = 3*(dtime-t)/dtime
-			end
-			gl.Color(0,0,0,0.1*alpha)                              -- draws background rectangle
-			gl.Rect(x1,y1,x2-1,y2)
-			gl.Color(0.5,1,0.5,alpha)
-			TextDraw("Volume: ".. volume .. "%",x1+5,y2+5)
-			gl.Color(0.3,0.3,0.3,0.6*alpha)                              -- draws empty rectangles
-			
-			for i = 1,rectangles do
-				local u1 = x1+(i-1)*boxwidth
-				local u2= u1+boxwidth-boxspacing
-				gl.Rect(u1,y1,u2,y2)
-			end
-			
-			local vol2 = math.floor(volume/(100/rectangles))
-			gl.Color(0,0.8,0,alpha)                              -- draws filled rectangles
-			for i = 1,vol2 do
-				local u1 = x1+(i-1)*boxwidth
-				local u2= u1+boxwidth-boxspacing
-				gl.Color(red,green,blue,alpha)                              
-				gl.Rect(u1+1,y1+1,u1+2,y2-1)
-				gl.Color(red*1.2,green*1.2,blue*1.2,alpha)                              
-				gl.Rect(u1+2,y1+1,u2-1,y2-1)
-			end
-		end
-	end
-
-	-----------------
-	-- SAVE/LOAD --
-	-----------------
-
-function widget:GetConfigData(data)      -- save
-	return {
-		widgetPosX         = widgetPosX,
-		widgetPosY         = widgetPosY,
-	}
-end
-
-function widget:SetConfigData(data)      -- load
-	widgetPosX         	= data.widgetPosX or widgetPosX
-	widgetPosY         	= data.widgetPosY or widgetPosY
+    local age = Spring.DiffTimers(Spring.GetTimer(), shownAt)
+    if age >= 3 then
+        shownAt = nil
+        widgetHandler:RemoveCallIn("DrawScreen")
+        return
+    end
+    local alpha = math.min(1, (3 - age) * 2)
+    local tint = volume == 0 and ui.red or ui.accent
+    gl.PushMatrix()
+    gl.Translate(x, y, 0)
+    gl.Scale(scale, scale, 1)
+    color(0.055, 0.071, 0.082, opacity * alpha)
+    rect(0, 0, width, height)
+    color(0.78, 0.83, 0.85, 0.18 * alpha)
+    rect(0, height - 1, width, height)
+    color(0.018, 0.028, 0.035, 0.86 * alpha)
+    rect(72, 12, 176, 18)
+    color(tint[1], tint[2], tint[3], alpha)
+    gl.BeginEnd(GL.QUADS, speaker)
+    if volume > 0 then
+        rect(22, 13, 23.5, 17)
+        if volume >= 50 then rect(25, 11, 26.5, 19) end
+        rect(72, 13, 72 + math.min(volume, 100) * 1.04, 17)
+    end
+    ui.Text(label, width - 10, 15, 12.5, "rv")
+    color(1, 1, 1, alpha)
+    ui.Text("Volume", 33, 15, 11.5, "v")
+    gl.PopMatrix()
+    color(1, 1, 1, 1)
 end

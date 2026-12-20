@@ -62,7 +62,6 @@ local terraform = {[39734]=true, [39735]=true, [39736]=true, [39738]=true, [3973
 local function readCommands()
 	local build, modes, actions = {}, {}, {}
 	local areaMex, firstTerraform
-	local morphCount = 0
 	for _, cmd in ipairs(Spring.GetActiveCmdDescs() or {}) do
 		local kind, action, id = cmd.type, cmd.action, cmd.id
 		if action and not hidden[id] and kind ~= 21 and kind ~= 18 and kind ~= 17 then
@@ -72,15 +71,10 @@ local function readCommands()
 				modes[#modes+1] = cmd
 			else
 				actions[#actions+1] = cmd
-				if isMorph(id) then morphCount = morphCount + 1 end
 				if id == 10100 then areaMex = #actions end
 				if terraform[id] and not firstTerraform then firstTerraform = #actions end
 			end
 		end
-	end
-	if orders.multiMorph ~= (morphCount > 1) then
-		orders.multiMorph = morphCount > 1
-		dirty = true
 	end
 	if areaMex and firstTerraform and areaMex > firstTerraform then
 		table.insert(actions, firstTerraform, table.remove(actions, areaMex))
@@ -217,8 +211,12 @@ local function prepareTextures()
 			if cell.grid == builds then
 				if UnitDefs[-cmd.id] then texture = ui.Icon(-cmd.id) end
 			elseif cmd.type ~= 5 and cmd.texture ~= "" and cmd.id ~= CMD.STOCKPILE
-				and not isMorphStop(cmd.id) and (orders.multiMorph or not isMorph(cmd.id)) then
+				and not isMorphStop(cmd.id) then
 				texture = cmd.texture
+				if isMorph(cmd.id) and texture then
+					local target = tonumber(texture:match("^#(%d+)$"))
+					if target and UnitDefs[target] then texture = ui.Icon(target) end
+				end
 			end
 			if texture and not prepared[texture] then
 				prepared[texture] = gl.Texture(texture)
@@ -232,10 +230,7 @@ end
 local function picture(texture, x, y, size, disabled)
 	local shade = disabled and 0.45 or 1
 	glColor(shade, shade, shade, 1)
-	if texture and gl.Texture(texture) then
-		gl.TexRect(x - size/2, y - size/2, x + size/2, y + size/2)
-		gl.Texture(false)
-	end
+	ui.IconRect(texture, x - size/2, y - size/2, x + size/2, y + size/2)
 end
 
 local function drawBuild(cell, command)
@@ -304,7 +299,6 @@ local function drawOrder(cell, command)
 			size = 10.2 * scale
 		end
 	elseif cell.texture then
-		-- Multiple morph choices need their distinct target portraits.
 		picture(cell.texture, x, y, min(x2-x1, y2-y1), command.disabled)
 		return
 	elseif isMorph(id) then
@@ -376,7 +370,7 @@ end
 -- can then reuse both, even when their selections contain thousands of units.
 local function matches(cache)
 	return cache.orderPage == orders.page and cache.buildPage == builds.page
-		and cache.multiMorph == orders.multiMorph and cache.icons == oldUnitpics
+		and cache.icons == oldUnitpics
 		and samePage(orders, cache.orders) and samePage(builds, cache.builds)
 end
 
@@ -389,7 +383,7 @@ local function refreshDeck()
 	local h = ceil(min(388 * scale, screenH - (TOP + BOTTOM) * scale))
 	ui.Cache(deck, drawDeck, 0, -h, width, h)
 	deck.orderPage, deck.buildPage = orders.page, builds.page
-	deck.multiMorph, deck.icons = orders.multiMorph, oldUnitpics
+	deck.icons = oldUnitpics
 	deck.orders, deck.builds = orders.commands, builds.commands
 end
 

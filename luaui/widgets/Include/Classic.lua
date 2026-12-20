@@ -179,8 +179,9 @@ function ui.Release(cache)
     cache.list, cache.texture, cache.ready = nil, nil, nil
 end
 
-local function blit(cache)
-    color(1, 1, 1, 1)
+local function blit(cache, opacity)
+    local a = opacity or 1
+    color(a, a, a, a)
     gl.Blending(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
     gl.Texture(cache.texture)
     gl.TexRect(cache.x, cache.y, cache.x + cache.w, cache.y + cache.h, 0, 0, 1, 1)
@@ -220,8 +221,11 @@ function ui.Cache(cache, draw, x, y, w, h)
     if cache.list == 0 then cache.list = nil end
 end
 
-function ui.DrawCached(cache)
-    if cache.list then
+function ui.DrawCached(cache, opacity)
+    if opacity and opacity < 1 and cache.ready then
+        blit(cache, opacity)
+        color(1, 1, 1, 1)
+    elseif cache.list then
         gl.CallList(cache.list)
     elseif cache.ready then
         blit(cache)
