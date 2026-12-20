@@ -100,7 +100,9 @@ end
 
 local bgMargin = 6
 
+local closeButton = VFS.Include("LuaUI/Widgets/Include/CloseButton.lua")
 local closeButtonSize = 30
+local closeSize = closeButtonSize + 2*bgMargin
 local screenHeight = 520-bgMargin-bgMargin
 local screenWidth = 400-bgMargin-bgMargin
 
@@ -396,10 +398,11 @@ function widget:DrawScreen()
 		    gl.Color(WG["background_opacity_custom"])
 			glCallList(changelogList)
 		glPopMatrix()
+		local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
+		local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
+		if show then closeButton.DrawHover(rectX2, rectY1, closeSize*widgetScale, Spring.GetMouseState()) end
 		if (WG['guishader_api'] ~= nil) then
 			local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-			local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-			local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
 			local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
 			WG['guishader_api'].InsertRect(rectX1, rectY2, rectX2, rectY1, 'gameinfo')
 			--WG['guishader_api'].setBlurIntensity(0.0017)
@@ -507,9 +510,7 @@ function mouseEvent(x, y, button, release)
 		if IsOnRect(x, y, rectX1, rectY2, rectX2, rectY1) then
 		
 			-- on close button
-			local brectX1 = rectX2 - ((closeButtonSize+bgMargin+bgMargin) * widgetScale)
-			local brectY2 = rectY1 - ((closeButtonSize+bgMargin+bgMargin) * widgetScale)
-			if IsOnRect(x, y, brectX1, brectY2, rectX2, rectY1) then
+			if closeButton.IsOver(rectX2, rectY1, closeSize*widgetScale, x, y) then
 				if release then
 					showOnceMore = true		-- show once more because the guishader lags behind, though this will not fully fix it
 					show = not show

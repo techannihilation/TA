@@ -12,6 +12,7 @@ function widget:GetInfo()
 end
 
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local closeButton = VFS.Include("LuaUI/Widgets/Include/CloseButton.lua")
 local vsx, vsy = gl.GetViewSizes()
 local widgetScale = ui.ReferenceScale(vsx, vsy)
 local fontSize = 22 -- row spacing, independent of the text height
@@ -208,6 +209,8 @@ function widget:GetConfigData(data)
 end
 
 
+local position = ui.WindowDrag()
+
 local function fitTable(rows)
 	-- Reserve two column widths for the player name and fit large matches.
 	local box = guiData.mainPanel.absSizes
@@ -218,6 +221,7 @@ local function fitTable(rows)
 	box.x.min, box.x.max, box.x.length = (vsx-width)/2, (vsx+width)/2, width
 	box.y.min = (vsy-height-42*widgetScale)/2
 	box.y.max, box.y.length = box.y.min+height, height
+	position:SetBounds(vsx, vsy, box.x.min, box.y.min, box.x.max, box.y.max+42*widgetScale)
 end
 
 function widget:ViewResize(viewSizeX, viewSizeY)
@@ -238,6 +242,7 @@ function widget:Initialize()
 		if state == nil then state = not guiData.mainPanel.visible end
 		if state == guiData.mainPanel.visible then return end
 		guiData.mainPanel.visible = state
+		position:Stop()
 		if state then
 			UpdateCallIns()
 			widget:GameFrame(GetGameFrame(),true)
@@ -401,6 +406,7 @@ end
 function widget:IsAbove(x,y)
 	if not guiData.mainPanel.visible or IsGUIHidden() then return false end
 	local box = guiData.mainPanel.absSizes
+	x, y = x-position.x, y-position.y
 	if x >= box.x.min and x <= box.x.max and y >= box.y.min and y <= box.y.max+42*widgetScale then
 		if y > box.y.max then
 			return x >= box.x.max-42*widgetScale and "close" or "header"
@@ -411,45 +417,37 @@ function widget:IsAbove(x,y)
 end
 
 function widget:MousePress(mx,my,button)
-	return mouseEvent(mx,my,button)
+	if not guiData.mainPanel.visible or IsGUIHidden() then return false end
+	if button == 2 then position:Start(mx,my) end
+	return true
+end
+
+function widget:MouseMove(mx,my)
+	position:Move(mx,my)
 end
 
 function widget:MouseRelease(mx,my,button)
-	return mouseEvent(mx,my,button,true)
-end
-
-function mouseEvent(mx,my,button,release)
-	if not guiData.mainPanel.visible or IsGUIHidden() then return false end
-	local boxType = widget:IsAbove(mx,my)
-	if not boxType or boxType == "close" then
-		if release then
-			WG.teamstats.toggle(false)
-			return false
+	if button == 2 then position:Stop() end
+	if button ~= 1 then return -1 end
+	local boxType = self:IsAbove(mx,my)
+	if boxType == "close" then
+		WG.teamstats.toggle(false)
+	elseif boxType == "mainPanel" then
+		local line, column = getLineAndColumn(mx,my)
+		if line <= 2 then
+			local newSort = header[column]
+			if sortVar == newSort then sortAscending = not sortAscending end
+			sortVar = newSort
+			self:GameFrame(GetGameFrame(),true)
 		end
-		return true
 	end
-	if boxType == "header" then return true end
-	if boxType == "mainPanel" then
-		if release then
-			local line, column = getLineAndColumn(mx,my)
-			if line <= 2 then -- header
-				local newSort = header[column]
-				if newSort then
-					if sortVar == newSort then
-						sortAscending = not sortAscending
-					end
-					sortVar = newSort
-					widget:GameFrame(GetGameFrame(),true)
-				end
-			end
-		end
-		return true
-	end
+	return -1
 end
 
 
 function getLineAndColumn(x,y)
 	local box = guiData.mainPanel.absSizes
+	x, y = x-position.x, y-position.y
 	local line = min(prevNumLines, floor((box.y.max-y)/fontSize) + 1)
 	local column = min(numColumns, max(1, floor((x-box.x.min)/columnSize)))
 	return line,column
@@ -462,12 +460,18 @@ end
 
 function widget:DrawScreen()
 	if not guiData.mainPanel.visible or IsGUIHidden() then return end
+	gl.PushMatrix()
+	gl.Translate(position.x, position.y, 0)
 	glCallList(backgroundDisplayList)
 	-- Hover does not invalidate either cached display list.
 	local x, y = GetMouseState()
-	if self:IsAbove(x, y) == "mainPanel" then
+	local hovered = self:IsAbove(x, y)
+	local box = guiData.mainPanel.absSizes
+	if hovered == "close" then
+		local size = 42*widgetScale
+		closeButton.Draw(box.x.max, box.y.max+size, size)
+	elseif hovered == "mainPanel" then
 		local line, column = getLineAndColumn(x,y)
-		local box = guiData.mainPanel.absSizes
 		glColor(1, 1, 1, 0.08)
 		if line <= 2 then
 			local left,right = columnBounds(column)
@@ -478,6 +482,7 @@ function widget:DrawScreen()
 	end
 	glColor(1, 1, 1, 1)
 	glCallList(textDisplayList)
+	gl.PopMatrix()
 end
 
 function ReGenerateBackgroundDisplayList()

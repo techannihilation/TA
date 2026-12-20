@@ -73,7 +73,7 @@ local textY = nil
 local lineOffset = nil
 local yCenter = nil
 local xCut = nil
-local mouseOverClose = false
+local closeButton = VFS.Include("LuaUI/Widgets/Include/CloseButton.lua")
 local forceHideWindow = false
 
 
@@ -150,15 +150,6 @@ function widget:IsAbove(x,y)
 	return false
 end
 
-function widget:Update()
-	local x,y = spGetMouseState()
-	if ( isOverWindow(x, y) ) then	
-		mouseOverClose = true
-	else
-		mouseOverClose = false
-	end
-end
-
 function widget:GetTooltip(x, y)
 	if ( ( clickTimestamp == nil and forceHideWindow == false ) and isOverWindow(x, y) ) then
 		return "Click left mouse button to hide pause window.\nClick right mouse button to hide pause window for the rest of the game."
@@ -176,7 +167,6 @@ function drawPause()
 	local colorWnd = { 0.0, 0.0, 0.0, 0.6 }
 	local colorWnd2 = { 0.5, 0.5, 0.5, 0.6 }
 	local iconColor = { 1.0, 1.0, 1.0, 1.0 }
-	local mouseOverColor = { 1.0, 1.0, 0.0, 1.0 }
 
 	--adjust transparency when clicked
 	if ( clickTimestamp ~= nil or forceHideWindow ) then
@@ -190,15 +180,14 @@ function drawPause()
 		text2[4] = text2[4] * factor
 		outline[4] = outline[4] * factor
 		iconColor[4] = iconColor[4] * factor
-		mouseOverColor[4] = mouseOverColor[4] * factor			
 	end
 	local imgWidthHalf = imgWidth * 0.5
 	
 	--draw window
 	glPushMatrix()
 	
+	local group1XOffset = 0
 	if ( diffPauseTime <= slideTime ) then
-		local group1XOffset = 0
 		--we are sliding
 		if ( paused ) then
 			--sliding in
@@ -215,15 +204,17 @@ function drawPause()
 	glColor( colorWnd )
 	glRect( wndX1 - wndBorderSize, wndY1 + wndBorderSize, wndX2 + wndBorderSize, wndY2 - wndBorderSize)
 	
-	--draw close icon
-	glColor(  iconColor )
-	if ( mouseOverClose and clickTimestamp == nil and forceHideWindow == false ) then
-		glColor( mouseOverColor )
+	-- Draw the hover in the same moving coordinate system as the icon.
+	local right, top = wndX2 - wndBorderSize, wndY1 - wndBorderSize
+	glColor(iconColor)
+	glTexture(":n:" .. windowClosePath)
+	glTexRect(right-imgCloseWidth, top-imgCloseWidth, right, top, 0, 0, 1, 1)
+	glTexture(false)
+	if paused and not clickTimestamp and not forceHideWindow then
+		local x,y = spGetMouseState()
+		closeButton.DrawHover(right, top, imgCloseWidth, x-group1XOffset, y)
 	end
-	
-	glTexture( ":n:" .. windowClosePath )
-	glTexRect( wndX2 - imgCloseWidth - wndBorderSize, wndY1 - imgCloseWidth - wndBorderSize, wndX2 - wndBorderSize, wndY1 - wndBorderSize, 0.0, 0.0, 1.0, 1.0 )
-	
+
 	--draw text
 	myFont:Begin()
 	myFont:SetOutlineColor( outline )

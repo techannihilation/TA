@@ -5,14 +5,13 @@
 local ShieldDome = {}
 ShieldDome.__index = ShieldDome
 
-local mesh, shader, resolveMode, inverseSize, maskWeight
+local mesh, shader, resolveMode, inverseSize
 local pulseState, sphere
 local impactMatrix
 local impactData = {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0}
-local contourShader, contourTexel, contourLimit
 local buffer, surface, priorityDepth, sceneDepth
 local targetWidth, targetHeight
-local bodies, ranges = {}, {}
+local bodies = {}
 local drawFramebuffer = 0x8CA9 -- GL_DRAW_FRAMEBUFFER
 local viewport = 0x0BA2 -- GL_VIEWPORT
 local rgba8 = 0x8058 -- GL_RGBA8
@@ -79,7 +78,6 @@ function ShieldDome.Initialize()
         uniformInt = {heightMap = 1},
         uniform = {heightScale = {1/(Game.mapSizeX + 8), 1/(Game.mapSizeZ + 8)}},
         vertex = [[
-            uniform int surfaceMode;
             uniform sampler2D heightMap;
             uniform vec2 heightScale;
             uniform vec4 sphere;
@@ -90,18 +88,13 @@ function ShieldDome.Initialize()
             varying float clearance;
             varying float spark;
             varying vec4 waveOffset, waveGain;
-            varying vec4 tint;
+            varying vec3 tint;
             void main() {
-                if (surfaceMode == 2) {
-                    gl_Position = gl_ModelViewProjectionMatrix * vec4(sphere.xyz + gl_Vertex.xyz * sphere.w, 1.0);
-                    return;
-                }
                 vec3 n = gl_Vertex.xyz;
                 vec3 camera = (gl_ModelViewMatrixInverse[3].xyz - sphere.xyz) / sphere.w;
                 vec3 view = camera - n;
                 float facing = dot(n, normalize(view));
-                // Leave room for a soft halo only near the silhouette. The
-                // selection mask and the face towards the camera stay at 1:1.
+                // Leave room for a soft halo only near the silhouette.
                 float skirt = (1.0 - smoothstep(0.25, 0.60, facing))
                     * smoothstep(1.05, 1.65, dot(camera, camera));
                 vec3 pos = n * (1.0 + 0.055 * skirt);
@@ -139,12 +132,11 @@ function ShieldDome.Initialize()
                     waveOffset[i] = (d - radius + 0.055 * (seed - 0.5)) * 7.5;
                     waveGain[i] = gain * (1.0 - smoothstep(0.37, 1.0, age));
                 }
-                tint = gl_Color;
+                tint = gl_Color.rgb;
             }
         ]],
         fragment = [[
             uniform int surfaceMode;
-            uniform vec4 maskWeight;
             uniform vec2 pulseState;
             uniform sampler2D sceneDepth;
             uniform vec2 inverseSize;
@@ -153,14 +145,8 @@ function ShieldDome.Initialize()
             varying float clearance;
             varying float spark;
             varying vec4 waveOffset, waveGain;
-            varying vec4 tint;
+            varying vec3 tint;
             void main() {
-                if (surfaceMode == 2) {
-                    if (gl_FragCoord.z > texture2D(sceneDepth, gl_FragCoord.xy * inverseSize).r) discard;
-                    gl_FragDepth = gl_FragCoord.z;
-                    gl_FragColor = maskWeight;
-                    return;
-                }
                 // Calculate derivatives before terrain clipping. The ray's
                 // squared distance to the center gives a smooth circular rim.
                 float edge = 1.0 - dot(moment, moment) / max(dot(ray, ray), 0.00001);
@@ -187,8 +173,7 @@ function ShieldDome.Initialize()
                 float rim = max(0.0, 1.0 - abs(edge));
                 rim *= rim;
                 rim *= rim;
-                float selected = tint.a;
-                float grid = seam * (0.055 + 0.24 * rim + 0.12 * selected + 0.55 * light);
+                float grid = seam * (0.055 + 0.24 * rim + 0.55 * light);
                 float impact = 0.0;
                 if (pulseState.y > 0.0) {
                     // Evaluate four crests together. Only the brightest one contributes.
@@ -200,11 +185,10 @@ function ShieldDome.Initialize()
                 }
                 float base = 1.0 - smoothstep(0.0, 0.13, abs(clearance));
                 float opacity = (0.008 + 0.25 * rim + detail * (grid + light) + impact
-                    + 0.36 * base * base + selected * 0.035) * inside + 0.19 * glow + 0.48 * core;
+                    + 0.36 * base * base) * inside + 0.19 * glow + 0.48 * core;
                 opacity = min(1.0, opacity);
-                vec3 color = mix(tint.rgb, vec3(0.88, 0.96, 1.0),
-                    min(1.0, 0.26 * core + 0.22 * seam * detail + 0.38 * light
-                        + 0.10 * selected + 0.45 * impact));
+                vec3 color = mix(tint, vec3(0.88, 0.96, 1.0),
+                    min(1.0, 0.26 * core + 0.22 * seam * detail + 0.38 * light + 0.45 * impact));
                 // Private depth picks the strongest contribution at every visible pixel.
                 gl_FragDepth = surfaceMode == 1 ? 1.0 - opacity : gl_FragCoord.z;
                 gl_FragColor = vec4(color, opacity);
@@ -215,42 +199,9 @@ function ShieldDome.Initialize()
         Spring.Echo("ShieldDome shader: " .. gl.GetShaderLog())
         return false
     end
-    contourShader = gl.CreateShader({
-        vertex = [[
-            varying vec2 uv;
-            void main() {
-                uv = gl_MultiTexCoord0.xy;
-                gl_Position = gl_Vertex;
-            }
-        ]],
-        fragment = [[
-            uniform sampler2D coverage;
-            uniform vec2 texel;
-            uniform vec2 upperLimit;
-            varying vec2 uv;
-            vec4 mask(vec2 offset) {
-                return texture2D(coverage, clamp(uv + offset, 0.5 * texel, upperLimit));
-            }
-            void main() {
-                vec4 center = mask(vec2(0.0));
-                if (all(equal(center, mask(vec2(texel.x, 0.0)))) &&
-                    all(equal(center, mask(vec2(-texel.x, 0.0)))) &&
-                    all(equal(center, mask(vec2(0.0, texel.y)))) &&
-                    all(equal(center, mask(vec2(0.0, -texel.y))))) discard;
-                gl_FragColor = vec4(0.65, 1.0, 0.96, 1.0);
-            }
-        ]],
-    })
-    if not contourShader then
-        Spring.Echo("ShieldDome contour shader: " .. gl.GetShaderLog())
-        return false
-    end
-    contourTexel = gl.GetUniformLocation(contourShader, "texel")
-    contourLimit = gl.GetUniformLocation(contourShader, "upperLimit")
     sphere = gl.GetUniformLocation(shader, "sphere")
     pulseState = gl.GetUniformLocation(shader, "pulseState")
     impactMatrix = gl.GetUniformLocation(shader, "impacts")
-    maskWeight = gl.GetUniformLocation(shader, "maskWeight")
     resolveMode = gl.GetUniformLocation(shader, "surfaceMode")
     inverseSize = gl.GetUniformLocation(shader, "inverseSize")
     mesh = gl.CreateList(buildMesh)
@@ -291,7 +242,6 @@ function ShieldDome.Finalize()
     ShieldDome.ViewResize()
     if mesh then gl.DeleteList(mesh) end
     if shader then gl.DeleteShader(shader) end
-    if contourShader then gl.DeleteShader(contourShader) end
 end
 
 function ShieldDome.Create(options)
@@ -354,8 +304,6 @@ end
 
 function ShieldDome:Draw()
     local enabled, power = Spring.GetUnitShieldState(self.unit, self.shieldWeaponNum)
-    local selected = Spring.IsUnitSelected(self.unit)
-    if selected then ranges[#ranges + 1] = self end
     if not enabled or enabled == 0 then return end
 
     local charge = 1
@@ -366,16 +314,7 @@ function ShieldDome:Draw()
     self.red = empty[1] + charge * (full[1] - empty[1])
     self.green = empty[2] + charge * (full[2] - empty[2])
     self.blue = empty[3] + charge * (full[3] - empty[3])
-    self.selected = selected
     bodies[#bodies + 1] = self
-end
-
-local function drawMesh(fx)
-    local x, y, z, r = fx.x, fx.y, fx.z, fx.size
-    local dx, dy, dz = cameraX - x, cameraY - y, cameraZ - z
-    gl.Culling(dx*dx + dy*dy + dz*dz < r*r and GL.FRONT or GL.BACK)
-    gl.Uniform(sphere, x, y, z, r)
-    gl.CallList(mesh)
 end
 
 local function drawBody(fx)
@@ -396,8 +335,12 @@ local function drawBody(fx)
         gl.UniformMatrix(impactMatrix, unpack(impactData))
     end
     gl.Uniform(pulseState, phase, count)
-    gl.Color(fx.red, fx.green, fx.blue, fx.selected and 1 or 0)
-    drawMesh(fx)
+    gl.Color(fx.red, fx.green, fx.blue, 1)
+    local x, y, z, r = fx.x, fx.y, fx.z, fx.size
+    local dx, dy, dz = cameraX - x, cameraY - y, cameraZ - z
+    gl.Culling(dx*dx + dy*dy + dz*dz < r*r and GL.FRONT or GL.BACK)
+    gl.Uniform(sphere, x, y, z, r)
+    gl.CallList(mesh)
 end
 
 local function drawBodies(mode)
@@ -446,71 +389,24 @@ local function drawMergedBodies(x, y, w, h)
     gl.DepthTest(GL.LEQUAL)
 end
 
--- Each selected sphere adds its own bit to a per-pixel coverage mask.
--- Changes in any bit trace that sphere's actual visible mesh, even inside
--- another selection. Each RGBA8 channel stores eight bits.
-local function drawContours(x, y, w, h)
-    for first = 1, #ranges, 32 do
-        local previous = gl.RawBindFBO(buffer, drawFramebuffer)
-        gl.Viewport(0, 0, w, h)
-        gl.UseShader(shader)
-        gl.UniformInt(resolveMode, 2)
-        gl.Uniform(inverseSize, 1/targetWidth, 1/targetHeight)
-        gl.Texture(0, sceneDepth)
-        gl.DepthTest(false)
-        gl.DepthMask(false)
-        gl.AlphaTest(false)
-        gl.Blending(GL.ONE, GL.ONE)
-        gl.Clear(GL.COLOR_BUFFER_BIT, 0, 0, 0, 0)
-        for i = first, math.min(first + 31, #ranges) do
-            local index = i - first
-            local channel = math.floor(index / 8)
-            local bit = 2 ^ (index % 8) / 255
-            gl.Uniform(maskWeight, channel == 0 and bit or 0, channel == 1 and bit or 0,
-                channel == 2 and bit or 0, channel == 3 and bit or 0)
-            drawMesh(ranges[i])
-        end
-        gl.RawBindFBO(nil, drawFramebuffer, previous)
-        gl.Viewport(x, y, w, h)
-        gl.UseShader(contourShader)
-        gl.Uniform(contourTexel, 1/targetWidth, 1/targetHeight)
-        gl.Uniform(contourLimit, (w-0.5)/targetWidth, (h-0.5)/targetHeight)
-        gl.Culling(false)
-        gl.Blending(false)
-        gl.Texture(0, surface)
-        gl.TexRect(-1, -1, 1, 1, 0, 0, w/targetWidth, h/targetHeight)
-        gl.Texture(0, false)
-    end
-    gl.UseShader(0)
-    gl.DepthTest(GL.LEQUAL)
-    gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
-end
-
 function ShieldDome.EndDraw()
-    if #bodies == 0 and #ranges == 0 then return end
+    if #bodies == 0 then return end
     gl.PushAttrib(GL.COLOR_BUFFER_BIT + GL.DEPTH_BUFFER_BIT + GL.POLYGON_BIT)
     gl.Texture(false)
     gl.DepthMask(false)
-    local x, y, w, h
-    if #bodies > 1 or #ranges > 0 then
-        x, y, w, h = gl.GetNumber(viewport, 4)
+    if #bodies > 1 then
+        local x, y, w, h = gl.GetNumber(viewport, 4)
         if prepareBuffer(w, h) then
             gl.CopyToTexture(sceneDepth, 0, 0, x, y, w, h)
             gl.Texture(0, false)
-        end
-    end
-    if #bodies > 0 then
-        if #bodies > 1 and buffer then
             drawMergedBodies(x, y, w, h)
         else
             drawBodies(0)
         end
-        for i = #bodies, 1, -1 do bodies[i] = nil end
+    else
+        drawBodies(0)
     end
-    if #ranges > 0 then
-        if buffer then drawContours(x, y, w, h) end
-        for i = #ranges, 1, -1 do ranges[i] = nil end
-    end
+    for i = #bodies, 1, -1 do bodies[i] = nil end
     gl.PopAttrib()
     gl.Color(1, 1, 1, 1)
 end

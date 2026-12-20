@@ -116,6 +116,15 @@ assert(created == 2 and labels["x4"], "queue update was lost")
 
 assert(widget:MouseWheel(false))
 refresh()
+assert(WG.hoverID == -1, "wheel changed the construction page")
+for _, button in ipairs({2, 3, 4, 5}) do
+    assert(widget:MousePress(171, 292, button))
+    widget:MouseRelease(171, 292, button)
+    refresh()
+    assert(WG.hoverID == -1, "only left clicks on arrows should switch pages")
+end
+assert(widget:MousePress(171, 292, 1))
+refresh()
 assert(WG.hoverID == -31 and drawn["#31"], "next construction page")
 local twoPages = created
 assert(widget:MousePress(15, 292, 1))

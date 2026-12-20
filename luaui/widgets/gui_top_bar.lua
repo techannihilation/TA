@@ -32,6 +32,7 @@ local wind, commanders, menu, rejoin, quitBox, buttons
 local windSpeed, windAngle = 0, 0
 local allies, enemies, countDirty = 0, "?", true
 local drag, tooltipTarget, quitOpen, pinsDirty
+local quitPosition = ui.WindowDrag()
 local shader, checkTimer = nil, 1
 local serverFrame, startTime, stampTotal, stampCount = 0, nil, 0, 0
 local haveProgress, catchingUp = false, false
@@ -350,6 +351,7 @@ local function layout()
 		cancel = {cx - 148*s, cy - 40*s, cx - 56*s, cy - 6*s},
 		resign = {cx - 46*s, cy - 40*s, cx + 46*s, cy - 6*s},
 		quit = {cx + 56*s, cy - 40*s, cx + 148*s, cy - 6*s}}
+	quitPosition:SetBounds(width, height, quitBox[1], quitBox[2], quitBox[3], quitBox[4])
 	drag = nil
 	readouts.dirty, menuCache.dirty = true, true
 	if blades then gl.DeleteList(blades) end
@@ -367,6 +369,7 @@ end
 
 local function setQuit(open)
 	quitOpen = open
+	quitPosition:Stop()
 	blur("screenblur", open and {0, 0, width, height})
 end
 
@@ -379,12 +382,16 @@ end
 local function drawQuit(x, y)
 	color(0.01, 0.02, 0.035, 0.45)
 	rect(0, 0, width, height)
+	gl.PushMatrix()
+	gl.Translate(quitPosition.x, quitPosition.y, 0)
+	x, y = x-quitPosition.x, y-quitPosition.y
 	panel(quitBox)
 	color(ui.text)
 	text(spec and "Leave this match?" or "Resign or quit to desktop?", width/2, height/2 + 23*scale, 16*scale, "cv")
 	quitButton(quitBox.cancel, "Cancel", ui.text, x, y)
 	if not spec then quitButton(quitBox.resign, "Resign", ui.accent, x, y) end
 	quitButton(quitBox.quit, "Quit", ui.red, x, y)
+	gl.PopMatrix()
 end
 
 local function applyMenu(key)
@@ -582,15 +589,17 @@ end
 
 function widget:MousePress(x, y, button)
 	if not self:IsAbove(x, y) then return false end
-	if button ~= 1 then return true end
+	if quitOpen and button == 2 then quitPosition:Start(x, y) end
+	if button ~= 1 or quitPosition.grabX then return true end
 	if quitOpen then
+		x, y = x-quitPosition.x, y-quitPosition.y
 		if contains(quitBox.quit, x, y) then
 			setQuit(false)
 			Spring.SendCommands("QuitForce")
 		elseif not spec and contains(quitBox.resign, x, y) then
 			setQuit(false)
 			Spring.SendCommands("spectator")
-		elseif contains(quitBox.cancel, x, y) or not contains(quitBox, x, y) then
+		elseif contains(quitBox.cancel, x, y) then
 			setQuit(false)
 		end
 	elseif isMenuAt(x, y) then
@@ -624,11 +633,12 @@ local function adjustSlider(x)
 	movePin(r, drag, fraction)
 end
 
-function widget:MouseMove(x)
-	adjustSlider(x)
+function widget:MouseMove(x, y)
+	if quitOpen then quitPosition:Move(x, y) else adjustSlider(x) end
 end
 
 function widget:MouseRelease(x, y, button)
+	if button == 2 then quitPosition:Stop() end
 	if button == 1 and drag then
 		adjustSlider(x)
 		drag = nil

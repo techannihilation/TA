@@ -10,6 +10,7 @@ function widget:GetInfo()
 end
 
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local closeButton = VFS.Include("LuaUI/Widgets/Include/CloseButton.lua")
 local collect = VFS.Include("LuaUI/Widgets/Include/ClassicSettings.lua")
 local color, rect, text = gl.Color, gl.Rect, ui.Text
 local max, min, floor = math.max, math.min, math.floor
@@ -23,6 +24,7 @@ local model, tab, page, popup, pressed, drag, pendingX
 local width, height, left, bottom, scale, rows, panelHeight
 local hitboxes = {}
 local window, dirty = {}, true
+local position = ui.WindowDrag()
 
 local function box(x1, y1, x2, y2, action, data)
     local b = {x1, y1, x2, y2, action=action, data=data}
@@ -39,6 +41,7 @@ local function layout()
     panelHeight = HEADER + sub + #rows * ROW + 2*PAD
     left = floor((width-WIDTH*scale)/2)
     bottom = floor(height/2 + (TOP_OFFSET-panelHeight)*scale)
+    position:SetBounds(width, height, left, bottom, left + WIDTH*scale, bottom + panelHeight*scale)
     hitboxes = {}
     local top = panelHeight - HEADER
     local tabWidth = (WIDTH - HEADER - TITLE) / #model.tabs
@@ -103,6 +106,7 @@ function widget:Update()
 end
 
 local function finishDrag()
+    position:Stop()
     if pendingX then changeSlider(pendingX) end
     drag, pressed = nil, nil
 end
@@ -145,7 +149,7 @@ local function toggle(state)
 end
 
 local function localPoint(x, y)
-    return (x - left) / scale, (y - bottom) / scale
+    return (x - position.x - left) / scale, (y - position.y - bottom) / scale
 end
 
 local function hit(x, y)
@@ -316,6 +320,11 @@ function widget:DrawScreen()
     end
     color(0.008, 0.02, 0.035, 0.22)
     rect(0, 0, width, height)
+    local moved = position.x ~= 0 or position.y ~= 0
+    if moved then
+        gl.PushMatrix()
+        gl.Translate(position.x, position.y, 0)
+    end
     ui.DrawCached(window)
     -- Keep the rest of the window cached while a single slider moves.
     if drag then
@@ -327,11 +336,14 @@ function widget:DrawScreen()
         color(1, 1, 1, 1)
     end
     local b = drag or hit(localPoint(Spring.GetMouseState()))
-    if b then
-        if b.action == "close" then color(1, 0.36, 0.26, 0.24) else color(1, 1, 1, 0.055) end
+    if b and b.action == "close" then
+        closeButton.Draw(left+b[3]*scale, bottom+b[4]*scale, HEADER*scale)
+    elseif b then
+        color(1, 1, 1, 0.055)
         rect(left+b[1]*scale, bottom+b[2]*scale, left+b[3]*scale, bottom+b[4]*scale)
         color(1, 1, 1, 1)
     end
+    if moved then gl.PopMatrix() end
 end
 
 local function changePage(step)
@@ -392,13 +404,16 @@ end
 
 function widget:MousePress(x, y, button)
     if not self:IsAbove(x, y) then return false end
+    if button == 2 then
+        if not drag and not pressed then position:Start(x, y) end
+        return true
+    end
+    if position.grabX then return true end
     x, y = localPoint(x, y)
     local b = hit(x, y)
     if popup and not b then
         popup = nil
         layout()
-    elseif x < 0 or y < 0 or x > WIDTH or y > panelHeight then
-        toggle(false)
     elseif b and button == 1 and b.action == "field" and b.data.min then
         if x >= TRACK_LEFT - 5 and x <= TRACK_RIGHT + 5 then
             drag, dirty = b, true
@@ -411,10 +426,14 @@ function widget:MousePress(x, y, button)
 end
 
 function widget:MouseMove(x, y)
-    if drag then pendingX = localPoint(x, y) end
+    if drag then pendingX = localPoint(x, y) else position:Move(x, y) end
 end
 
 function widget:MouseRelease(x, y, button)
+    if button == 2 then
+        position:Stop()
+        return -1
+    end
     local b = pressed
     pressed = nil
     if drag then
@@ -428,7 +447,7 @@ end
 
 function widget:MouseWheel(up)
     if not model or Spring.IsGUIHidden() then return false end
-    if drag then return true end
+    if drag or position.grabX then return true end
     local step = up and -1 or 1
     if popup then
         popup.first = popup.first + step
@@ -454,6 +473,13 @@ function widget:KeyPress(key, mods, repeatKey)
 end
 
 function widget:Initialize()
+    -- Apply Techa's camera limits without overwriting other games' preferences.
+    if Spring.GetConfigInt("EdgeMoveDynamic", 1) == 0 then
+        Spring.SetConfigInt("EdgeMoveDynamic", 1, true)
+    end
+    if Spring.GetConfigFloat("EdgeMoveWidth", 0.02) > 0.02 then
+        Spring.SetConfigFloat("EdgeMoveWidth", 0.02, true)
+    end
     widgetHandler:RemoveWidgetCallIn("Update", widget)
     widgetHandler:RemoveWidgetCallIn("DrawScreen", widget)
     widgetHandler:RemoveWidgetCallIn("IsAbove", widget)

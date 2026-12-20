@@ -17,11 +17,11 @@ local cameras = {
 }
 
 local profiles = {
-    {"Fast", {shadows=0, msaa=0, decals=false, grounddetail=90, grassdetail=0,
+    {"Fast", {shadows=0, decals=false, grounddetail=90, grassdetail=0,
         particles=5000, water=1, nanobeamamount=4, lighteffects=false, lups=false}},
-    {"Balanced", {shadows=2048, msaa=4, decals=true, grounddetail=140, grassdetail=0,
+    {"Balanced", {shadows=2048, decals=true, grounddetail=140, grassdetail=0,
         particles=15000, water=3, nanobeamamount=6, lighteffects=true, lups=true}},
-    {"High", {shadows=4096, msaa=8, decals=true, grounddetail=180, grassdetail=5,
+    {"High", {shadows=4096, decals=true, grounddetail=180, grassdetail=5,
         particles=20000, water=4, nanobeamamount=8, lighteffects=true, lups=true}},
 }
 
@@ -54,15 +54,12 @@ local function configure(key, command)
     end
 end
 
-local function edgeWidth(fullscreen)
-    if get(fullscreen and "FullscreenEdgeMove" or "WindowedEdgeMove", 1) == 0 then return 0 end
-    -- Recoil always reserves at least one pixel while edge scrolling is enabled.
-    return max(1, floor(getFloat("EdgeMoveWidth", 0.02) * 1000 + 0.5)) * 0.1
+local function edgeScrolling(fullscreen)
+    return get(fullscreen and "FullscreenEdgeMove" or "WindowedEdgeMove", 1) == 1
 end
 
-local function setEdgeWidth(percent)
-    local enabled = flag(percent > 0)
-    setFloat("EdgeMoveWidth", percent / 100)
+local function setEdgeScrolling(value)
+    local enabled = flag(value)
     if get("WindowedEdgeMove", 1) ~= enabled then set("WindowedEdgeMove", enabled) end
     if get("FullscreenEdgeMove", 1) ~= enabled then set("FullscreenEdgeMove", enabled) end
 end
@@ -131,13 +128,15 @@ local function collect(handler, wg, custom)
         function(mode)
             set("WindowBorderless", flag(mode % 2 == 0))
             set("Fullscreen", flag(mode <= 2))
-            fields.edge.value = edgeWidth(mode <= 2)
+            fields.edgescroll.value = edgeScrolling(mode <= 2)
         end)
     selectOne("vsync", "V-sync", get("VSync", -1),
         {{0,"Off"}, {-1,"Adaptive"}, {1,"On"}}, configure("VSync"))
+    selectOne("msaa", "Anti-aliasing (restart)", get("MSAALevel", 0),
+        {{0,"Off"}, {2,"2x"}, {4,"4x"}, {8,"8x"}, {16,"16x"}}, configure("MSAALevel"))
 
     -- Keep rendering effects in saved graphics presets regardless of their tab.
-    -- Display mode and V-sync stay independent of quality settings.
+    -- Display mode, V-sync and MSAA stay independent of quality settings.
     local firstQualitySetting = #ordered + 1
     local shadowMode = get("Shadows", 2)
     if not active("Shadow Quality Manager") then
@@ -155,8 +154,6 @@ local function collect(handler, wg, custom)
                 if shadowMode >= 0 then send("shadows " .. mode .. " " .. (v == 0 and size or abs(v))) end
             end)
     end
-    selectOne("msaa", "Anti-aliasing (restart)", get("MSAALevel", 0),
-        {{0,"Off"}, {2,"2x"}, {4,"4x"}, {8,"8x"}, {16,"16x"}}, configure("MSAALevel"))
     add("decals", "Ground decals", get("GroundDecals", 1) == 1, configure("GroundDecals", "grounddecals"))
     slider("grounddetail", "Ground detail", get("GroundDetail", 100), 60, 200, 1, configure("GroundDetail", "grounddetail"))
     slider("grassdetail", "Grass (restart)", get("GrassDetail", 7), 0, 10, 1, configure("GrassDetail"))
@@ -328,9 +325,12 @@ local function collect(handler, wg, custom)
     end
     slider("speed", "Zoom Scroll Speed", abs(wheel), 1, max(100, abs(wheel)), 1, changeWheel)
     add("reverse", "Invert Zoom Scroll", wheel > 0, changeWheel)
-    local edge = edgeWidth(fullscreen)
-    slider("edge", "Edge scroll width (0 = off)", edge, 0, max(5, edge), 0.1, setEdgeWidth, "%")
-    add("edgedynamic", "Gradual edge scrolling", get("EdgeMoveDynamic", 1) == 1, configure("EdgeMoveDynamic"))
+    add("edgescroll", "Edge scrolling", edgeScrolling(fullscreen), setEdgeScrolling)
+    -- At 0% Recoil still scrolls on the outermost pixel.
+    local edge = floor(getFloat("EdgeMoveWidth", 0.02) * 10000 + 0.5) * 0.01
+    slider("edge", "Edge scroll width", edge, 0, 2, 0.01, function(percent)
+        setFloat("EdgeMoveWidth", percent / 100)
+    end, "%")
     add("cursor", "Hardware cursor", get("HardwareCursor", 0) == 1, configure("HardwareCursor", "hardwarecursor"))
     if active("Cursors") and wg.cursors then
         local sets = {}
@@ -387,13 +387,13 @@ local function collect(handler, wg, custom)
     end
     local preset = add("preset", "Graphics quality", 0)
     preset.choices = choices
-    tab("Quick", "preset scale movespeed speed reverse edge master")
+    tab("Quick", "preset msaa scale movespeed speed reverse edgescroll edge master")
     tab("Interface", {
         {"HUD & icons", "scale opacity bars dps ota disticon featuredrawdist icons colors"},
         {"Overlays", "teams enemyspotter queue commandsfx commandopacity commander pause"},
         {"Defense ranges", "ally allyground allyair allynuke enemy enemyground enemyair enemynuke"},
     })
-    tab("Controls", "camera movespeed speed reverse edge edgedynamic shake cursor cursorstyle mousefx tracked")
+    tab("Controls", "camera movespeed speed reverse edgescroll edge shake cursor cursorstyle mousefx tracked")
     tab("Game", "repeat passive guard fighters snap area auto reclaim group target cloak quit")
     tab("Graphics", {
         {"Display", "preset mode vsync msaa shadows lighteffects light radius laser laserradius"},

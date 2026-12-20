@@ -114,7 +114,7 @@ function widget:ViewResize(viewSizeX, viewSizeY)
   vsx = viewSizeX
   vsy = viewSizeY
   
-  scale = ui.Scale(vsx, vsy)
+  scale = 0.8 * ui.Scale(vsx, vsy)
   if unitTypes > 0 then layout() end
 end
 

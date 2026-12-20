@@ -24,6 +24,8 @@ local screenWidth = 1050-bgMargin-bgMargin
 
 local textareaMinLines = 10		-- wont scroll down more, will show at least this amount of lines 
 
+local closeButton = VFS.Include("LuaUI/Widgets/Include/CloseButton.lua")
+local position = ui.WindowDrag()
 local headerHeight = 42
 
 local startLine = 1
@@ -53,6 +55,9 @@ function widget:ViewResize()
   screenX = (vsx*0.5) - (screenWidth/2)
   screenY = (vsy*0.5) + (screenHeight/2)
   widgetScale = ui.ReferenceScale(vsx, vsy)
+  local halfW = (screenWidth/2 + bgMargin)*widgetScale
+  local halfH = (screenHeight/2 + bgMargin)*widgetScale
+  position:SetBounds(vsx, vsy, vsx/2-halfW, vsy/2-halfH, vsx/2+halfW, vsy/2+halfH)
   if changelogList then gl.DeleteList(changelogList) end
   changelogList = nil
 end
@@ -87,8 +92,8 @@ local function DrawSidebar(x, y, width, height)
 end
 
 local function versionAt(x, y)
-	x = vsx/2 + (x-vsx/2)/widgetScale
-	y = vsy/2 + (y-vsy/2)/widgetScale
+	x = vsx/2 + (x-position.x-vsx/2)/widgetScale
+	y = vsy/2 + (y-position.y-vsy/2)/widgetScale
 	for _, box in ipairs(versionQuickLinks) do
 		if x >= box[1] and x <= box[3] and y >= box[2] and y < box[4] then return box end
 	end
@@ -196,6 +201,7 @@ local function toggle(state)
 	if state == nil then state = not show end
 	if state == show then return end
 	show = state
+	position:Stop()
 	if show then
 		if not font then
 			loadText()
@@ -215,17 +221,19 @@ function widget:DrawScreen()
 	if spIsGUIHidden() then return end
 	if not show then return end
 	if not changelogList then changelogList = glCreateList(DrawWindow) end
+	local mx, my = Spring.GetMouseState()
 	glPushMatrix()
-		glTranslate(-(vsx * (widgetScale-1))/2, -(vsy * (widgetScale-1))/2, 0)
+		glTranslate(position.x - vsx*(widgetScale-1)/2, position.y - vsy*(widgetScale-1)/2, 0)
 		glScale(widgetScale, widgetScale, 1)
 		glCallList(changelogList)
-		local link = versionAt(Spring.GetMouseState())
+		local link = versionAt(mx, my)
 		if link then
 			gl.Color(1, 1, 1, 0.08)
 			gl.Rect(link[1], link[2], link[3], link[4])
 			gl.Color(1, 1, 1, 1)
 		end
 	glPopMatrix()
+	closeButton.DrawHover(position.right+position.x, position.top+position.y, headerHeight*widgetScale, mx, my)
 end
 
 function widget:KeyPress(key)
@@ -236,8 +244,7 @@ function widget:KeyPress(key)
 end
 
 function widget:IsAbove(x, y)
-	return show and not spIsGUIHidden() and math.abs(x-vsx/2) <= (screenWidth/2+bgMargin)*widgetScale
-		and math.abs(y-vsy/2) <= (screenHeight/2+bgMargin)*widgetScale
+	return show and not spIsGUIHidden() and position:Contains(x, y)
 end
 
 function widget:GetTooltip(mx, my)
@@ -261,13 +268,22 @@ function widget:MouseWheel(up, value)
 end
 
 function widget:MousePress(x, y, button)
-	return show and not spIsGUIHidden()
+	if not show or spIsGUIHidden() then return false end
+	if button == 2 then position:Start(x, y) end
+	return true
+end
+
+function widget:MouseMove(x, y)
+	position:Move(x, y)
 end
 
 function widget:MouseRelease(x, y, button)
-	local right = vsx/2 + (screenWidth/2 + bgMargin)*widgetScale
-	local top = vsy/2 + (screenHeight/2 + bgMargin)*widgetScale
-	if not self:IsAbove(x, y) or (x >= right - headerHeight*widgetScale and y >= top - headerHeight*widgetScale) then
+	if button == 2 then
+		position:Stop()
+		return -1
+	end
+	if not self:IsAbove(x, y) then return -1 end
+	if closeButton.IsOver(position.right+position.x, position.top+position.y, headerHeight*widgetScale, x, y) then
 		toggle(false)
 	elseif button == 1 then
 		local link = versionAt(x, y)
