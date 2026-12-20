@@ -104,24 +104,74 @@ local empDecline = 1/40
 local cx, cy, cz = 0,0,0 --// camera pos
 local paraUnits   = {}
 
--- At tactical zoom most damaged units have a single unlabeled bar.
--- Send one point per bar and expand it in view space, without changing
--- the model-view matrix or calling a display list for every unit.
-local batchShader
+-- Recoil updates the model buffer with interpolated positions every draw.
+-- Only submit visible units with a single health bar. Health and colors
+-- still come from the normal visibility-checked Lua queries.
+local batchShader, barVBO, barVAO
+local labelFont, percentageX, percentageY, titleX
+local function initLabels()
+  labelFont = gl.LoadFont(Spring.GetConfigString("FontFile", "fonts/FreeSansBold.otf"),
+    Spring.GetConfigInt("FontSize", 23), Spring.GetConfigInt("FontOutlineWidth", 2),
+    Spring.GetConfigFloat("FontOutlineWeight", 25))
+  if not labelFont then return end
+  -- Match the original gl.Text rounding in billboard coordinates, before
+  -- transforming to world space. Rounding world positions would cause jitter.
+  percentageX = {}
+  for i = 0, 100 do
+    percentageX[i] = -math.floor(barWidth + 1 + 4 * labelFont:GetTextWidth(healthLabels[i]))
+  end
+  percentageY = math.ceil(4 * labelFont.descender)
+  titleX = -math.floor(1.25 * labelFont:GetTextWidth("health"))
+end
+
+local batchCapacity = 0
+local function releaseBatch()
+  if barVAO then barVAO:Delete() end
+  if barVBO then barVBO:Delete() end
+  barVAO, barVBO, batchCapacity = nil, nil, 0
+end
+
+local function ensureBatch(count)
+  if count <= batchCapacity then return end
+  local size = math.max(128, count, 2 * batchCapacity)
+  releaseBatch()
+  barVBO = gl.GetVBO(GL.ARRAY_BUFFER, true)
+  barVBO:Define(size, {
+    {id=0, name="instanceData", type=GL.UNSIGNED_INT, size=4},
+    {id=1, name="bar", size=2},
+    {id=2, name="color", size=4},
+  })
+  barVAO = gl.GetVAO()
+  barVAO:AttachVertexBuffer(barVBO)
+  batchCapacity = size
+end
+
 local function createBatchShader()
+  local modelDef = gl.GetEngineModelUniformDataDef()
+  if not modelDef then return end
+  -- Use the engine's member layout for the array at SSBO binding 1.
   return gl.CreateShader({
     vertex = [[
-      #version 150 compatibility
+      #version 430 compatibility
+      struct Model { ]] .. modelDef:match("{(.-)}") .. [[ };
+      layout(std140, binding=1) readonly buffer Models { Model models[]; };
+      layout(location=0) in uvec4 instanceData;
+      layout(location=1) in vec2 bar;
+      layout(location=2) in vec4 color;
+      uniform float maxDistanceSq;
       out vec4 fill;
       out float progress;
       void main() {
-        fill = gl_Color;
-        progress = gl_Vertex.w;
-        gl_Position = gl_ModelViewMatrix * vec4(gl_Vertex.xyz, 1.0);
+        vec3 pos = models[instanceData.y].drawPos.xyz;
+        vec3 delta = pos - gl_ModelViewMatrixInverse[3].xyz;
+        progress = dot(delta, delta) <= maxDistanceSq ? bar.y : -1.0;
+        fill = color;
+        pos.y += bar.x;
+        gl_Position = gl_ModelViewMatrix * vec4(pos, 1.0);
       }
     ]],
     geometry = [[
-      #version 150 compatibility
+      #version 430 compatibility
       layout(points) in;
       layout(triangle_strip, max_vertices = 8) out;
       in vec4 fill[];
@@ -143,17 +193,18 @@ local function createBatchShader()
         EndPrimitive();
       }
       void main() {
+        if (progress[0] < 0.0) return;
         float split = mix(-size.x, size.x, progress[0]);
         strip(-size.x, split, fill[0], vec4(fill[0].rgb * 1.5, fill[0].a));
         strip(split, size.x, backgroundBottom, backgroundTop);
       }
     ]],
     fragment = [[
-      #version 150 compatibility
+      #version 430 compatibility
       in vec4 tint;
       void main() { gl_FragColor = tint; }
     ]],
-    uniformFloat = {size = {barWidth, barHeight}, backgroundTop = bkTop, backgroundBottom = bkBottom},
+    uniformFloat = {maxDistanceSq = maxUnitDistance, size = {barWidth, barHeight}, backgroundTop = bkTop, backgroundBottom = bkBottom},
   })
 end
 
@@ -259,6 +310,7 @@ function widget:Initialize()
   --// create bar shader
   if (gl.CreateShader) then
     batchShader = createBatchShader()
+    if batchShader then initLabels() end
     if not batchShader then Spring.Echo('[HealthBars] Batch shader failed', gl.GetShaderLog()) end
     barShader = gl.CreateShader({
       vertex = [[
@@ -357,6 +409,8 @@ function widget:Shutdown()
   if (barShader) then
     gl.DeleteShader(barShader)
   end
+  releaseBatch()
+  if labelFont then gl.DeleteFont(labelFont) end
   if batchShader then gl.DeleteShader(batchShader) end
   if (barDList) then
     gl.DeleteList(barDList)
@@ -541,6 +595,18 @@ local DrawUnitInfos
 local visibleFeatures, visibleUnits = {}, {}
 local emptyFrame = {}
 local candidates, candidateCount, candidateFrame = {}, 0, nil
+-- Keep units near the label boundary on the live path during interpolation.
+local cameraMargin = 32
+local labelDistance = (math.sqrt(infoDistance) + 2 * cameraMargin)^2
+
+-- Drop GPU references if a unit disappears before the next simulation tick.
+function widget:UnitLeftLos()
+  candidateFrame = nil
+end
+
+function widget:UnitDestroyed(unitID)
+  emptyFrame[unitID], candidateFrame = nil, nil
+end
 
 function widget:PlayerChanged()
   emptyFrame, candidateFrame = {}, nil
@@ -561,18 +627,12 @@ do
   local GetUnitStockpile     = Spring.GetUnitStockpile
   local GetUnitRulesParam    = Spring.GetUnitRulesParam
 
-  local fullText
-  local ux, uy, uz
-  local dx, dy, dz, dist
-  local health,maxHealth,paralyzeDamage,capture,build
-  local hp, hp100, emp
-  local reload,reloaded,reloadFrame
-  local numStockpiled,numStockpileQued
-
   local customInfo = {}
-  local ci
 
   function DrawUnitInfos(unitID,unitDefID, ud)
+    local hp100
+    local reload, reloaded, reloadFrame
+    local numStockpiled, numStockpileQued
     if (not customInfo[unitDefID]) then
       customInfo[unitDefID] = {
         height        = ud.height+14,
@@ -586,35 +646,35 @@ do
       def.simple = not drawFullHealthBars and def.maxShield <= 0 and not def.canStockpile
         and def.reloadTime < minReloadTime and not (drawJumpJet and def.canJump)
     end
-    ci = customInfo[unitDefID]
-    health,maxHealth,paralyzeDamage,capture,build = GetUnitHealth(unitID)
+    local ci = customInfo[unitDefID]
+    local health,maxHealth,paralyzeDamage,capture,build = GetUnitHealth(unitID)
     -- Most units need neither an interpolated position nor a distance test.
-    if ci.simple and health and maxHealth and health >= maxHealth and build == 1
-        and (paralyzeDamage or 0) == 0 and (capture or 0) == 0 and not UnitMorphs[unitID] then
+    local simple = ci.simple and health and maxHealth and build == 1
+        and (paralyzeDamage or 0) == 0 and (capture or 0) == 0 and not UnitMorphs[unitID]
+    if simple and health >= maxHealth then
       emptyFrame[unitID] = gameFrame
       return
     end
 
-    ux, uy, uz = GetUnitViewPosition(unitID)
+    local ux, uy, uz = GetUnitViewPosition(unitID)
     if ux == nil then
         return
     end
 
-    fullText = true
-    dx, dy, dz = ux-cx, uy-cy, uz-cz
-    dist = dx*dx + dy*dy + dz*dz
-    if (dist > infoDistance) then
-      if (dist > maxUnitDistance) then
-        return
-      end
-      fullText = false
+    local dx, dy, dz = ux-cx, uy-cy, uz-cz
+    local dist = dx*dx + dy*dy + dz*dz
+    if batchShader and simple and (labelFont or dist > labelDistance) and health > 0 then
+      local progress = health / maxHealth
+      return ci.height, progress, bfcolormap[floor(progress*100)], dist
     end
+    if dist > maxUnitDistance then return end
+    local fullText = dist <= infoDistance
 
     if (not maxHealth)or(maxHealth<1) then maxHealth=1 end
     if (not build)     then build=1   end
 
-    emp = (paralyzeDamage or 0)/maxHealth
-    hp  = (health or 0)/maxHealth
+    local emp = (paralyzeDamage or 0)/maxHealth
+    local hp  = (health or 0)/maxHealth
 
     --// BARS //-----------------------------------------------------------------------------
       --// Shield
@@ -713,9 +773,9 @@ do
         end
       end
 
-    if batchShader and not fullText and not numStockpiled and barsN == 1 and bars[1].title == "health" then
+    if batchShader and (labelFont or dist > labelDistance) and not numStockpiled and barsN == 1 and bars[1].title == "health" then
       barsN = 0
-      return ci.height, bars[1].progress, bars[1].color, ux, uy, uz
+      return ci.height, bars[1].progress, bars[1].color, dist
     end
     if (barsN>0)or(numStockpiled) then
       glPushMatrix()
@@ -904,80 +964,90 @@ do
   local IsGUIHidden         = Spring.IsGUIHidden
   local glDepthMask          = gl.DepthMask
 
+  local ids, params, colors = {}, {}, {}
+  local batchCount = 0
+  local near, nearCount = {}, 0
   local GetUnitViewPosition = Spring.GetUnitViewPosition
-  local glVertex = gl.Vertex
-  local batch, batchCount = {}, 0
 
-  local function emitPoints()
-    for i = 1, batchCount do
-      local p = batch[i]
-      glColor(p.color)
-      glVertex(p.x, p.y + p.height, p.z, p.progress)
+  -- A single world-space font submission keeps the original billboard
+  -- depth and scale without flushing the font once per damaged unit.
+  local function drawHealthLabels()
+    local rx, ry, rz, _, ux, uy, uz = gl.GetMatrixData("billboard")
+    for i = 1, nearCount do
+      local index = near[i]
+      local x, y, z = GetUnitViewPosition(ids[index])
+      if x then
+        local dx, dy, dz = x - cx, y - cy, z - cz
+        if dx*dx + dy*dy + dz*dz <= infoDistance then
+          local hp = floor(params[2*index] * 100)
+          local offset = percentageX[hp]
+          y = y + params[2*index-1]
+          labelFont:SetTextColor(1, 1, 1, barAlpha)
+          labelFont:PrintWorld(healthLabels[hp], x+rx*offset+ux*percentageY,
+            y+ry*offset+uy*percentageY, z+rz*offset+uz*percentageY, 4, "dnB")
+          if drawBarTitles then
+            labelFont:SetTextColor(1, 1, 1, titlesAlpha)
+            labelFont:PrintWorld("health", x+rx*titleX, y+ry*titleX, z+rz*titleX, 2.5, "dnB")
+          end
+        end
+      end
     end
+    labelFont:SubmitBuffered(false)
   end
 
-  local function enqueue(p, x, y, z)
-    p.x, p.y, p.z = x, y, z
-    batchCount = batchCount + 1
-    batch[batchCount] = p
-  end
+  local scanX, scanY, scanZ = 0, 0, 0
 
-  -- Reuse candidate slots across scans. Only an unlabeled health bar
-  -- can bypass the live checks for stockpiles, stuns and other effects.
-  local function checkUnit(id, slot)
-    if emptyFrame[id] == gameFrame then return false end
+  local function checkUnit(id)
+    if emptyFrame[id] == gameFrame then return end
     local defID = GetUnitDefID(id)
     local def = UnitDefs[defID or -1]
-    if not def then return false end
-    local height, progress, color, x, y, z = DrawUnitInfos(id, defID, def)
-    if emptyFrame[id] == gameFrame then return false end
-
-    local p = candidates[slot]
-    if not p then
-      p = {}
-      candidates[slot] = p
-    end
-    p.id, p.height = id, height
+    if not def then return end
+    local height, progress, color, dist = DrawUnitInfos(id, defID, def)
     if height then
-      p.progress, p.color = progress, color
-      enqueue(p, x, y, z)
+      local j, k = batchCount * 2, batchCount * 4
+      params[j+1], params[j+2] = height, progress
+      colors[k+1], colors[k+2], colors[k+3], colors[k+4] = color[1], color[2], color[3], color[4]
+      batchCount = batchCount + 1
+      ids[batchCount] = id
+      if dist <= labelDistance then
+        nearCount = nearCount + 1
+        near[nearCount] = batchCount
+      end
+    elseif emptyFrame[id] ~= gameFrame then
+      candidateCount = candidateCount + 1
+      candidates[candidateCount] = id
     end
-    return true
   end
 
   local function drawUnits()
-    batchCount = 0
-    if candidateFrame ~= gameFrame then
-      candidateCount, candidateFrame = 0, gameFrame
-      for i = 1, #visibleUnits do
-        if checkUnit(visibleUnits[i], candidateCount + 1) then
-          candidateCount = candidateCount + 1
-        end
-      end
-    else
-      -- Positions are interpolated between simulation ticks. The camera
-      -- can also cross the label threshold while the game is paused.
-      for i = 1, candidateCount do
-        local p = candidates[i]
-        if p.height then
-          local x, y, z = GetUnitViewPosition(p.id)
-          if x then
-            local dx, dy, dz = x - cx, y - cy, z - cz
-            local dist = dx*dx + dy*dy + dz*dz
-            if dist <= infoDistance then
-              checkUnit(p.id, i)
-            elseif dist <= maxUnitDistance then
-              enqueue(p, x, y, z)
-            end
-          end
-        else
-          checkUnit(p.id, i)
-        end
-      end
+    local dx, dy, dz = cx-scanX, cy-scanY, cz-scanZ
+    local rebuild = candidateFrame ~= gameFrame or dx*dx + dy*dy + dz*dz > cameraMargin*cameraMargin
+    -- Keep only stacked bars and special states on the per-draw path.
+    -- Compact in place, writing no further than the current read index.
+    local pending = rebuild and visibleUnits or candidates
+    local count = rebuild and #visibleUnits or candidateCount
+    if rebuild then
+      scanX, scanY, scanZ = cx, cy, cz
+      candidateFrame, batchCount, nearCount = gameFrame, 0, 0
     end
+    local previous = batchCount
+    candidateCount = 0
+    for i = 1, count do checkUnit(pending[i]) end
+
     if batchCount > 0 then
+      if batchCount ~= previous then
+        for i = #ids, batchCount+1, -1 do ids[i] = nil end
+        ensureBatch(batchCount)
+        barVBO:InstanceDataFromUnitIDs(ids, 0)
+        barVBO:Upload(params, 1, 0, 1, 2*batchCount)
+        barVBO:Upload(colors, 2, 0, 1, 4*batchCount)
+      end
       gl.UseShader(batchShader)
-      gl.BeginEnd(GL.POINTS, emitPoints)
+      barVAO:DrawArrays(GL.POINTS, batchCount)
+      if nearCount > 0 then
+        gl.UseShader(0)
+        drawHealthLabels()
+      end
       gl.UseShader(barShader or 0)
     end
   end
@@ -1032,8 +1102,17 @@ do
     if unitTime > 1/25 then
       unitTime = 0
       if altitude*altitude < maxUnitDistance then
-        visibleUnits = GetVisibleUnits(-1, nil, false)
-        candidateFrame = nil
+        local units = GetVisibleUnits(-1, nil, false)
+        -- A visibility refresh often falls between two draws of the same
+        -- tick. Only rebuild a current batch if its source list changed.
+        if candidateFrame == gameFrame and #units == #visibleUnits then
+          for i = 1, #units do
+            if units[i] ~= visibleUnits[i] then candidateFrame = nil; break end
+          end
+        else
+          candidateFrame = nil
+        end
+        visibleUnits = units
       end
     end
     if featureTime > 1/3 then
