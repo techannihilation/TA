@@ -15,6 +15,9 @@ local format = string.format
 local color, rect, text = gl.Color, gl.Rect, ui.Text
 local metal, energy = "LuaUI/Images/metal.png", "LuaUI/Images/energy.png"
 local selected, summary
+local getUnitResources = Spring.GetUnitResources
+local getHealth, getCosts = Spring.GetUnitHealth, Spring.GetUnitCosts
+local getXP, getRange, getTeam = Spring.GetUnitExperience, Spring.GetUnitMaxRange, Spring.GetUnitTeam
 local scale, cachedKey, cachedIcon, panelData
 local cache = {}
 local elapsed, lastHover, oldIcons = 1, nil, WG.OtaIcons
@@ -27,7 +30,7 @@ local function number(n)
 end
 
 local function rate(n)
-    if n > 0 and n < 10 and n % 1 ~= 0 then return format("%.1f", n) end
+    if n > 0 and n < 10000 and n % 1 ~= 0 then return format("%.1f", n) end
     return number(n)
 end
 
@@ -44,9 +47,9 @@ local function image(texture, x, y, size)
     gl.Texture(false)
 end
 
-local function resource(texture, x, y, value)
+local function resource(texture, x, y, value, room)
     image(texture, x - 3.5, y - 8.5, 17)
-    fit(value, x + 13, y, 12.6, 70)
+    fit(value, x + 13, y, 12.6, room)
 end
 
 local function panel()
@@ -54,14 +57,16 @@ local function panel()
     gl.PushMatrix()
     gl.Scale(scale, scale, 1)
     ui.Panel(0, 0, 255, 74)
+    -- Give group costs and both resource rates the full bottom row.
+    local right, bottom = d.group and 52 or 65, d.group and 20 or 7
+    local x = d.icon and right + 8 or 8
     if d.icon then
-        ui.Button(6, 7, 65, 66)
+        ui.Button(6, bottom, right, 66)
         local pad = 2 * ui.iconFrame
-        ui.IconRect(d.icon, 6 + pad, 7 + pad, 65 - pad, 66 - pad)
+        ui.IconRect(d.icon, 6 + pad, bottom + pad, right - pad, 66 - pad)
     end
     gl.BeginText()
     if d.lines then
-        local x = d.icon and 73 or 8
         local step = min(14, 63 / #d.lines)
         local y = 37 + (#d.lines - 1) * step * 0.5
         for i = 1, #d.lines do
@@ -70,13 +75,12 @@ local function panel()
             y = y - step
         end
     else
-        local x = d.icon and 73 or 8
         -- With health on the second row, keep the role in the heading.
         -- Give long roles their own line instead of shrinking the unit name.
         local titleEnd = d.owner and 241 - min(51, ui.Width(d.owner, 12.5)) or 247
         local role = d.hp and d.description
         local roleX = role and x + ui.Width(d.name, 14) + 6
-        local stacked = role and roleX + ui.Width(role, 11.5) > titleEnd
+        local stacked = role and (d.group or d.status or roleX + ui.Width(role, 11.5) > titleEnd)
         local titleY = stacked and 63 or 59
         color(ui.text)
         fit(d.name, x, titleY, 14, titleEnd - x)
@@ -86,7 +90,13 @@ local function panel()
         end
         color(ui.muted)
         if stacked then
-            fit(role, x, 50, 12.5, 247 - x)
+            local room = 247 - x
+            if d.status then
+                local width = min(100, ui.Width(d.status, 12))
+                fit(d.status, 247, 50, 12, width, "rv")
+                room = room - width - 5
+            end
+            fit(role, x, 50, 12.5, room)
         elseif role then
             fit(role, roleX, titleY, 12.5, titleEnd - roleX)
         end
@@ -104,10 +114,13 @@ local function panel()
         end
         color(ui.muted)
         fit(d.detail, x, stacked and 24 or 27, 12.2, 247 - x)
-        if d.m then
+        if d.group then
+            resource(metal, 8, 10, d.m, 102)
+            resource(energy, 129, 10, d.e, 102)
+        elseif d.m then
             local y = stacked and 10 or 12
-            resource(metal, x, y, d.m)
-            resource(energy, x + 88, y, d.e)
+            resource(metal, x, y, d.m, 70)
+            resource(energy, x + 88, y, d.e, 70)
         end
     end
     gl.EndText()
@@ -117,7 +130,7 @@ end
 
 local function setPanel(d)
     local key = table.concat({d.name or "", d.owner or "", d.hp or "", d.detail or "",
-        d.description or "", d.m or "", d.e or "", d.raw or "", d.team or ""}, "\n")
+        d.description or "", d.m or "", d.e or "", d.raw or "", d.team or "", d.status or ""}, "\n")
     if cachedKey == key and cachedIcon == d.icon then return end
     cachedKey, cachedIcon = key, d.icon
     if d.icon then gl.Texture(d.icon) gl.Texture(false) end
@@ -126,33 +139,12 @@ local function setPanel(d)
     panelData = nil
 end
 
--- Cache the composition once per selection. Never traverse the whole army
--- to display a group total. Large selections use the per-type totals.
-local function selectionSummary()
-    local counts, types = Spring.GetSelectedUnitsCounts()
-    local m, e, common, most = 0, 0, nil, 0
-    for id, count in pairs(counts) do
-        local def = UnitDefs[id]
-        if def then
-            m = m + count * def.metalCost
-            e = e + count * def.energyCost
-            if count > most then common, most = id, count end
-        end
-    end
-    if not common then return end
-    return {
-        icon = ui.Icon(common),
-        name = types == 1 and (#selected .. " x " .. UnitDefs[common].humanName) or (#selected .. " units"),
-        description = types == 1 and UnitDefs[common].tooltip or (types .. " unit types"),
-        detail = "Total cost    " .. number(m + e / 60),
-        m = number(m), e = number(e),
-    }
-end
-
 local function setHealth(d, hp, maximum)
     if hp and maximum and maximum > 0 then
-        d.hp = number(hp) .. " / " .. number(maximum)
+        d.hp = d.group and format("%.0f / %.0f", hp, maximum) or number(hp) .. " / " .. number(maximum)
         d.fraction = max(0, min(hp / maximum, 1))
+    else
+        d.hp, d.fraction = nil, nil
     end
 end
 
@@ -160,30 +152,108 @@ local function output(make, use)
     return "\255\151\243\132+" .. rate(make) .. "  \255\255\132\116" .. (use > 0 and "-" .. rate(use) or "0")
 end
 
-local function unitPanel(id, defID)
-    local def = UnitDefs[defID]
-    local hp, maximum, _, _, built = Spring.GetUnitHealth(id)
-    local team = Spring.GetUnitTeam(id)
-    if not def or not team then return end
-    local _, leader = Spring.GetTeamInfo(team, false)
-    local r, g, b = Spring.GetTeamColor(team)
-    local d = {
-        icon = ui.Icon(defID), name = def.humanName, team = team,
-        description = def.tooltip, owner = (leader and leader >= 0 and Spring.GetPlayerInfo(leader, false)) or ("Team " .. team),
-        r = 0.2 + 0.8 * r, g = 0.2 + 0.8 * g, b = 0.2 + 0.8 * b,
+local function setOwner(d, team)
+    d.team = team
+    if not team then
+        d.owner = nil
+    elseif team == -1 then
+        d.owner = "Multiple teams"
+        d.r, d.g, d.b = 1, 1, 1
+    else
+        local _, leader, _, ai = Spring.GetTeamInfo(team, false)
+        local r, g, b = Spring.GetTeamColor(team)
+        d.r, d.g, d.b = 0.2 + 0.8 * r, 0.2 + 0.8 * g, 0.2 + 0.8 * b
+        local name
+        if ai then
+            name = select(2, Spring.GetAIInfo(team))
+        elseif leader and leader >= 0 then
+            name = Spring.GetPlayerInfo(leader, false)
+        end
+        d.owner = name or ("Team " .. team)
+    end
+end
+
+local function stats(xp, cost, range)
+    local experience = xp and format("XP  %.2f      ", xp) or ""
+    return experience .. "Cost  " .. number(cost) .. "      Range  " .. number(range)
+end
+
+local function selectionSummary()
+    local counts, types = Spring.GetSelectedUnitsCounts()
+    local common, most = nil, 0
+    for id, count in pairs(counts) do
+        if UnitDefs[id] and count > most then common, most = id, count end
+    end
+    if not common then return end
+    return {
+        group = true, icon = ui.Icon(common),
+        name = types == 1 and (#selected .. " x " .. UnitDefs[common].humanName) or (#selected .. " units"),
+        description = types == 1 and UnitDefs[common].tooltip or (types .. " unit types"),
     }
+end
+
+local function updateSelection(d)
+    -- Recoil updates resource rates every 15 simulation frames. Keep HP
+    -- responsive for small groups without repeatedly scanning large armies.
+    local frame = Spring.GetGameFrame()
+    local sample = not d.frame or frame < d.frame or frame - d.frame >= 15
+    if not sample and (#selected > 64 or frame == d.healthFrame) then return end
+    local hp, maximum, xp, count, range = 0, 0, 0, 0, 0
+    local metalCost, energyCost, makeM, useM, makeE, useE = 0, 0, 0, 0, 0, 0
+    local team
+    for i = 1, #selected do
+        local id = selected[i]
+        local h, maxHP = getHealth(id)
+        hp, maximum = hp + (h or 0), maximum + (maxHP or 0)
+        if sample then
+            if team ~= -1 then
+                local owner = getTeam(id)
+                if owner then team = (team and team ~= owner) and -1 or owner end
+            end
+            local experience = getXP(id)
+            if experience then xp, count = xp + experience, count + 1 end
+            range = max(range, getRange(id) or 0)
+            local _, m, e = getCosts(id)
+            if m then metalCost, energyCost = metalCost + m, energyCost + e end
+            local mm, mu, em, eu = getUnitResources(id)
+            if mm then
+                makeM, useM = makeM + mm, useM + mu
+                makeE, useE = makeE + em, useE + eu
+            end
+        end
+    end
+    d.healthFrame = frame
     setHealth(d, hp, maximum)
-    local xp = Spring.GetUnitExperience(id)
-    local status = xp and format("XP  %.2f", xp) or ""
+    if not sample then return end
+    d.frame = frame
+    setOwner(d, team)
+    d.detail = stats(count > 0 and xp / count, metalCost + energyCost / 60, range)
+    d.m = number(metalCost) .. "   " .. output(makeM, useM)
+    d.e = number(energyCost) .. "   " .. output(makeE, useE)
+end
+
+local function unitPanel(id, defID)
+    local def, team = UnitDefs[defID], getTeam(id)
+    if not def or not team then return end
+    local d = {icon = ui.Icon(defID), name = def.humanName, description = def.tooltip}
+    setOwner(d, team)
+    local hp, maximum, _, _, built = getHealth(id)
+    setHealth(d, hp, maximum)
     local armored, factor = Spring.GetUnitArmored(id)
     if built and built < 1 then
-        status = format("Built  %d%%", built * 100)
-    elseif armored and factor and factor > 0 and factor < 1 then
-        status = format("Armor  +%d%%", (1 / factor - 1) * 100)
+        d.status = format("Built  %d%%", built * 100)
+    elseif hp and factor and factor > 0 and factor < 1 then
+        d.status = format("%s +%.0f%%  %s HP", armored and "Armor" or "If armored",
+            (1 / factor - 1) * 100, number(hp / factor))
     end
-    d.detail = status .. "      Cost  " .. number(def.metalCost + def.energyCost / 60)
-        .. "      Range  " .. number(Spring.GetUnitMaxRange(id) or def.maxWeaponRange)
-    local makeM, useM, makeE, useE = Spring.GetUnitResources(id)
+    local xp = getXP(id)
+    local cost = def.metalCost + def.energyCost / 60
+    if xp then
+        local _, m, e = getCosts(id)
+        if m then cost = m + e / 60 end
+    end
+    d.detail = stats(xp, cost, getRange(id) or def.maxWeaponRange)
+    local makeM, useM, makeE, useE = getUnitResources(id)
     if makeM then
         d.m = output(makeM, useM)
         d.e = output(makeE, useE)
@@ -227,14 +297,7 @@ local function refresh(hover)
     elseif #selected > 1 then
         summary = summary or selectionSummary()
         if summary then
-            if #selected <= 64 then
-                local hp, maximum = 0, 0
-                for i = 1, #selected do
-                    local h, m = Spring.GetUnitHealth(selected[i])
-                    hp, maximum = hp + (h or 0), maximum + (m or 0)
-                end
-                setHealth(summary, hp, maximum)
-            end
+            updateSelection(summary)
             return setPanel(summary)
         end
     end
