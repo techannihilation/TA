@@ -54,6 +54,14 @@ local options = {
     section= "ta_others",
   },
   {
+    key    = 'disablemapdamage',
+    name   = 'Disable map damage',
+    desc   = 'Prevent explosion craters, manual terraforming and automatic ground leveling under buildings.',
+    type   = 'bool',
+    def    = false,
+    section= "ta_others",
+  },
+  {
     key    = 'GhostedBuildings',
     name   = 'Ghosted Buildings',
     desc   = "Once an enemy building will be spotted\na ghost trail will be placed to memorize location even after the loss of the line of sight\nAutoHost Usage :- MaxUnits",
