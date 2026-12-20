@@ -620,7 +620,7 @@ local function IsPointInView(x, y, z)
 end
 
 function widget:DrawWorldPreUnit()
-	if chobbyInterface then return end
+	if totalCommands == 0 or chobbyInterface then return end
 	if hidden then return end
 	if spIsGUIHidden() then return end
 
@@ -630,15 +630,16 @@ function widget:DrawWorldPreUnit()
 		texOffset = texOffset - math.floor(texOffset)
 		prevTexOffset = texOffset
 	end
-	prevOsClock = os_clock()
+	prevOsClock = osClock
 
 	gl.DepthTest(false)
 	gl.Blending(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
 
 	local commandCount = 0
+	local textureBound = false
 	for i, v in pairs(commands) do
-		local progress = (osClock - commands[i].time) / duration
-		local unitID = commands[i].unitID
+		local progress = (osClock - v.time) / duration
+		local unitID = v.unitID
 
 		if progress >= 1 then
 			commands[i] = nil
@@ -648,41 +649,50 @@ function widget:DrawWorldPreUnit()
 				unitCommand[unitID] = nil
 			end
 
-		elseif commands[i].draw and (spIsUnitInView(unitID) or IsPointInView(commands[i].x, commands[i].y, commands[i].z)) then
+		elseif commandCount < maxCommandCount and v.draw and v.queueSize > 0
+			and (spIsUnitInView(unitID) or IsPointInView(v.x, v.y, v.z)) then
 
 			-- draw command queue
 			local prevX, prevY, prevZ = spGetUnitPosition(unitID)
-			if commands[i].queueSize > 0 and prevX and commandCount < maxCommandCount then
+			if prevX then
 
 				local lineAlphaMultiplier = 1 - (progress / lineDuration)
-				for j = 1, commands[i].queueSize do
-					local X, Y, Z = ExtractTargetLocation(commands[i].queue[j].params[1], commands[i].queue[j].params[2], commands[i].queue[j].params[3], commands[i].queue[j].params[4], commands[i].queue[j].id)
+				for j = 1, v.queueSize do
+					local cmd = v.queue[j]
+					local params = cmd.params
+					local X, Y, Z = ExtractTargetLocation(params[1], params[2], params[3], params[4], cmd.id)
 					local validCoord = X and Z and X >= 0 and X <= mapX and Z >= 0 and Z <= mapZ
 					-- draw
 					if X and validCoord then
 						commandCount = commandCount + 1
 						-- lines
 						local usedLineWidth = lineWidth - (progress * (lineWidth - (lineWidth * lineWidthEnd)))
-						local lineColour = CONFIG[commands[i].queue[j].id].colour
+						local lineColour = CONFIG[cmd.id].colour
 						local lineAlpha = opacity * lineOpacity * (lineColour[4] * 2) * lineAlphaMultiplier
 						if lineAlpha > 0 then
 							glColor(lineColour[1], lineColour[2], lineColour[3], lineAlpha)
 							if drawLineTexture then
 
-								usedLineWidth = lineWidth - (progress * (lineWidth - (lineWidth * lineWidthEnd)))
-								glTexture(lineImg)
+								-- Consecutive lines share one texture binding.
+								if not textureBound then
+									glTexture(lineImg)
+									textureBound = true
+								end
 								glBeginEnd(GL_QUADS, DrawLineTex, prevX, prevY, prevZ, X, Y, Z, usedLineWidth, lineTextureLength * (lineWidth / usedLineWidth), texOffset)
-								glTexture(false)
 							else
 								glBeginEnd(GL_QUADS, DrawLine, prevX, prevY, prevZ, X, Y, Z, usedLineWidth)
 							end
 							-- ghost of build queue
-							if drawBuildQueue and commands[i].queue[j].buildingID then
+							if drawBuildQueue and cmd.buildingID then
+								if textureBound then
+									glTexture(false)
+									textureBound = false
+								end
 								glPushMatrix()
 								glTranslate(X, Y + 1, Z)
-								glRotate(90 * commands[i].queue[j].params[4], 0, 1, 0)
-								glUnitShape(commands[i].queue[j].buildingID, myTeamID, true, false, false)
-								glRotate(-90 * commands[i].queue[j].params[4], 0, 1, 0)
+								glRotate(90 * cmd.params[4], 0, 1, 0)
+								glUnitShape(cmd.buildingID, myTeamID, true, false, false)
+								glRotate(-90 * cmd.params[4], 0, 1, 0)
 								glTranslate(-X, -Y - 1, -Z)
 								glPopMatrix()
 							end
@@ -692,7 +702,7 @@ function widget:DrawWorldPreUnit()
 								glBeginEnd(GL_QUADS, DrawLineEnd, X, Y, Z, prevX, prevY, prevZ, usedLineWidth)
 							end
 						end
-						if j == commands[i].queueSize then
+						if j == v.queueSize then
 
 							-- draw endpoint rounding
 							if drawLineTexture == false and lineAlpha > 0 then
@@ -713,6 +723,7 @@ function widget:DrawWorldPreUnit()
 			end
 		end
 	end
+	if textureBound then glTexture(false) end
 	glColor(1, 1, 1, 1)
 end
 

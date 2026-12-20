@@ -64,7 +64,7 @@ end
 
 -- Map Damage
 if GetModOption("disablemapdamage") == "1" then
-    table.insert(infoMessage, {text = "Weapon Deformation Dampeners Enabled"})
+    table.insert(infoMessage, {text = "Map Damage and Terraforming Disabled"})
 end
 
 -- Commander teleport effect
