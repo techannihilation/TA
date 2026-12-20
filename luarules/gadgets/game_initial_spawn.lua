@@ -540,57 +540,18 @@ local ffaMode = (tonumber(Spring.GetModOptions().mo_noowner) or 0) == 1
 local readied = false --make sure we return true,true for newbies at least once
 local startPointChosen = false
 
-local NETMSG_STARTPLAYING = 4 -- see BaseNetProtocol.h, packetID sent during the 3.2.1 countdown
-local SYSTEM_ID = -1 -- see LuaUnsyncedRead::GetPlayerTraffic, playerID to get hosts traffic from
-local gameStarting
-local timer = 0
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local display
+local vsx, vsy, scale, readyX, readyY, readyW, readyH
+local remaining, duration, tickStarted
+local pStates = {}
 
-local tackyfont = gl.LoadFont("luarules/fonts/LCD2U___.TTF",72, 1.9, 40)
-local monofont = gl.LoadFont("luaui/fonts/instruction.ttf",72, 1.9, 40)
-
-local vsx, vsy = Spring.GetViewGeometry()
 function gadget:ViewResize()
-  vsx,vsy = Spring.GetViewGeometry()
-end
-
-local readyH = 60
-local readyW = 160
-local readyX = vsx - 7 - (readyW)
-local readyY = vsy * 0.84 - (readyH/2)
-
-local imgTexCoordX = 1  --image texture coordinate X
-local imgTexCoordY = 1	--image texture coordinate Y
-local button = "luarules/images/glossy_button_blank_black_rectangle.png"
-
-local pStates = {} --local copy of playerStates table
-
-function gadget:Initialize()
-	-- add function to receive when startpoints were chosen
-	gadgetHandler:AddSyncAction("StartPointChosen", StartPointChosen)
-
-	-- create ready button
-	readyButton = gl.CreateList(function()
-		--draw button
-		gl.Color(1,1,1,0.6)
-		gl.Texture( ":c:" .. button )
-		gl.PushMatrix()
-		gl.TexRect( readyX , readyY , readyX + readyW , readyY + readyH , 0.0, 0.0, imgTexCoordX, imgTexCoordY )
-		gl.PopMatrix()
-
-		gl.Texture(false)
-
-
-		gl.Color(0,0,0,1)
-		--gl.BeginEnd(GL.LINE_LOOP, function()
-		--	gl.Vertex(readyX,readyY)
-		--	gl.Vertex(readyX,readyY+readyH)
-		--	gl.Vertex(readyX+readyW,readyY+readyH)
-		--	gl.Vertex(readyX+readyW,readyY)
-		--end)
-
-
-		gl.Color(1,1,1,1)
-	end)
+    vsx, vsy = Spring.GetViewGeometry()
+    scale = ui.Scale(vsx, vsy)
+    readyW, readyH = math.floor(106*scale), math.floor(30*scale)
+    readyX = vsx - readyW
+    readyY = math.floor(vsy*0.84 - readyH*0.5)
 end
 
 function StartPointChosen(_,playerID)
@@ -602,11 +563,23 @@ function StartPointChosen(_,playerID)
 	end
 end
 
+function gadget:Initialize()
+    gadgetHandler:AddSyncAction("StartPointChosen", StartPointChosen)
+    self:ViewResize()
+end
+
+function gadget:Shutdown()
+    if display then gl.DeleteFont(display) end
+end
+
 function gadget:GameSetup(state,ready,playerStates)
-	-- check when the 3.2.1 countdown starts
-	if gameStarting==nil and ((Spring.GetPlayerTraffic(SYSTEM_ID, NETMSG_STARTPLAYING) or 0) > 0) then --ugly but effective (can also detect by parsing state string)
-		gameStarting = true
-	end
+    -- Recoil reports whole seconds left, including zero during the final second.
+    local seconds = tonumber(state:match("^Starting in (%d+)$"))
+    if seconds and remaining ~= seconds + 1 then
+        remaining = seconds + 1
+        duration = duration or remaining
+        tickStarted = Spring.GetTimer()
+    end
 
 	-- if we can't choose startpositions, no need for ready button etc
 	if Game.startPosType ~= 2 or ffaMode then
@@ -647,9 +620,16 @@ function gadget:GameSetup(state,ready,playerStates)
 	return true, ready
 end
 
+local function showReady()
+    return not readied and not remaining and not spec and not ffaMode and Game.startPosType == 2
+end
+
+local function overReady(x, y)
+    return x >= readyX and x < readyX+readyW and y >= readyY and y < readyY+readyH
+end
+
 function gadget:MousePress(sx,sy)
-	-- pressing ready
-	if sx > readyX and sx < readyX+readyW and sy > readyY and sy < readyY+readyH and Spring.GetGameFrame() <= 0 and Game.startPosType == 2 and gameStarting==nil and not spec then
+    if showReady() and overReady(sx,sy) and Spring.GetGameFrame() <= 0 then
 		if startPointChosen then
 			readied = true
 			return true
@@ -671,38 +651,51 @@ function gadget:MouseRelease(x,y)
 	return false
 end
 
+local function drawCountdown()
+    display = display or gl.LoadFont("LuaUI/Fonts/microgrammadbold.ttf", 52)
+    local elapsed = math.min(1, Spring.DiffTimers(Spring.GetTimer(), tickStarted))
+    local pulse = math.max(0, 1 - elapsed*4)^2
+    local progress = (remaining - elapsed) / duration
+    local w, h = 218, 48
+    gl.PushMatrix()
+    gl.Translate(math.floor((vsx-w*scale)*0.5), math.floor(vsy*0.69 - h*scale*0.5), 0)
+    gl.Scale(scale, scale, 1)
+    gl.Color(0.055, 0.071, 0.082, 0.93)
+    gl.Rect(0, 0, w, h)
+    gl.Color(1, 0.74, 0.32, 0.08 + 0.10*pulse)
+    gl.Rect(0, 0, h, h)
+    gl.Color(0.83, 0.88, 0.92, 0.20)
+    gl.Rect(0, h-0.7, w, h)
+    gl.Rect(h, 7, h+0.6, h-7)
+    gl.Rect(60, 11, w-12, 13)
+    gl.Color(ui.accent)
+    gl.Rect(0, h-1.6, h, h)
+    gl.Rect(60, 11, 60+(w-72)*progress, 13)
+    display:Begin()
+    display:SetTextColor(ui.text)
+    display:Print("GAME STARTING", 60, 28, 13.3, "v")
+    display:SetTextColor(ui.accent)
+    display:Print(tostring(remaining), 24, 24, (remaining < 10 and 27 or 17) + pulse*2, "cv")
+    display:End()
+    gl.PopMatrix()
+end
+
 function gadget:DrawScreen()
-	if not readied and readyButton and Game.startPosType == 2 and gameStarting==nil and not spec then
-		-- draw 'ready' button
-		gl.CallList(readyButton)
-
-		-- ready text
-		local x,y = Spring.GetMouseState()
-		if x > readyX and x < readyX+readyW and y > readyY and y < readyY+readyH then
-			colorString = "\255\127\127\127"
-		else
-			colorString = "\255\001\001\001"
-		end
-		monofont:Print(colorString .. "Ready", readyX+8, readyY+12, 52, "o")
-		gl.Color(1,1,1,1)
-	end
-
-	if gameStarting then
-		timer = timer + Spring.GetLastUpdateSeconds()
-		if timer % 0.75 <= 0.375 then
-			colorString = "\255\255\255\255"
-		else
-			colorString = "\255\068\107\169"
-		end
-		local text = colorString .. "Game starting in " .. math.max(1,3-math.floor(timer)) .. " seconds..."
-		monofont:Print(text, vsx*0.5 - gl.GetTextWidth(text)/2*48, vsy*0.50, 48, "o")
-	end
-
-	--remove if after gamestart
-	if Spring.GetGameFrame() > 0 or Spring.IsReplay() then
-		gadgetHandler:RemoveGadget()
-		return
-	end
+    if Spring.GetGameFrame() > 0 or Spring.IsReplay() then
+        gadgetHandler:RemoveGadget()
+        return
+    end
+    if Spring.IsGUIHidden() then return end
+    if remaining then
+        drawCountdown()
+    elseif showReady() then
+        local hover = overReady(Spring.GetMouseState())
+        ui.Button(readyX, readyY, readyX+readyW, readyY+readyH, startPointChosen, hover)
+        gl.Color(startPointChosen and ui.accent or ui.text)
+        ui.Text(startPointChosen and "READY" or "Choose start point", readyX+readyW/2,
+            readyY+readyH/2, (startPointChosen and 14 or 11)*scale, "cv")
+    end
+    gl.Color(1, 1, 1, 1)
 end
 
 ----------------------------------------------------------------

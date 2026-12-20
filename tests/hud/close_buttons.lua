@@ -19,6 +19,8 @@ local spring = stub({
     GetViewGeometry = screen, GetGameFrame = function() return 30 end,
     GetMouseState = function() return mx, my end,
     GetGameSpeed = function() return 1,1,true end,
+    GetTimer = function() return now end,
+    DiffTimers = function(a,b) return a-b end,
     GetConfigFloat = function() return scale end,
     GetModOptions = function() return {} end,
 })
@@ -83,5 +85,10 @@ end
 local pause = loadWidget("pausescreen")
 pause:DrawScreen()
 now = now + 1
-check(pause, 1390, 592)
+for _, factor in ipairs({0.5, 1.1}) do
+    scale = factor
+    pause:ViewResize()
+    local s = 1.875 * scale
+    check(pause, 960 + (152-10)*s, 540 + (39-10)*s)
+end
 print("Close button hover checks passed")

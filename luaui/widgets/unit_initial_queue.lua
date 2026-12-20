@@ -59,32 +59,17 @@ local CONVERT_TABLE = {
 [24] = {[UnitDefNames["armfrt"].id] = "ARM", 		[UnitDefNames["corfrt"].id] = "CORE", 		[UnitDefNames["tlllmtns"].id] = "TLL",		[UnitDefNames["talon_frl"].id] = "TALON", 			[UnitDefNames["gok_frl"].id] = "GOK", 		--[[ [UnitDefNames["rumad_frt"].id] = "RUMAD", ]] 	},
 }
 
--- Panel
-local iconWidth = 55
-local iconHeight = 52
+-- Classic pregame palette
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
-local iconPadding = 0.2 * ui.iconFrame
-local borderSize = 0
-local maxCols = 5
-local fontSize = 17
-local margin = 1
-local drawTooltip = true
-local drawBigTooltip = false
-local borderPadding = 1
-
-local borderColor = {1, 1, 1, 0.025}
-
-local hoverColor = {1, 1, 1, 0.25}
-
-local pushedColor = {1, 0.1, 0, 0.33}
-
-local clickColor = {0.66, 1, 0, 0.25}
-
-local bgcorner = LUAUI_DIRNAME .. "Images/bgcorner.png"
-local buttonhighlight = ":n:" .. LUAUI_DIRNAME .. "Images/button-highlight.dds"
-local buttonpushed = ":n:" .. LUAUI_DIRNAME .. "Images/button-pushed.dds"
-local unitIcon = ui.Icon
-local customScale = 0.95
+local metalIcon, energyIcon = "LuaUI/Images/metal.png", "LuaUI/Images/energy.png"
+local columns = 5
+local cache, cells, positions = {}, {}, {}
+local dirty, oldIcons = true
+local vsx, vsy = gl.GetViewSizes()
+local left, bottom, width, height, pitch, pad, band, scale
+local dragX, dragY
+local floor, min, max = math.floor, math.min, math.max
+local color, rect = gl.Color, gl.Rect
 
 -- Colors
 local buildDistanceColor = {0.3, 1.0, 0.3, 0.6}
@@ -104,115 +89,22 @@ local metalColor = "\255\196\196\255" -- Light blue
 local energyColor = "\255\255\255\128" -- Light yellow
 local buildColor = "\255\128\255\128" -- Light green
 local whiteColor = "\255\255\255\255" -- White
-local vsx, vsy = gl.GetViewSizes()
-local widgetScale = 1 -- will adjust based on resolution
-local GL_ONE = GL.ONE
-local GL_ONE_MINUS_SRC_ALPHA = GL.ONE_MINUS_SRC_ALPHA
-local GL_SRC_ALPHA = GL.SRC_ALPHA
-local glBlending = gl.Blending
-
-
-local isMex = {}
-local isBuildableQueue = {}
-
-for uDefID, uDef in pairs(UnitDefs) do
-	if uDef.extractsMetal > 0 then
-		isMex[uDefID] = true
-	end
-
-	if COMMANDER[uDefID] then
-		if uDef.buildOptions then
-			for i = 1, #uDef.buildOptions do
-				local tooltip = UnitDefs[uDef.buildOptions[i]].tooltip
-				local humanName = UnitDefs[uDef.buildOptions[i]].humanName
-				local text = "\255\215\255\215" .. humanName .. "\n\255\240\240\240"
-				local description_long = UnitDefs[uDef.buildOptions[i]].customParams.description_long or "" --Todo atm we don"t use this
-
-				isBuildableQueue[uDef.buildOptions[i]] = {
-					tooltip = tooltip,
-					humanName = humanName,
-					text = text,
-					description_long = description_long
-				}
-			end
-		end
-	end
-end
-
-for uDefID, uDef in pairs(UnitDefs) do
-	if uDef.extractsMetal > 0 then
-		isMex[uDefID] = true
-	end
-end
-
-------------------------------------------------------------
--- Globals
-------------------------------------------------------------
-local sDefID -- Starting unit def ID
-local sDef -- UnitDefs[sDefID]
-local selDefID = nil
-local buildQueue = {}
-local buildNameToID = {}
-local gameStarted = false
-local wWidth, wHeight = Spring.GetWindowGeometry()
-local wl, wt = 50, 0.5 * wHeight
-local cellRows = {} -- {{bDefID, bDefID, ...}, ...}
-local panelList = nil -- Display list for panel
-local areDragging = false
-local isMex = {} -- isMex[uDefID] = true / nil
-local weaponRange = {} -- weaponRange[uDefID] = # / nil
+local sDefID, sDef, selDefID
+local buildQueue, buildNameToID, hoverText = {}, {}, {}
+local gameStarted, areDragging = false, false
+local isMex, weaponRange = {}, {}
 local myTeamID = Spring.GetMyTeamID()
 local amNewbie = (Spring.GetTeamRulesParam(myTeamID, "isNewbie") == 1)
 
 ------------------------------------------------------------
 -- Local functions
 ------------------------------------------------------------
-function wrap(str, limit)
-	limit = limit or 72
-	local here = 1
-	local buf = ""
-	local t = {}
-
-	str:gsub("(%s*)()(%S+)()", function(sp, st, word, fi)
-		if fi - here > limit then
-			--# Break the line
-			here = st
-			table.insert(t, buf)
-			buf = word
-		else
-			buf = buf .. sp .. word --# Append
-		end
-	end)
-
-	--# Tack on any leftovers
-	if (buf ~= "") then
-		table.insert(t, buf)
-	end
-
-	return t
-end
-
-local function RectQuad(px, py, sx, sy)
-	local o = 0.008 -- texture offset, because else grey line might show at the edges
-	gl.TexCoord(o, 1 - o)
-	gl.Vertex(px, py, 0)
-	gl.TexCoord(1 - o, 1 - o)
-	gl.Vertex(sx, py, 0)
-	gl.TexCoord(1 - o, o)
-	gl.Vertex(sx, sy, 0)
-	gl.TexCoord(o, o)
-	gl.Vertex(px, sy, 0)
-end
-
-function DrawRect(px, py, sx, sy)
-	gl.BeginEnd(GL.QUADS, RectQuad, px, py, sx, sy)
-end
-
 local function TraceDefID(mx, my)
-	local overRow = cellRows[1 + math.floor((wt - my) / ((iconHeight + borderSize) * widgetScale))]
-	if not overRow then return nil end
-
-	return overRow[1 + math.floor((mx - wl) / ((iconWidth + borderSize) * widgetScale))]
+	if gameStarted or not width then return end
+	local col = floor((mx - left - pad) / pitch)
+	local row = floor((bottom + height - band - my) / pitch)
+	if col < 0 or col >= columns or row < 0 then return end
+	return cells[1 + row * columns + col]
 end
 
 local function GetBuildingDimensions(uDefID, facing)
@@ -335,16 +227,6 @@ local function GetUnitCanCompleteQueue(uID)
 	return true
 end
 
-local function GetQueueBuildTime()
-	local t = 0
-
-	for i = 1, #buildQueue do
-		t = t + UnitDefs[buildQueue[i][1]].buildTime
-	end
-
-	return t / sDef.buildSpeed
-end
-
 local function GetQueueCosts()
 	local mCost = 0
 	local eCost = 0
@@ -363,292 +245,186 @@ end
 ------------------------------------------------------------
 -- Initialize/shutdown
 ------------------------------------------------------------
-function widget:Initialize()
-	if not WG["background_opacity_custom"] then
-		WG["background_opacity_custom"] = {0, 0, 0, 0.5}
-	end
-
-	-- Don"t run if start positions are random
-	-- Don"t run if game has already started -- Don"t run if i"m a newbie -- Don"t run if we are a spec
-	if (Game.startPosType == 1) or (Spring.GetGameFrame() > 0) or amNewbie or (Spring.GetSpectatingState()) then
-		widgetHandler:RemoveWidget(self)
-
-		return remove
-	end
-
-	local _, _, _, _, mySide = Spring.GetTeamInfo(myTeamID)
-
-	-- Don"t run unless we know what faction the player is
-	if mySide == "" then
-		widgetHandler:RemoveWidget(self)
-
-		return
+local function Position()
+	if dragX then
+		left = max(0, min(vsx-width, floor(dragX*vsx + 0.5)))
+		bottom = max(0, min(vsy-height, floor(dragY*vsy + 0.5)))
 	else
-		local startUnitName = Spring.GetSideData(mySide)
-		sDefID = UnitDefNames[startUnitName].id
-		InitializeFaction(sDefID)
-		WG["faction_change"] = InitializeFaction
-	end
-
-	self:ViewResize(vsx, vsy)
-end
-
-function processGuishader()
-	if (WG["guishader_api"] ~= nil) then
-		local sBuilds = UnitDefs[sDefID].buildOptions
-		local numCols = math.min(#sBuilds, maxCols)
-		local numRows = math.ceil(#sBuilds / numCols)
-		local bgheight = ((numRows * iconHeight) + margin) * widgetScale
-		local bgwidth = ((numCols * iconWidth) + margin) * widgetScale
-		WG["guishader_api"].InsertRect(wl - (margin * widgetScale), wt - bgheight, wl + bgwidth, wt + margin * widgetScale, "initialqueue")
-	end
-end
-
-function RectRound(px, py, sx, sy, cs)
-	px, py, sx, sy, cs = math.floor(px), math.floor(py), math.ceil(sx), math.ceil(sy), math.floor(cs)
-	gl.Rect(px + cs, py, sx - cs, sy)
-	gl.Rect(sx - cs, py + cs, sx, sy - cs)
-	gl.Rect(px + cs, py + cs, px, sy - cs)
-	gl.Texture(bgcorner)
-	--if py <= 0 or px <= 0 then gl.Texture(false) else gl.Texture(bgcorner) end
-	DrawRect(px, py + cs, px + cs, py) -- top left
-	--if py <= 0 or sx >= vsx then gl.Texture(false) else gl.Texture(bgcorner) end
-	DrawRect(sx, py + cs, sx - cs, py) -- top right
-	--if sy >= vsy or px <= 0 then gl.Texture(false) else gl.Texture(bgcorner) end
-	DrawRect(px, sy - cs, px + cs, sy) -- bottom left
-	--if sy >= vsy or sx >= vsx then gl.Texture(false) else gl.Texture(bgcorner) end
-	DrawRect(sx, sy - cs, sx - cs, sy) -- bottom right
-	gl.Texture(false)
-end
-
-function InitializeFaction(sDefID)
-	sDef = UnitDefs[sDefID]
-	-- Don"t run if theres nothing to show
-	local sBuilds = sDef.buildOptions
-	if not sBuilds or (#sBuilds == 0) then return end
-	-- Set up cells
-	local numCols = math.min(#sBuilds, maxCols)
-	local numRows = math.ceil(#sBuilds / numCols)
-	cellRows = {} -- clear them before faction change
-	for r = 1, numRows do
-		cellRows[r] = {}
-	end
-
-	for b = 0, #sBuilds - 1 do
-		cellRows[1 + math.floor(b / numCols)][1 + b % numCols] = sBuilds[b + 1]
-	end
-
-	-- delete any pre-existing displaylist
-	if panelList then
-		gl.DeleteList(panelList)
-	end
-
-	for uDefID, uDef in pairs(UnitDefs) do
-		if uDef.extractsMetal > 0 then
-			isMex[uDefID] = true
+		left = 0
+		local x, y, _, _, minimized, maximized = Spring.GetMiniMapGeometry()
+		local ceiling = vsy - 34*scale
+		if x and x < width and not minimized and not maximized and y > vsy/2 then
+			ceiling = min(ceiling, y - 6*scale)
 		end
+		bottom = floor(max(60*scale, min((vsy-height)/2, ceiling-height)))
+	end
+	if WG.guishader_api then
+		WG.guishader_api.InsertRect(left, bottom, left+width, bottom+height, "initialqueue")
+	end
+end
 
-		if uDef.maxWeaponRange > 16 then
-			weaponRange[uDefID] = uDef.maxWeaponRange
+function widget:ViewResize()
+	if not sDef then return end
+	vsx, vsy = gl.GetViewSizes()
+	scale = ui.Scale(vsx, vsy)
+	pitch = max(1, floor(34*scale + 0.5))
+	pad, band = floor(4*scale+0.5), floor(20*scale+0.5)
+	width = columns*pitch + 2*pad
+	height = math.ceil(#cells/columns)*pitch + 2*band
+	Position()
+	dirty = true
+end
+
+local function InitializeFaction(id)
+	sDefID, sDef = id, UnitDefs[id]
+	cells, positions, buildNameToID, hoverText = sDef.buildOptions, {}, {}, {}
+	for i, defID in ipairs(cells) do
+		local def = UnitDefs[defID]
+		positions[defID] = i
+		buildNameToID[def.name] = defID
+		hoverText[defID] = "\255\215\255\215" .. def.humanName .. "\n\255\240\240\240" .. def.tooltip
+		isMex[defID] = def.extractsMetal > 0 or nil
+		if def.maxWeaponRange > 16 then weaponRange[defID] = def.maxWeaponRange end
+	end
+	if selDefID and not positions[selDefID] then SetSelDefID(nil) end
+
+	-- Reprice the plan only on faction changes, before drawing or dispatch.
+	local faction = COMMANDER[id]
+	for _, build in ipairs(buildQueue) do
+		local original = build[1]
+		for _, row in ipairs(CONVERT_TABLE) do
+			-- One factory can represent multiple production lines on another side.
+			if row[original] then
+				for target, side in pairs(row) do
+					if side == faction then build[1] = target break end
+				end
+			end
 		end
 	end
+	widget:ViewResize()
+end
+
+function widget:Initialize()
+	if Game.startPosType == 1 or Spring.GetGameFrame() > 0 or amNewbie or Spring.GetSpectatingState() then
+		widgetHandler:RemoveWidget(self)
+		return
+	end
+	-- A pregame LuaUI reload can happen after the original lobby side changed.
+	local start = UnitDefs[Spring.GetTeamRulesParam(myTeamID, "startUnit")]
+	if not start then
+		local _, _, _, _, side = Spring.GetTeamInfo(myTeamID)
+		start = side and side ~= "" and UnitDefNames[Spring.GetSideData(side)]
+	end
+	if not start then
+		widgetHandler:RemoveWidget(self)
+		return
+	end
+	InitializeFaction(start.id)
+	WG.faction_change = InitializeFaction
 end
 
 function widget:Shutdown()
-	if panelList then
-		gl.DeleteList(panelList)
-	end
-
-	if (WG["guishader_api"] ~= nil) then
-		WG["guishader_api"].RemoveRect("initialqueue")
-	end
-
-	WG["faction_change"] = nil
+	ui.Release(cache)
+	if WG.guishader_api then WG.guishader_api.RemoveRect("initialqueue") end
+	WG.faction_change = nil
+	WG.PreGameCommand = nil
 end
 
-------------------------------------------------------------
--- Config
-------------------------------------------------------------
 function widget:GetConfigData()
-	if (Spring.GetSpectatingState()) then return end
-	--local wWidth, wHeight = Spring.GetWindowGeometry()
-	--return {wl / wWidth, wt / wHeight}
-	local _, _, _, _, mySide = Spring.GetTeamInfo(Spring.GetMyTeamID())
-
-	if Spring.GetGameSeconds() <= 0 and mySide ~= "" then
-		local startUnitName = Spring.GetSideData(mySide)
-		local sDefID = UnitDefNames[startUnitName].id
-		local sBuilds = UnitDefs[sDefID].buildOptions
-		local numCols = math.min(#sBuilds, maxCols)
-		local numRows = math.ceil(#sBuilds / numCols)
-		local bgheight = ((numRows * iconHeight) + margin) * widgetScale
-		local bgwidth = ((numCols * iconWidth) + margin) * widgetScale
-		savedTable = {}
-		savedTable.buildQueue = buildQueue
-		savedTable.wt = wt
-		savedTable.wl = wl
-		savedTable.bgheight = bgheight
-		savedTable.bgwidth = bgwidth
-		savedTable.gameid = Game.gameID
-
-		return savedTable
+	if Spring.GetSpectatingState() then return end
+	local data = {dragX = dragX, dragY = dragY}
+	if Spring.GetGameSeconds() <= 0 then
+		data.buildQueue, data.gameID = buildQueue, Game.gameID
 	end
+	return data
 end
 
 function widget:SetConfigData(data)
-	--if (Spring.GetSpectatingState()) then return end
-	--local wWidth, wHeight = Spring.GetWindowGeometry()
-	--wl = math.floor(wWidth * (data[1] or 0.40))
-	--wt = math.floor(wHeight * (data[2] or 0.10))
-	if data.wt ~= nil and data.wl ~= nil and data.bgwidth ~= nil and data.bgheight ~= nil then
-		wt = data.wt
-		wl = data.wl
-
-		if wl < 0 then
-			wl = 0
-		end
-
-		if wl > vsx + data.bgwidth then
-			wl = vsx + data.bgwidth
-		end
-
-		if wt < data.bgheight then
-			wt = data.bgwidth
-		end
-
-		if wt > vsy then
-			wt = vsy
-		end
-	end
-
-	if Spring.GetGameSeconds() <= 0 and data.buildQueue and data.gameId and data.gameId == Game.gameID then
+	dragX, dragY = data.dragX, data.dragY
+	if data.gameID and data.gameID == Game.gameID and data.buildQueue and Spring.GetGameSeconds() <= 0 then
 		buildQueue = data.buildQueue
 	end
+	if sDef then self:ViewResize() end
 end
 
-------------------------------------------------------------
--- Drawing
-------------------------------------------------------------
---local queueTimeFormat = whiteColor .. "Queued: " .. buildColor .. "%.1f sec " .. whiteColor .. "[" .. metalColor .. "%d m" .. whiteColor .. ", " .. energyColor .. "%d e" .. whiteColor .. "]"
-local queueTimeFormat = whiteColor .. "Queued " .. metalColor .. "%dm " .. energyColor .. "%de " .. buildColor .. "%.1f sec"
+local function CellOrigin(index)
+	return pad + ((index-1)%columns)*pitch, height - band - math.ceil(index/columns)*pitch
+end
 
---local queueTimeFormat = metalColor .. "%dm " .. whiteColor .. "/ " .. energyColor .. "%de " .. whiteColor .. "/ " .. buildColor .. "%.1f sec"
--- "Queued 23.9 seconds (820m / 2012e)" (I think this one is the best. Time first emphasises point and goodness of widget)
--- Also, it is written like english and reads well, none of this colon stuff or figures stacked together
+local function SummaryValue(value, x, room, align)
+	local size = 11.5*scale
+	ui.Text(value, x, band/2, min(size, room/ui.Width(value, 1)), align)
+end
+
+local function DrawPanel()
+	ui.Panel(0, 0, width, height)
+	local inset = max(1, floor(scale * 0.6))
+	for i, id in ipairs(cells) do
+		local x, y = CellOrigin(i)
+		ui.IconRect(ui.Icon(id), x+inset, y+inset, x+pitch-inset, y+pitch-inset)
+	end
+	local y = height-band/2
+	color(ui.accent)
+	rect(0, height-max(1, floor(scale)), 34*scale, height)
+	ui.Text("INITIAL QUEUE", 2*pad, y, 11.5*scale, "v")
+	color(ui.text)
+	ui.Text(tostring(#buildQueue), width-2*pad, y, 11.5*scale, "rv")
+	color(0.78, 0.83, 0.85, 0.24)
+	rect(88*scale, floor(y), width-34*scale, floor(y)+1)
+	if #buildQueue == 0 then
+		color(ui.muted)
+		ui.Text("Shift + click to queue buildings", width/2, band/2, 11*scale, "cv")
+	else
+		local metal, energy, work = GetQueueCosts()
+		local size = 10*scale
+		local x, y = 2*pad, (band-size)/2
+		color(1, 1, 1, 1)
+		ui.IconRect(metalIcon, x, y, x+size, y+size)
+		ui.IconRect(energyIcon, x+54*scale, y, x+54*scale+size, y+size)
+		SummaryValue(string.format("%d", metal), x+13*scale, 39*scale, "v")
+		SummaryValue(string.format("%d", energy), x+67*scale, 45*scale, "v")
+		color(ui.accent)
+		SummaryValue(string.format("%.1f s", work/sDef.buildSpeed), width-x, 46*scale, "rv")
+	end
+	color(1, 1, 1, 1)
+end
+
+local function Highlight(id, active)
+	local x, y = CellOrigin(positions[id])
+	local line = max(1, floor(scale + 0.5))
+	color(1, 0.84, 0.54, active and 0.20 or 0.11)
+	rect(x, y, x+pitch, y+pitch)
+	color(ui.accent)
+	rect(x, y, x+pitch, y+line)
+	rect(x, y+pitch-line, x+pitch, y+pitch)
+	rect(x, y, x+line, y+pitch)
+	rect(x+pitch-line, y, x+pitch, y+pitch)
+	if active then rect(x+pitch*0.2, y, x+pitch*0.8, y+2*line) end
+end
+
 function widget:DrawScreen()
-	gl.PushMatrix()
-	gl.Translate(wl, wt, 0)
-	gl.Scale(widgetScale, widgetScale, widgetScale)
-	gl.PushMatrix()
-	gl.Translate(0, borderSize, 0)
-	-- background
-	local bgheight = ((#cellRows * iconHeight) + margin)
-	local bgwidth = ((maxCols * iconWidth) + margin)
-	gl.Color(WG["background_opacity_custom"])
-	RectRound(-(margin), -bgheight, bgwidth, margin, ((iconWidth + iconPadding + iconPadding) / 7))
-	gl.Color(borderColor)
-	RectRound(-(margin) + borderPadding, -bgheight + borderPadding, bgwidth - borderPadding, margin - borderPadding, ((iconWidth + iconPadding + iconPadding) / 9))
-
-	for r = 1, #cellRows do
-		local cellRow = cellRows[r]
-		gl.Translate(0, -((iconHeight - borderSize)), 0)
-		gl.PushMatrix()
-
-		for c = 1, #cellRow do
-			gl.Color(0, 0, 0, 1)
-			--gl.Rect(-borderSize, -borderSize, iconWidth + borderSize, iconHeight + borderSize)
-			gl.Color(1, 1, 1, 1)
-
-			ui.IconRect(unitIcon(cellRow[c]), iconPadding, iconPadding, iconWidth - iconPadding, iconHeight - iconPadding)
-			gl.Translate((iconWidth + borderSize), 0, 0)
-		end
-
-		gl.PopMatrix()
-	end
-
-	gl.PopMatrix()
-	--gl.CallList(panelList)
-	gl.Scale(1 / widgetScale, 1 / widgetScale, 1 / widgetScale)
-
-	if #buildQueue > 0 then
-		local mCost, eCost, bCost = GetQueueCosts()
-		local buildTime = bCost / sDef.buildSpeed
-		totalTime = buildTime
-		gl.Text(string.format(queueTimeFormat, mCost, eCost, buildTime), 0, margin * widgetScale, fontSize * widgetScale, "do")
-	end
-
-	-- draw hover
-	--{mx,my,m1,m2,m3}
-	local CurMouseState = {Spring.GetMouseState()}
-
-	local row = 1 + math.floor((wt - CurMouseState[2]) / ((iconHeight + borderSize) * widgetScale))
-	local col = -math.floor((CurMouseState[1] - wl) / ((iconWidth + borderSize) * widgetScale))
-
-	if TraceDefID(CurMouseState[1], CurMouseState[2]) then
-		gl.Translate(-((iconWidth * widgetScale) * col), -((iconHeight * widgetScale) * row), 0)
-		gl.Texture(buttonhighlight)
-		gl.Color(hoverColor)
-		DrawRect(iconPadding * widgetScale, iconPadding * widgetScale, (iconWidth - iconPadding) * widgetScale, (iconHeight - iconPadding) * widgetScale)
-		gl.Color(hoverColor[1], hoverColor[2], hoverColor[3], hoverColor[4] / 1.5)
-		glBlending(GL_SRC_ALPHA, GL_ONE)
-		DrawRect(iconPadding * widgetScale, iconPadding * widgetScale, (iconWidth - iconPadding) * widgetScale, (iconHeight - iconPadding) * widgetScale)
-		glBlending(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-
-		if CurMouseState[3] then
-			gl.Color(clickColor)
-			DrawRect(iconPadding * widgetScale, iconPadding * widgetScale, (iconWidth - iconPadding) * widgetScale, (iconHeight - iconPadding) * widgetScale)
-			gl.Color(clickColor[1], clickColor[2], clickColor[3], clickColor[4] / 1.5)
-			glBlending(GL_SRC_ALPHA, GL_ONE)
-			DrawRect(iconPadding * widgetScale, iconPadding * widgetScale, (iconWidth - iconPadding) * widgetScale, (iconHeight - iconPadding) * widgetScale)
-			glBlending(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-			lastClickedRow = row
-			lastClickedCol = col
-		end
-
+	if gameStarted or Spring.IsGUIHidden() then return end
+	if dirty or oldIcons ~= WG.OtaIcons then
+		-- Upload textures before recording the cached panel.
+		for _, id in ipairs(cells) do gl.Texture(ui.Icon(id)) end
+		gl.Texture(metalIcon)
+		gl.Texture(energyIcon)
 		gl.Texture(false)
-		gl.Translate(iconWidth * widgetScale * col, iconHeight * widgetScale * row, 0)
-
-		if drawTooltip and WG["tooltip"] ~= nil then
-			local udefid = TraceDefID(CurMouseState[1], CurMouseState[2])
-			local text = isBuildableQueue[udefid].text
-
-			if drawBigTooltip and isBuildableQueue[udefid].description_long ~= nil then
-				local lines = wrap(isBuildableQueue[udefid].description_long, 58)
-				local description = ""
-				local newline = ""
-
-				for i, line in ipairs(lines) do
-					description = description .. newline .. line
-					newline = "\n"
-				end
-
-				text = text .. description
-			else
-				text = text .. isBuildableQueue[udefid].tooltip
-			end
-
-			WG["tooltip"].ShowTooltip("initialqueue", text)
-		end
+		ui.Cache(cache, DrawPanel, 0, 0, width, height)
+		dirty, oldIcons = false, WG.OtaIcons
 	end
-
-	if selDefID ~= nil and lastClickedRow ~= nil and lastClickedCol ~= nil then
-		local row, col = lastClickedRow, lastClickedCol
-		gl.Translate(-((iconWidth * widgetScale) * col), -((iconHeight * widgetScale) * row), 0)
-		gl.Texture(buttonpushed)
-		gl.Color(pushedColor)
-		DrawRect((iconPadding * widgetScale), (iconPadding * widgetScale), ((iconWidth - iconPadding) * widgetScale), ((iconHeight - iconPadding) * widgetScale))
-		gl.Color(pushedColor[1], pushedColor[2], pushedColor[3], pushedColor[4] / 1.5)
-		glBlending(GL_SRC_ALPHA, GL_ONE)
-		DrawRect((iconPadding * widgetScale), (iconPadding * widgetScale), ((iconWidth - iconPadding) * widgetScale), ((iconHeight - iconPadding) * widgetScale))
-		glBlending(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-		gl.Texture(false)
-		gl.Translate(((iconWidth * widgetScale) * col), ((iconHeight * widgetScale) * row), 0)
-	end
-
+	gl.PushMatrix()
+	gl.Translate(left, bottom, 0)
+	ui.DrawCached(cache)
+	local hover = TraceDefID(Spring.GetMouseState())
+	if selDefID then Highlight(selDefID, true) end
+	if hover and hover ~= selDefID then Highlight(hover, false) end
 	gl.PopMatrix()
+	color(1, 1, 1, 1)
+	if hover and WG.tooltip then
+		WG.tooltip.ShowTooltip("initialqueue", hoverText[hover])
+	end
 end
-
-local previousCommander
 
 function widget:DrawWorld()
 	--don"t draw anything once the game has started; after that engine can draw queues itself
@@ -683,26 +459,6 @@ function widget:DrawWorld()
 		gl.Color(buildDistanceColor)
 		gl.DrawGroundCircle(sx, sy, sz, sDef.buildDistance, 40)
 	end
-
-	-- Check for faction change
-	if previousCommander ~= COMMANDER[sDef.id] then
-		for b = 1, #buildQueue do
-			local buildData = buildQueue[b]
-			local buildDataId = buildData[1]
-
-			for i, v in ipairs(CONVERT_TABLE) do
-				if v[buildDataId] then
-					for j, faction in pairs(v) do
-						if faction == COMMANDER[sDef.id] then
-							buildData[1] = j
-							buildQueue[b] = buildData
-						end
-					end
-				end
-			end
-		end
-	end
-	previousCommander = COMMANDER[sDef.id]
 
 	-- Draw all the buildings
 	local queueLineVerts = startChosen and {
@@ -773,7 +529,8 @@ function widget:GameFrame(n)
 
 	if (n < 2) then return end -- Give the unit frames 0 and 1 to spawn
 	--inform gadget how long is our queue
-	local buildTime = GetQueueBuildTime()
+	local _, _, work = GetQueueCosts()
+	local buildTime = work / sDef.buildSpeed
 	Spring.SendCommands("luarules initialQueueTime " .. buildTime)
 
 	if (n == 142) then
@@ -814,24 +571,26 @@ end
 -- Mouse
 ------------------------------------------------------------
 function widget:IsAbove(mx, my)
-	return TraceDefID(mx, my)
+	return not gameStarted and width and mx >= left and mx < left+width and my >= bottom and my < bottom+height
 end
 
 local tooltipFormat = "Build %s\n%s\n" .. metalColor .. "%d m " .. whiteColor .. "/ " .. energyColor .. "%d e " .. whiteColor .. "/ " .. buildColor .. "%.1f sec"
 
 function widget:GetTooltip(mx, my)
 	local bDefID = TraceDefID(mx, my)
+	if not bDefID then return "Middle-drag to move the initial queue" end
 	local bDef = UnitDefs[bDefID]
 
 	return string.format(tooltipFormat, bDef.humanName, bDef.tooltip, bDef.metalCost, bDef.energyCost, bDef.buildTime / sDef.buildSpeed)
 end
 
-function SetBuildFacing()
+local function SetBuildFacing()
 	local wx, wy, _, _ = Spring.GetScreenGeometry()
 	local _, pos = Spring.TraceScreenRay(wx / 2, wy / 2, true)
 	if not pos then return end
 	local x = pos[1]
 	local z = pos[3]
+	local facing
 
 	if math.abs(Game.mapSizeX - 2 * x) > math.abs(Game.mapSizeZ - 2 * z) then
 		if (2 * x > Game.mapSizeX) then
@@ -850,13 +609,15 @@ function SetBuildFacing()
 	Spring.SetBuildFacing(facing)
 end
 
-needBuildFacing = true
+local needBuildFacing = true
 
 function widget:MousePress(mx, my, mButton)
+	if gameStarted then return false end
 	local tracedDefID = TraceDefID(mx, my)
 
-	if tracedDefID then
+	if self:IsAbove(mx, my) then
 		if mButton == 1 then
+			if not tracedDefID then return true end
 			if needBuildFacing then
 				SetBuildFacing()
 				needBuildFacing = false
@@ -873,7 +634,6 @@ function widget:MousePress(mx, my, mButton)
 	else
 		if selDefID then
 			if mButton == 1 then
-				local mx, my = Spring.GetMouseState()
 				local _, pos = Spring.TraceScreenRay(mx, my, true)
 				if not pos then return end
 				local bx, by, bz = Spring.Pos2BuildPos(selDefID, pos[1], pos[2], pos[3])
@@ -909,6 +669,7 @@ function widget:MousePress(mx, my, mButton)
 						buildQueue = {buildData}
 					end
 
+					dirty = true
 					if not shift then
 						SetSelDefID(nil)
 					end
@@ -924,39 +685,10 @@ function widget:MousePress(mx, my, mButton)
 	end
 end
 
-function widget:MouseMove(mx, my, dx, dy, mButton)
+function widget:MouseMove(mx, my, dx, dy)
 	if areDragging then
-		local sBuilds = UnitDefs[sDefID].buildOptions
-		local numCols = math.min(#sBuilds, maxCols)
-		local numRows = math.ceil(#sBuilds / numCols)
-		local bgheight = ((numRows * iconHeight) + margin) * widgetScale
-		local bgwidth = ((numCols * iconWidth) + margin) * widgetScale
-
-		if wl + dx >= 0 and wl + bgwidth + dx - 1 <= vsx then
-			wl = wl + dx
-		end
-
-		if wt + dy >= bgheight and wt + bgheight + dy - 1 <= vsy + bgheight then
-			wt = wt + dy
-		end
-
-		if wl < 0 then
-			wl = 0
-		end
-
-		if wl > vsx - bgwidth then
-			wl = vsx - bgwidth
-		end
-
-		if wt < bgheight then
-			wt = bgheight
-		end
-
-		if wt > vsy then
-			wt = vsy
-		end
-
-		processGuishader()
+		dragX, dragY = max(0, min(vsx-width, left+dx))/vsx, max(0, min(vsy-height, bottom+dy))/vsy
+		Position()
 	end
 end
 
@@ -976,34 +708,6 @@ function widget:MouseRelease(mx, my, mButton)
 			return true
 		end
 	end
-end
-
-function widget:ViewResize(newX, newY)
-	vsx, vsy = newX, newY
-	widgetScale = (0.6 + vsx * vsy / 4000000) * customScale * ui.ScaleFactor()
-	if not sDefID then return end
-	local sBuilds = UnitDefs[sDefID].buildOptions
-	local numCols = math.min(#sBuilds, maxCols)
-	local numRows = math.ceil(#sBuilds / numCols)
-	local bgheight = ((numRows * iconHeight) + margin) * widgetScale
-	local bgwidth = ((numCols * iconWidth) + margin) * widgetScale
-
-	if wl < 0 then
-		wl = 0
-	end
-
-	if wl > vsx - bgwidth then
-		wl = vsx - bgwidth
-	end
-
-	if wt < bgheight then
-		wt = bgheight
-	end
-
-	if wt > vsy then
-		wt = vsy
-	end
-	processGuishader()
 end
 
 ------------------------------------------------------------

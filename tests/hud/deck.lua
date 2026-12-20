@@ -184,6 +184,19 @@ commands = {
 refresh()
 assert(labels.Cloak and labels.Off and labels.Fire and labels["at Will"] and labels.Position)
 assert(labels.Load and labels["D-Gun"] and widget:GetTooltip(172, 420) == "D-Gun: test")
+commands = {{id=31411, type=0, action="morph", texture="#1", disabled=true}}
+refresh()
+assert(drawn["LuaUI/Images/oldunitpics/unit1.png"] and not labels.Morph,
+    "a single disabled morph should still show the target portrait")
+assert(widget:TextCommand("otaicons"))
+refresh()
+assert(drawn["#1"], "morph ignored the portrait setting")
+commands[2] = {id=31412, type=0, action="morph", texture="#2"}
+refresh()
+assert(drawn["#1"] and drawn["#2"], "each morph needs its own portrait")
+commands = {{id=32411, type=0, action="stopmorph", texture="#1"}}
+refresh()
+assert(labels.Stop and labels.morph and not drawn["#1"], "keep Stop morph distinct")
 selected = 0
 refresh()
 assert(not widget:IsAbove(20, 417), "menu still visible after deselection")

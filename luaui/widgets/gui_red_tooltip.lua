@@ -52,6 +52,38 @@ local function resource(texture, x, y, value, room)
     fit(value, x + 13, y, 12.6, room)
 end
 
+-- Wrap at the normal HUD font size only when rebuilding the cached panel.
+local function drawLines(lines, x)
+    local room, size = 247 - x, 12.5
+    local rows, titleEnd = {}, 0
+    for i, line in ipairs(lines) do
+        -- Inline RGB codes can contain whitespace bytes.
+        if line:find("\255", 1, true) or ui.Width(line, size) <= room then
+            rows[#rows + 1] = line
+        else
+            local row
+            for word in line:gmatch("%S+") do
+                local nextRow = row and (row .. " " .. word) or word
+                if row and ui.Width(nextRow, size) > room then
+                    rows[#rows + 1] = row
+                    row = word
+                else
+                    row = nextRow
+                end
+            end
+            rows[#rows + 1] = row or line
+        end
+        if i == 1 then titleEnd = #rows end
+    end
+    local step = min(14, 63 / #rows)
+    local y = 37 + (#rows - 1) * step * 0.5
+    for i, row in ipairs(rows) do
+        color(i <= titleEnd and ui.text or ui.muted)
+        fit(row, x, y, min(step, size), room)
+        y = y - step
+    end
+end
+
 local function panel()
     local d = panelData
     gl.PushMatrix()
@@ -67,13 +99,7 @@ local function panel()
     end
     gl.BeginText()
     if d.lines then
-        local step = min(14, 63 / #d.lines)
-        local y = 37 + (#d.lines - 1) * step * 0.5
-        for i = 1, #d.lines do
-            color(i == 1 and ui.text or ui.muted)
-            fit(d.lines[i], x, y, min(step, 12.5), 247 - x)
-            y = y - step
-        end
+        drawLines(d.lines, x)
     else
         -- With health on the second row, keep the role in the heading.
         -- Give long roles their own line instead of shrinking the unit name.

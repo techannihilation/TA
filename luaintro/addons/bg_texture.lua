@@ -1,84 +1,66 @@
-
 if addon.InGetInfo then
-	return {
-		name    = "LoadTexture",
-		desc    = "",
-		author  = "jK",
-		date    = "2012",
-		license = "GPL2",
-		layer   = 2,
-		depend  = {"LoadProgress"},
-		enabled = true,
-	}
+    return {
+        name = "LoadTexture",
+        desc = "Classic loading artwork",
+        author = "jK, TechA contributors",
+        license = "GPL2",
+        layer = 2,
+        enabled = true,
+    }
 end
 
-------------------------------------------
+local texture = "bitmaps/loadpictures/arm_commander.jpg"
+local aspect
+local color, vertex = gl.Color, gl.Vertex
 
-local loadscreens = VFS.DirList("bitmaps/loadpictures/")
-local screenNum = math.random(#loadscreens) 
---local backgroundTexture = loadscreens[screenNum]
-local backgroundTexture = loadscreens[1+(math.floor((1000*os.clock())%#loadscreens))] -- hacky hotfix for http://springrts.com/mantis/view.php?id=4572
-local aspectRatio
+-- Extend the dark sky to the left on ultrawide displays. Keep the commander's
+-- head in frame and use the full height of the artwork at every aspect ratio.
+local function shade(left)
+    color(0.018, 0.031, 0.05, 0.84)
+    vertex(0, 0)
+    color(0.018, 0.031, 0.05, 0)
+    vertex(0.59, 0)
+    vertex(0.59, 1)
+    color(0.018, 0.031, 0.05, 0.84)
+    vertex(0, 1)
+    if left > 0 then
+        color(0.018, 0.031, 0.05, 1)
+        vertex(left, 0)
+        color(0.018, 0.031, 0.05, 0)
+        vertex(left+0.12, 0)
+        vertex(left+0.12, 1)
+        color(0.018, 0.031, 0.05, 1)
+        vertex(left, 1)
+    end
+    color(0.012, 0.021, 0.035, 0.98)
+    vertex(0, 0)
+    vertex(1, 0)
+    color(0.012, 0.021, 0.035, 0)
+    vertex(1, 0.27)
+    vertex(0, 0.27)
+end
 
 function addon.DrawLoadScreen()
-
-	local loadProgress = SG.GetLoadProgress()
-
-	if not aspectRatio then
-		local texInfo = gl.TextureInfo(backgroundTexture)
-		if not texInfo then return end
-		aspectRatio = texInfo.xsize / texInfo.ysize
-	end
-
-	local vsx, vsy = gl.GetViewSizes()
-	local screenAspectRatio = vsx / vsy
-
-	local xDiv = 0
-	local yDiv = 0
-	local ratioComp = screenAspectRatio / aspectRatio
-
-    if math.abs(ratioComp-1)>0.15 then 
-        if (ratioComp > 1) then
-            xDiv = (1 - (1 / ratioComp)) * 0.5;
-        else
-            yDiv = (1 - ratioComp) * 0.5;
-        end
+    if not aspect then
+        local info = gl.TextureInfo(texture)
+        if not info then return end
+        aspect = info.xsize / info.ysize
     end
-
-	-- background
-	gl.Color(1,1,1,1)
-	gl.Texture(backgroundTexture)
-	gl.TexRect(0+xDiv,0+yDiv,1-xDiv,1-yDiv)
-	gl.Texture(false)
-end
-
-function SG.GetDiv()
-	local vsx, vsy = gl.GetViewSizes()
-	local screenAspectRatio = vsx / vsy
-	local xDiv = 0
-	local yDiv = 0
-	
-	if not aspectRatio then
-		local texInfo = gl.TextureInfo(backgroundTexture)
-		if not texInfo then return end
-		aspectRatio = texInfo.xsize / texInfo.ysize
-	end
-	
-	local ratioComp = screenAspectRatio / aspectRatio
-	
-	if (ratioComp > 1) then
-		xDiv = (1 - (1 / ratioComp)) * 0.5;
-	elseif (math.abs(ratioComp - 1) < 0) then
-	else
-		yDiv = (1 - ratioComp) * 0.5;
-	end
-	
-	local texInfo = gl.TextureInfo(backgroundTexture)
-	local texy = texInfo and texInfo.ysize or 0
-	
-	return xDiv,yDiv,texy,aspectRatio
+    local w, h = gl.GetViewSizes()
+    local span = aspect * h / w
+    local left = (1 - span) * (span > 1 and 0.40 or 1)
+    if left > 0 then
+        color(0.018, 0.031, 0.05, 1)
+        gl.Rect(0, 0, left, 1)
+    end
+    color(1, 1, 1, 1)
+    gl.Texture(texture)
+    gl.TexRect(left, 0, left + span, 1)
+    gl.Texture(false)
+    gl.BeginEnd(GL.QUADS, shade, left)
+    color(1, 1, 1, 1)
 end
 
 function addon.Shutdown()
-	gl.DeleteTexture(backgroundTexture)
+    gl.DeleteTexture(texture)
 end

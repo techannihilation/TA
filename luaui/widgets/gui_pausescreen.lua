@@ -1,300 +1,233 @@
-local versionNumber = "1.21"
-
 function widget:GetInfo()
-	return {
-		name      = "Pause Screen",
-		desc      = "[v" .. string.format("%s", versionNumber ) .. "] Displays pause screen when game is paused.",
-		author    = "very_bad_soldier",
-		date      = "2009.08.16",
-		license   = "GNU GPL v2",
-		layer     = 0,
-		enabled   = true
-	}
+    return {
+        name = "Pause Screen",
+        desc = "Animated Classic pause indicator",
+        author = "very_bad_soldier, TechA contributors",
+        license = "GNU GPL v2",
+        layer = 0,
+        enabled = true,
+    }
 end
 
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local close = VFS.Include("LuaUI/Widgets/Include/CloseButton.lua")
+local color, rect, vertex = gl.Color, gl.Rect, gl.Vertex
+local min, max, floor = math.min, math.max, math.floor
+local WIDTH, HEIGHT, CLOSE = 304, 78, 20
+local ENTER, EXIT, DIM = 0.30, 0.16, 0.20
+local cache, dial = {}, {}
+local font
+local scale, left, bottom, width, height, key
+local paused, dimmed, dimMatch = false, false, false
+local phase, opacity, lastTime = 0, 1
+local offset = 0
 
-local spGetGameSeconds      = Spring.GetGameSeconds
-local spGetMouseState       = Spring.GetMouseState
-local spEcho                = Spring.Echo
+-- Paint the stationary artwork once at screen resolution.
+local function plate()
+    color(0.048, 0.062, 0.073, 0.97)
+    vertex(0, 0)
+    vertex(WIDTH, 0)
+    color(0.108, 0.131, 0.148, 0.95)
+    vertex(WIDTH, HEIGHT)
+    vertex(0, HEIGHT)
+    color(0.95, 0.59, 0.16, 0.10)
+    vertex(0, 0)
+    color(0.95, 0.59, 0.16, 0)
+    vertex(91, 0)
+    vertex(91, HEIGHT)
+    color(0.95, 0.59, 0.16, 0.10)
+    vertex(0, HEIGHT)
+end
 
-local spGetGameSpeed 		= Spring.GetGameSpeed
+local function halo()
+    color(1, 0.65, 0.18, 0.23)
+    vertex(39, 39)
+    color(1, 0.59, 0.12, 0)
+    for i = 0, 48 do
+        local a = i * math.pi / 24
+        vertex(39 + 39 * math.cos(a), 39 + 39 * math.sin(a))
+    end
+end
 
-local max					= math.max
+local function dialGeometry()
+    color(1, 0.85, 0.57, 0.62)
+    for i = 0, 47 do
+        local angle = i * math.pi / 24
+        local x, y = math.cos(angle), math.sin(angle)
+        local r, w = i%6 == 0 and 26 or 28, i%6 == 0 and 0.65 or 0.32
+        vertex(x*r - y*w, y*r + x*w)
+        vertex(x*30 - y*w, y*30 + x*w)
+        vertex(x*30 + y*w, y*30 - x*w)
+        vertex(x*r + y*w, y*r - x*w)
+    end
 
-local glColor               = gl.Color
-local glTexture             = gl.Texture
-local glPopMatrix           = gl.PopMatrix
-local glPushMatrix          = gl.PushMatrix
-local glTranslate           = gl.Translate
-local glText                = gl.Text
-local glBeginEnd			= gl.BeginEnd
-local glTexRect 			= gl.TexRect
-local glLoadFont			= gl.LoadFont
-local glDeleteFont			= gl.DeleteFont
-local glRect				= gl.Rect
-local glLineWidth           = gl.LineWidth
-local glDepthTest           = gl.DepthTest
+    color(1, 0.73, 0.32, 1)
+    for q = 0, 3 do
+        for i = 0, 29 do
+            local a = math.rad(q * 90 + 5 + i * 80/30)
+            local b = math.rad(q * 90 + 5 + (i+1) * 80/30)
+            vertex(22 * math.cos(a), 22 * math.sin(a))
+            vertex(24 * math.cos(a), 24 * math.sin(a))
+            vertex(24 * math.cos(b), 24 * math.sin(b))
+            vertex(22 * math.cos(b), 22 * math.sin(b))
+        end
+    end
+end
 
-local osClock				= os.clock
-----------------------------------------------------------------------------------
--- CONFIGURATION
-local debug = false	
-local boxWidth = 450
-local boxHeight = 72
-local slideTime = 0.4
-local fadeTime = 1
-local wndBorderSize = 4
-local imgWidth = 335 --670 --drawing size of the image (independent from the real image pixel size)
-local imgWidthy = 143 --286 
-local imgTexCoordX = 1  --image texture coordinate X -- textures image's dimension is a power of 2 (i use 0.625 cause my image has a width of 256, but region to use is only 160 pixel -> 160 / 256 = 0.625 )
-local imgTexCoordY = 1	--image texture coordinate Y -- enter values other than 1.0 to use just a region of the texture image
-local fontSizeHeadline = 48
-local fontSizeAddon = 36
-local windowIconPath = "LuaUI/Images/ta_logo.png"
-local fontPath = "LuaRules/Fonts/LCD2U___.TTF"
-local windowClosePath = "LuaUI/Images/closex_32.png"
-local imgCloseWidth = 32
---Color config in drawPause function
-	
-----------------
-local screenx, screeny
-local myFont
-local clickTimestamp = 0
-local pauseTimestamp = 0 --start or end of pause
-local lastPause = false
-local screenCenterX = nil
-local screenCenterY = nil
-local wndX1 = nil
-local wndY1 = nil
-local wndX2 = nil
-local wndY2 = nil
-local textX = nil
-local textY = nil
-local lineOffset = nil
-local yCenter = nil
-local xCut = nil
-local closeButton = VFS.Include("LuaUI/Widgets/Include/CloseButton.lua")
-local forceHideWindow = false
+-- Supersample only the small rotating dial, independent of game MSAA.
+local function paintDial()
+    gl.PushMatrix()
+    gl.Scale(2*scale, 2*scale, 1)
+    gl.BeginEnd(GL.QUADS, dialGeometry)
+    gl.PopMatrix()
+end
 
+local function paint()
+    gl.PushMatrix()
+    gl.Scale(scale, scale, 1)
+    gl.BeginEnd(GL.QUADS, plate)
+    gl.BeginEnd(GL.TRIANGLE_FAN, halo)
+    color(0.83, 0.88, 0.92, 0.23)
+    rect(0, HEIGHT-0.7, WIDTH, HEIGHT)
+    rect(78, 12, 78.6, HEIGHT-12)
+    rect(204, 60, 267, 60.6)
+    color(ui.accent)
+    rect(0, HEIGHT-1.6, 78, HEIGHT)
+    gl.PushMatrix()
+    gl.Translate(WIDTH-CLOSE/2, HEIGHT-CLOSE/2, 0)
+    gl.Rotate(45, 0, 0, 1)
+    rect(-4.5, -0.5, 4.5, 0.5)
+    rect(-0.5, -4.5, 0.5, 4.5)
+    gl.PopMatrix()
 
+    font:Begin()
+    font:SetTextColor(ui.accent)
+    font:Print("TECH ANNIHILATION", 92, 60, 8, "v")
+    font:SetTextColor(ui.text)
+    font:Print("GAME PAUSED", 91, 41, 18.5, "v")
+    font:End()
+
+    local size = 12
+    local keyWidth = min(74, ui.Width(key, size) + 10)
+    local x = 92 + ui.Width("Press", size) + 5
+    color(0.93, 0.81, 0.56, 0.42)
+    rect(x, 11, x+keyWidth, 25)
+    color(0.16, 0.17, 0.17, 1)
+    rect(x+0.6, 12.3, x+keyWidth-0.6, 24.4)
+    gl.BeginText()
+    color(ui.muted)
+    ui.Text("Press", 92, 18, size, "v")
+    ui.Text("to resume", x+keyWidth+5, 18, size, "v")
+    color(ui.accent)
+    ui.Text(key, x+keyWidth/2, 18, min(size, (keyWidth-8) / ui.Width(key, 1)), "cv")
+    gl.EndText()
+    gl.PopMatrix()
+    color(1, 1, 1, 1)
+end
+
+function widget:ViewResize()
+    local w, h = widgetHandler:GetViewSizes()
+    scale = ui.Scale(w, h)
+    width, height = math.ceil(WIDTH*scale), math.ceil(HEIGHT*scale)
+    left, bottom = floor((w-width)/2), floor((h-height)/2)
+    ui.Release(cache)
+    ui.Release(dial)
+end
+
+function widget:GamePaused(_, value)
+    if value == paused then return end
+    paused = value
+    if paused then
+        dimmed = dimMatch
+        local keys = Spring.GetActionHotKeys("pause")
+        local binding = (keys and keys[1] or "Pause"):gsub("^[Aa]ny%+", ""):upper()
+        if binding ~= key then
+            key = binding
+            ui.Release(cache)
+        end
+        if phase == 0 then opacity = dimmed and DIM or 1 end
+        widgetHandler:UpdateCallIn("DrawScreen")
+    end
+    lastTime = Spring.GetTimer()
+end
 
 function widget:Initialize()
-	myFont = glLoadFont( fontPath, fontSizeHeadline )
-	updateWindowCoords()
+    self:ViewResize()
+    widgetHandler:RemoveCallIn("DrawScreen")
+    local _, _, current = Spring.GetGameSpeed()
+    self:GamePaused(nil, current)
 end
 
 function widget:Shutdown()
-	glDeleteFont( myFont )
+    ui.Release(cache)
+    ui.Release(dial)
+    if font then gl.DeleteFont(font) end
 end
 
 function widget:DrawScreen()
-	local now = osClock()
-	local _, _, paused = spGetGameSpeed()
-	local diffPauseTime = ( now - pauseTimestamp)
-	
-	if ( ( not paused and lastPause ) or ( paused and not lastPause ) ) then
-		--pause switch
-		pauseTimestamp = osClock()
-		if ( diffPauseTime <= slideTime ) then
-			pauseTimestamp = pauseTimestamp - ( slideTime - ( diffPauseTime / slideTime ) * slideTime )
-		end
-	end
-	
-	if ( paused and not lastPause ) then
-		--new pause
-		clickTimestamp = nil
-	end
+    local now = Spring.GetTimer()
+    local dt = Spring.DiffTimers(now, lastTime)
+    lastTime = now
+    phase = min(1, max(0, phase + dt / (paused and ENTER or -EXIT)))
+    if phase == 0 and not paused then
+        widgetHandler:RemoveCallIn("DrawScreen")
+        return
+    end
+    if dimmed then
+        opacity = max(DIM, opacity - dt * 4)
+    else
+        opacity = min(1, opacity + dt * 4)
+    end
+    local ease = 1 - (1-phase)^3
+    offset = floor(10 * scale * (ease-1) + 0.5)
+    if Spring.IsGUIHidden() then return end
 
-	lastPause = paused
-		
-	if ( paused or ( ( now - pauseTimestamp) <= slideTime ) ) then
-		drawPause()
-	end
-	
-	ResetGl()
+    if not cache.list and not cache.ready then
+        font = font or gl.LoadFont("LuaUI/Fonts/microgrammadbold.ttf", 48)
+        ui.Cache(cache, paint, 0, 0, width, height)
+    end
+    if not dial.list and not dial.ready then
+        local r = math.ceil(31*scale)*2
+        ui.Cache(dial, paintDial, -r, -r, 2*r, 2*r)
+    end
+    local alpha = opacity * phase * (2-phase)
+    gl.PushMatrix()
+    gl.Translate(left, bottom+offset, 0)
+    ui.DrawCached(cache, alpha)
+    local center = floor(39*scale + 0.5)
+    gl.Translate(center, center, 0)
+    gl.PushMatrix()
+    gl.Rotate(65*(1-ease), 0, 0, 1)
+    gl.Scale(0.5, 0.5, 1)
+    ui.DrawCached(dial, alpha)
+    gl.PopMatrix()
+    gl.Scale(scale, scale, 1)
+    local gap = 2.5 + 6*(1-ease)
+    color(1, 0.84, 0.54, alpha)
+    rect(-gap-6, -10*ease, -gap, 10*ease)
+    rect(gap, -10*ease, gap+6, 10*ease)
+    gl.PopMatrix()
+    color(1, 1, 1, 1)
+    if paused and not dimmed then
+        local x, y = Spring.GetMouseState()
+        close.DrawHover(left+width, bottom+height+offset, CLOSE*scale, x, y)
+    end
 end
 
-function isOverWindow(x, y)
-	if ( ( x > screenCenterX - boxWidth) and ( y < screenCenterY + boxHeight ) and 
-		( x < screenCenterX + boxWidth ) and ( y > screenCenterY - boxHeight ) ) then	
-		return true
-	end
-	return false
- end
+function widget:IsAbove(x, y)
+    return paused and not dimmed and x >= left and x <= left+width
+        and y >= bottom+offset and y <= bottom+offset+height
+end
 
 function widget:MousePress(x, y, button)
-  if ( not clickTimestamp and not forceHideWindow ) then
-	if ( isOverWindow(x, y)) then	
-		--do not update clickTimestamp any more after right mouse button click
-		if ( not forceHideWindow ) then
-			clickTimestamp = osClock()
-		end
-		
-		--hide window for the rest of the game if it was a right mouse button
-		if ( button == 3 ) then
-			forceHideWindow = true
-		end
-		
-		return true
-	end
-  end
-  
-  return false
-end
-
-function widget:IsAbove(x,y)
-	local _, _, paused = spGetGameSpeed()
-	if ( paused and not forceHideWindow and not clickTimestamp and isOverWindow( x, y ) ) then
-		return true
-	end
-	return false
+    if not self:IsAbove(x, y) then return false end
+    dimmed = true
+    dimMatch = button == 3
+    return true
 end
 
 function widget:GetTooltip(x, y)
-	if ( ( clickTimestamp == nil and forceHideWindow == false ) and isOverWindow(x, y) ) then
-		return "Click left mouse button to hide pause window.\nClick right mouse button to hide pause window for the rest of the game."
-	end
+    if self:IsAbove(x, y) then
+        return "Left click to dim this pause.\nRight click to dim all pauses this match."
+    end
 end
-
-function drawPause()
-	local _, _, paused = spGetGameSpeed()
-	local now = osClock()
-	local diffPauseTime = ( now - pauseTimestamp)
-
-	local text =  { 1.0, 0.0, 0.0, 1.0 }
-	local text2 =  { 0.8, 0.0, 0.0, 0.7 }
-	local outline =  { 0.4, 0.4, 0.4, 1.0 }	
-	local colorWnd = { 0.0, 0.0, 0.0, 0.6 }
-	local colorWnd2 = { 0.5, 0.5, 0.5, 0.6 }
-	local iconColor = { 1.0, 1.0, 1.0, 1.0 }
-
-	--adjust transparency when clicked
-	if ( clickTimestamp ~= nil or forceHideWindow ) then
-		local factor = 0.0
-		if ( clickTimestamp ) then		
-			factor = ( 1.0 - ( now - clickTimestamp ) / fadeTime )
-		end
-		factor = max( factor, 0.3 )
-		colorWnd[4] = colorWnd[4] * factor
-		text[4] = text[4] * factor
-		text2[4] = text2[4] * factor
-		outline[4] = outline[4] * factor
-		iconColor[4] = iconColor[4] * factor
-	end
-	local imgWidthHalf = imgWidth * 0.5
-	
-	--draw window
-	glPushMatrix()
-	
-	local group1XOffset = 0
-	if ( diffPauseTime <= slideTime ) then
-		--we are sliding
-		if ( paused ) then
-			--sliding in
-			group1XOffset = ( screenx - wndX1 ) * ( 1.0 - ( diffPauseTime / slideTime ) )
-		else
-			--sliding out
-			group1XOffset = ( screenx - wndX1 ) * ( ( diffPauseTime / slideTime ) )
-		end
-		glTranslate( group1XOffset, 0, 0)
-	end
-	
-	glColor( colorWnd )
-	glRect( wndX1, wndY1, wndX2, wndY2 )
-	glColor( colorWnd )
-	glRect( wndX1 - wndBorderSize, wndY1 + wndBorderSize, wndX2 + wndBorderSize, wndY2 - wndBorderSize)
-	
-	-- Draw the hover in the same moving coordinate system as the icon.
-	local right, top = wndX2 - wndBorderSize, wndY1 - wndBorderSize
-	glColor(iconColor)
-	glTexture(":n:" .. windowClosePath)
-	glTexRect(right-imgCloseWidth, top-imgCloseWidth, right, top, 0, 0, 1, 1)
-	glTexture(false)
-	if paused and not clickTimestamp and not forceHideWindow then
-		local x,y = spGetMouseState()
-		closeButton.DrawHover(right, top, imgCloseWidth, x-group1XOffset, y)
-	end
-
-	--draw text
-	myFont:Begin()
-	myFont:SetOutlineColor( outline )
-
-	myFont:SetTextColor( text )
-	myFont:Print( "GAME PAUSED", textX, textY, fontSizeHeadline, "O" )
-		
-	myFont:SetTextColor( text2 )
-	myFont:Print( "Press 'Pause' to continue.", textX-80, textY - lineOffset, fontSizeAddon, "O" )
-	
-	myFont:End()
-	
-	glPopMatrix()
-	
-	--draw logo
-	glColor(  iconColor )
-	glTexture( ":n:" .. windowIconPath )
-	glPushMatrix()
-	
-	if ( diffPauseTime <= slideTime ) then
-		--we are sliding
-		if ( paused ) then
-			--sliding in
-			glTranslate( 0, ( ( yCenter + imgWidthHalf ) * ( 1.0 - ( diffPauseTime / slideTime ) ) ), 0)
-		else
-			--sliding out
-			glTranslate( 0, ( yCenter + imgWidthHalf ) * ( diffPauseTime / slideTime ), 0)
-		end
-	end
-	
-	glTexRect( xCut - imgWidthHalf, yCenter + imgWidthy/2, xCut + imgWidthHalf, yCenter - imgWidthy/2, 0.0, 0.0, imgTexCoordX, imgTexCoordY )
-	glPopMatrix()
-	
-	glTexture(false)
-end
-
-function updateWindowCoords()
-	screenx, screeny = widgetHandler:GetViewSizes()
-	
-	screenCenterX = screenx / 2
-	screenCenterY = screeny / 2
-	wndX1 = screenCenterX - boxWidth
-	wndY1 = screenCenterY + boxHeight
-	wndX2 = screenCenterX + boxWidth
-	wndY2 = screenCenterY - boxHeight
-
-	textX = wndX1 + ( wndX2 - wndX1 ) * 0.52
-	textY = wndY2 + ( wndY1 - wndY2 ) * 0.53
-	lineOffset = ( wndY1 - wndY2 ) * 0.3
-	
-	yCenter = wndY2 + ( wndY1 - wndY2 ) * 0.47
-	xCut = wndX1 + ( wndX2 - wndX1 ) * 0.19
-end
-
-function widget:ViewResize(viewSizeX, viewSizeY)
-  updateWindowCoords()
- end
-
---Commons
-function ResetGl() 
-	glColor( { 1.0, 1.0, 1.0, 1.0 } )
-	glLineWidth( 1.0 )
-	glDepthTest(false)
-	glTexture(false)
-end
-
-
-function printDebug( value )
-	if ( debug ) then
-		if ( type( value ) == "boolean" ) then
-			if ( value == true ) then spEcho( "true" )
-				else spEcho("false") end
-		elseif ( type(value ) == "table" ) then
-			spEcho("Dumping table:")
-			for key,val in pairs(value) do 
-				spEcho(key,val) 
-			end
-		else
-			spEcho( value )
-		end
-	end
-end
-	

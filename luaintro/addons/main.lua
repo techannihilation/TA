@@ -1,267 +1,133 @@
 if addon.InGetInfo then
     return {
-        name    = "Main",
-        desc    = "displays a simple loadbar",
-        author  = "jK",
-        date    = "2012,2013",
+        name = "Main",
+        desc = "Classic match briefing and loading progress",
+        author = "jK, TechA contributors",
         license = "GPL2",
-        layer   = 0,
-        depend  = {"LoadProgress"},
+        layer = 0,
+        depend = {"LoadProgress"},
         enabled = true,
     }
 end
 
-------------------------------------------
-
-local lastLoadMessage = ""
-local infoMessage = {}
-
--- table.insert(infoMessage, "Merry Xmas From TECHA.")
--- table.insert(infoMessage, "Halloween is comming on TECHA.")
-
-local defaultModoptions = VFS.Include("modoptions.lua")
-local modoptionsDefault = {}
-for _, value in ipairs(defaultModoptions) do
-    modoptionsDefault[value.key] = {
-        name = value.name,
-        desc = value.desc,
-        def  = value.def
-    }
+local options = Spring.GetModOptions() or {}
+local objectives = {
+    com = "Destroy all enemy Commanders to win.",
+    own_com = "Destroy enemy Commanders. Losing yours eliminates you.",
+    killall = "Destroy every enemy unit to win.",
+    none = "Open-ended game. Teams are never eliminated.",
+}
+local objective = objectives[options.deathmode or "com"] or objectives.none
+local map = (Game.mapName or ""):gsub("%.[sS][mM][fF]$", ""):gsub("_", " ")
+local modifiers = {}
+local function flag(key, message)
+    if tonumber(options[key]) == 1 then modifiers[#modifiers+1] = message end
 end
+local metal = tonumber(options.startmetal) or 1000
+local energy = tonumber(options.startenergy) or 1000
+if metal ~= 1000 or energy ~= 1000 then
+    modifiers[1] = ("Starting resources    %g metal    %g energy"):format(metal, energy)
+end
+flag("mo_greenfields", "Metal extraction disabled")
+flag("disablemapdamage", "Map damage and terraforming disabled")
+flag("mo_comgate", "Commander teleport enabled")
+flag("mo_nanoframedecay", "Nanoframe decay disabled")
+flag("mo_superecostart", "Super economy start")
+flag("exp_spamlimit", "Unit spam limit enabled")
+flag("disable_bombers", "Bombers disabled")
+flag("noair", "Aircraft disabled")
 
-local currentModOptions = Spring.GetModOptions() or {}
-
-local function GetModOption(key)
-    local val = currentModOptions[key]
-    if val == nil and modoptionsDefault[key] then
-        return tostring(modoptionsDefault[key].def)
+-- Keep diagnostic paths and subsystem names out of the briefing.
+local stage = "Loading battlefield"
+function addon.LoadProgress(message)
+    local msg = message:lower()
+    if msg:find("path") or msg:find("pfs") then
+        stage = "Calculating movement paths"
+    elseif msg:find("luaui") then
+        stage = "Preparing interface"
+    elseif msg:find("lua") or msg:find("skirmish") then
+        stage = "Initializing match"
+    elseif msg:find("model") or msg:find("unit") or msg:find("weapon") then
+        stage = "Loading units and weapons"
+    elseif msg:find("texture") or msg:find("tile") or msg:find("ground") or msg:find("water") then
+        stage = "Preparing terrain"
+    elseif msg:find("sound") then
+        stage = "Loading audio"
     end
-    return val
 end
 
--- Game End Mode (deathmode)
-local deathmode = GetModOption("deathmode")
-if deathmode == "com" then
-    table.insert(infoMessage, {text = "Game Objective: Destroy All Enemy Commanders To Win"})
-elseif deathmode == "killall" then
-    table.insert(infoMessage, {text = "Game Objective: Destroy All Enemy Units To Win"})
-elseif deathmode == "neverend" or deathmode == "none" then
-    table.insert(infoMessage, {text = "No Game Objective: The Game Never Ends"})
-end
-
--- Starting Resources
-local startenergy = tostring(GetModOption("startenergy"))
-local startmetal  = tostring(GetModOption("startmetal"))
-if startenergy ~= "1000" or startmetal ~= "1000" then
-    local message = "Each Player will start with "..startmetal.." Metal and "..startenergy.." Energy Units"
-    table.insert(infoMessage, {text = message})
-end
-
--- Greenfields
-if GetModOption("mo_greenfields") == "1" then
-    table.insert(infoMessage, {text = "Metal Extraction Disabled"})
-end
-
--- Map Damage
-if GetModOption("disablemapdamage") == "1" then
-    table.insert(infoMessage, {text = "Map Damage and Terraforming Disabled"})
-end
-
--- Commander teleport effect
-if GetModOption("mo_comgate") == "1" then
-    table.insert(infoMessage, {text = "Trans-Dimensional Phase Shifting Matter Transfer Beam Actived"})
-end
-
--- Nanoframe Decay
-if GetModOption("mo_nanoframedecay") == "1" then
-    table.insert(infoMessage, {text = "Nanoframe Decay Disabled"})
-end
-
--- Super Economy Start
-if GetModOption("mo_superecostart") == "1" then
-    table.insert(infoMessage, {text = "Super Economy Start Enabled", color = {0, 0, 1, 1}})
-end
-
--- Spam Limit
-if GetModOption("exp_spamlimit") == "1" then
-    table.insert(infoMessage, {text = "Anti-Spam System Enabled: Mass Production Monitoring Active"})
-end
-
--- Disable Bombers
-if GetModOption("disable_bombers") == "1" then
-    table.insert(infoMessage, {text = "Bomber Units Disabled", color = {1, 0, 0, 1}})
-end
-
--- Disable Air
-if GetModOption("noair") == "1" then
-    table.insert(infoMessage, {text = "All Air Units Disabled", color = {1, 0, 0, 1}})
-end
-
---Spring.Echo ("Message length == ",#infoMessage)
-function addon.LoadProgress(message, replaceLastLine)
-    lastLoadMessage = message
-end
-
-------------------------------------------
-
-local font = gl.LoadFont("FreeSansBold.otf", 50, 20, 1.95)
-local font2 = gl.LoadFont("luaui/fonts/instruction_bold.ttf", 60, 8, 3)
+local title = gl.LoadFont("LuaUI/Fonts/microgrammadbold.ttf", 84)
+local body = gl.LoadFont("LuaUI/Fonts/FreeSansBold.otf", 32)
+local gold, white, muted = {1, 0.81, 0.49, 1}, {0.98, 0.99, 1, 1}, {0.81, 0.85, 0.88, 1}
+local start = Spring.GetTimer()
+local min, max = math.min, math.max
+local color, rect = gl.Color, gl.Rect
 
 function addon.DrawLoadScreen()
-    local loadProgress = SG.GetLoadProgress()
-    local vsx, vsy = gl.GetViewSizes()
-    local xDiv, yDiv, texy, ar = SG.GetDiv()
-
-    -- draw progressbar
-    local hbw = 3.5 / vsx
-    local vbw = 3.5 / vsy
-    local hsw = 0.2
-    local vsw = 0.2
+    local w, h = gl.GetViewSizes()
+    local s = min(w / 1600, h / 900)
+    local margin = w * 0.06
+    local length = w - 2*margin
+    local progress = SG.GetLoadProgress()
+    local elapsed = Spring.DiffTimers(Spring.GetTimer(), start)
 
     gl.PushMatrix()
-    gl.Scale(0.4, 0.4, 1)
-    gl.Translate(-0.1, 0, 0)
+    gl.Scale(1/w, 1/h, 1)
+    gl.Translate(margin, 0, 0)
+    local y = h*0.63
+    local line = min(w*0.326, 600*s)
+    local size = line / title:GetTextWidth("ANNIHILATION")
+    local tech = size * 1.33
+    title:Begin()
+    title:SetTextColor(gold)
+    title:Print("TECH", 0, y+tech*0.72, tech, "v")
+    title:SetTextColor(white)
+    title:Print("ANNIHILATION", 0, y-size*0.16, size, "v")
+    title:End()
+    color(gold)
+    local endX = title:GetTextWidth("TECH")*tech + 16*s
+    rect(endX, y+tech*0.68, line, y+tech*0.72)
+    color(0.83, 0.89, 0.95, 0.25)
+    rect(0, y-size, line, y-size+s)
 
-    gl.BeginEnd(GL.QUADS, function()
-        -- shadow topleft
-        gl.Color(0, 0, 0, 0)
-            gl.Vertex(0.2 - hsw, 0.2)
-            gl.Vertex(0.2 - hsw, 0.2 + vsw)
-            gl.Vertex(0.2, 0.2 + vsw)
-        gl.Color(0, 0, 0, 0.5)
-            gl.Vertex(0.2, 0.2)
-        -- shadow top
-        gl.Color(0, 0, 0, 0)
-            gl.Vertex(0.2, 0.2 + vsw)
-            gl.Vertex(0.8, 0.2 + vsw)
-        gl.Color(0, 0, 0, 0.5)
-            gl.Vertex(0.8, 0.2)
-            gl.Vertex(0.2, 0.2)
-        -- shadow topright
-        gl.Color(0, 0, 0, 0)
-            gl.Vertex(0.8, 0.2 + vsw)
-            gl.Vertex(0.8 + hsw, 0.2 + vsw)
-            gl.Vertex(0.8 + hsw, 0.2)
-        gl.Color(0, 0, 0, 0.5)
-            gl.Vertex(0.8, 0.2)
-        -- shadow right
-        gl.Color(0, 0, 0, 0)
-            gl.Vertex(0.8 + hsw, 0.2)
-            gl.Vertex(0.8 + hsw, 0.15)
-        gl.Color(0, 0, 0, 0.5)
-            gl.Vertex(0.8, 0.15)
-            gl.Vertex(0.8, 0.2)
-        -- shadow btmright
-        gl.Color(0, 0, 0, 0)
-            gl.Vertex(0.8, 0.15 - vsw)
-            gl.Vertex(0.8 + hsw, 0.15 - vsw)
-            gl.Vertex(0.8 + hsw, 0.15)
-        gl.Color(0, 0, 0, 0.5)
-            gl.Vertex(0.8, 0.15)
-        -- shadow btm
-        gl.Color(0, 0, 0, 0)
-            gl.Vertex(0.2, 0.15 - vsw)
-            gl.Vertex(0.8, 0.15 - vsw)
-        gl.Color(0, 0, 0, 0.5)
-            gl.Vertex(0.8, 0.15)
-            gl.Vertex(0.2, 0.15)
-        -- shadow btmleft
-        gl.Color(0, 0, 0, 0)
-            gl.Vertex(0.2 - hsw, 0.15)
-            gl.Vertex(0.2 - hsw, 0.15 - vsw)
-            gl.Vertex(0.2, 0.15 - vsw)
-        gl.Color(0, 0, 0, 0.5)
-            gl.Vertex(0.2, 0.15)
-        -- shadow left
-        gl.Color(0, 0, 0, 0)
-            gl.Vertex(0.2 - hsw, 0.2)
-            gl.Vertex(0.2 - hsw, 0.15)
-        gl.Color(0, 0, 0, 0.5)
-            gl.Vertex(0.2, 0.15)
-            gl.Vertex(0.2, 0.2)
-        -- bar bg
-        gl.Color(0, 0, 0, 0.85)
-            gl.Vertex(0.2, 0.2)
-            gl.Vertex(0.8, 0.2)
-            gl.Vertex(0.8, 0.15)
-            gl.Vertex(0.2, 0.15)
-        -- progress
-        gl.Color(1, 1, 1, 0.7)
-            gl.Vertex(0.2, 0.2)
-            gl.Vertex(0.2 + math.max(0, loadProgress - 0.01) * 0.6, 0.2)
-            gl.Vertex(0.2 + math.max(0, loadProgress - 0.01) * 0.6, 0.15)
-            gl.Vertex(0.2, 0.15)
-        gl.Color(1, 1, 1, 0.7)
-            gl.Vertex(0.2 + math.max(0, loadProgress - 0.01) * 0.6, 0.2)
-            gl.Vertex(0.2 + math.max(0, loadProgress - 0.01) * 0.6, 0.15)
-        gl.Color(1, 1, 1, 0)
-            gl.Vertex(0.2 + math.min(1, math.max(0, loadProgress + 0.01)) * 0.6, 0.15)
-            gl.Vertex(0.2 + math.min(1, math.max(0, loadProgress + 0.01)) * 0.6, 0.2)
-        -- bar borders
-        gl.Color(1, 1, 1, 1)
-            gl.Vertex(0.2, 0.2)
-            gl.Vertex(0.8, 0.2)
-            gl.Vertex(0.8, 0.2 - vbw)
-            gl.Vertex(0.2, 0.2 - vbw)
-        gl.Color(1, 1, 1, 1)
-            gl.Vertex(0.2, 0.15)
-            gl.Vertex(0.8, 0.15)
-            gl.Vertex(0.8, 0.15 + vbw)
-            gl.Vertex(0.2, 0.15 + vbw)
-        gl.Color(1, 1, 1, 1)
-            gl.Vertex(0.2, 0.2)
-            gl.Vertex(0.2, 0.15)
-            gl.Vertex(0.2 + hbw, 0.15)
-            gl.Vertex(0.2 + hbw, 0.2)
-        gl.Color(1, 1, 1, 1)
-            gl.Vertex(0.8, 0.2)
-            gl.Vertex(0.8, 0.15)
-            gl.Vertex(0.8 - hbw, 0.15)
-            gl.Vertex(0.8 - hbw, 0.2)
-    end)
+    local mapY = y-size-39*s
+    body:Begin()
+    body:SetTextColor(gold)
+    body:Print("BATTLEFIELD", 0, mapY, 14*s, "v")
+    body:Print("OBJECTIVE", 0, mapY-42*s, 14*s, "v")
+    body:SetTextColor(white)
+    local room = line-127*s
+    body:Print(map, 127*s, mapY, min(22*s, room/max(1,body:GetTextWidth(map))), "v")
+    body:Print(objective, 127*s, mapY-42*s, min(21*s, room/body:GetTextWidth(objective)), "v")
+    body:SetTextColor(muted)
+    for i, text in ipairs(modifiers) do
+        body:Print(text, 0, mapY-(65+22*i)*s, 16*s, "v")
+    end
+    body:SetTextColor(white)
+    body:Print(stage, 0, 93*s, 19*s, "v")
+    body:End()
 
-    -- progressbar text
-    gl.PushMatrix()
-    gl.Scale(1 / vsx, 1 / vsy, 1)
-    local barTextSize = vsy * (0.05 - 0.015)
-    local InfoTextSize = vsy * (0.08 - 0.005)
-    local posy = 0.5 * (vsy - vsx / ar)
-    local y0 = vsy * 0.222 + posy
-    local y1 = y0 + vsy * 0.3
-    local dy = 4
-
-    -- font message
-    font:Print(lastLoadMessage, vsx * 0.2, vsy * 0.14, barTextSize, "sa")
-    if loadProgress > 0 then
-        font:Print(("%.0f%%"):format(loadProgress * 100), vsx * 0.5, vsy * 0.165, barTextSize, "oc")
+    local bar = 64*s
+    color(0.79, 0.85, 0.89, 0.28)
+    rect(0, bar, length, bar+5*s)
+    color(gold)
+    if progress >= 0 then
+        local pct = min(progress, 0.99)
+        rect(0, bar, length*pct, bar+5*s)
+        title:Begin()
+        title:SetTextColor(gold)
+        title:Print(("%.0f%%"):format(100*pct), length, 93*s, 20*s, "rv")
+        title:End()
     else
-        font:Print("Loading...", vsx * 0.5, vsy * 0.165, barTextSize, "oc")
+        -- A new map has no recorded load time yet.
+        local x = (0.5-0.5*math.cos(elapsed*3)) * length*0.85
+        rect(x, bar, x+length*0.15, bar+5*s)
     end
-
-    -- Pre Game Info
-    gl.Color(0.0, 0.0, 0.0, 0.6)
-    local vsy_depth = (InfoTextSize * 1.02) * #infoMessage
-    gl.Rect(0, vsy / 2, vsx * 4, vsy / 2 + vsy_depth)
-    gl.Color(1, 1, 1, 1)
-
-    font2:Begin()
-    local y2 = vsy / 2
-    for i, msg in ipairs(infoMessage) do
-        local messageText = msg.text or msg
-        local msgColor = msg.color or {1, 1, 1, 0.9}
-        font2:SetTextColor(msgColor)
-        font2:Print(messageText, vsx * 0.2, y2 + ((i - 1) * InfoTextSize) + ((InfoTextSize / 2) + 2), InfoTextSize, 'vo')
-    end
-    font2:End()
-
+    color(1, 1, 1, 1)
     gl.PopMatrix()
-    gl.PopMatrix()
-end
-
-function addon.MousePress(...)
-    --Spring.Echo(...)
 end
 
 function addon.Shutdown()
-    gl.DeleteFont(font)
+    gl.DeleteFont(body)
+    gl.DeleteFont(title)
 end
