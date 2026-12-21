@@ -1,0 +1,64 @@
+// Recoil supplies the camera and viewport through its uniform buffers.
+layout(location = 0) in vec4 positionRadius;
+layout(location = 1) in vec4 colorGlow;
+#ifdef BEAM
+layout(location = 2) in vec3 beamVector;
+flat out vec3 segment;
+#endif
+
+out vec2 uv;
+flat out vec4 tint;
+
+#ifndef GLOW
+flat out vec4 light;
+#endif
+
+void main() {
+    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+#ifdef GLOW
+    // Reuse the point instances. Non-cannon lights have zero billboard area.
+    float size = colorGlow.w * 0.44;
+    vec4 center = cameraView * vec4(positionRadius.xyz, 1.0);
+    center.xy += (corner - 0.5) * size;
+    gl_Position = cameraProj * center;
+    uv = vec2(corner.x, 1.0 - corner.y);
+    float peak = max(max(colorGlow.r, colorGlow.g), colorGlow.b);
+    tint = vec4(colorGlow.rgb / max(peak, 1e-8), 0.015 + size / 4000.0);
+#else
+    light = positionRadius;
+    tint = vec4(colorGlow.rgb, 1.0);
+    vec3 center = light.xyz;
+    float extent = 1.5 * light.w;
+#ifdef BEAM
+    // Keep the original bounds and the raised endpoint used by TechA lasers.
+    center += 0.5 * beamVector;
+    extent = 2.0 * light.w + length(beamVector);
+    segment = beamVector + vec3(0.0, 24.0, 0.0);
+#endif
+    vec4 clip = cameraViewProj * vec4(center, 1.0);
+    vec2 ndc = clip.xy / max(clip.w, 1e-5);
+    float dist = max(distance(center, cameraViewInv[3].xyz), 1e-5);
+    vec2 halfSize = (extent / dist) * vec2(viewGeometry.y / viewGeometry.x, 1.0);
+    vec2 lo = ndc - halfSize;
+    vec2 hi = ndc + halfSize;
+#ifdef BEAM
+    // Falloff reaches zero at 0.7 radii. Bound the projected capsule with
+    // its two endpoint spheres, avoiding a large square around long beams.
+    float r = light.w * 0.7;
+    vec4 a = cameraViewProj * vec4(light.xyz, 1.0);
+    vec4 b = cameraViewProj * vec4(light.xyz + segment, 1.0);
+    if (min(a.w, b.w) > r) {
+        vec2 focal = abs(vec2(cameraProj[0][0], cameraProj[1][1]));
+        vec2 p = a.xy / a.w;
+        vec2 q = b.xy / b.w;
+        vec2 dp = r * (focal + abs(p)) / (a.w - r);
+        vec2 dq = r * (focal + abs(q)) / (b.w - r);
+        lo = max(lo, min(p - dp, q - dq));
+        hi = min(hi, max(p + dp, q + dq));
+    }
+#endif
+    vec2 xy = clamp(mix(lo, max(lo, hi), corner), -1.0, 1.0);
+    gl_Position = vec4(xy, 0.0, 1.0);
+    uv = xy * 0.5 + 0.5;
+#endif
+}

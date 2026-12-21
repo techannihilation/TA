@@ -1,553 +1,181 @@
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
 function widget:GetInfo()
   return {
-	name      = "Deferred rendering",
-	version   = 3,
-	desc      = "Collects and renders point and beam lights",
-	author    = "beherith, aeonios",
-	date      = "2015 Sept.",
-	license   = "GPL V2",
-	layer     = -1000000000,
-	enabled   = true
+    name = "Deferred rendering",
+    version = 4,
+    desc = "Draws dynamic point lights, beams and cannon glows in instanced batches.",
+    author = "beherith, aeonios, Tech Annihilation contributors",
+    license = "GPL V2",
+    layer = -1000000000,
+    enabled = true,
   }
 end
 
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-local glBeginEnd             = gl.BeginEnd
-local glBillboard            = gl.Billboard
-local glBlending             = gl.Blending
-local glCallList             = gl.CallList
-local glClear                = gl.Clear
-local glColor                = gl.Color
-local glCreateList           = gl.CreateList
-local glCreateShader         = gl.CreateShader
-local glCreateTexture        = gl.CreateTexture
-local glDeleteShader         = gl.DeleteShader
-local glDeleteTexture        = gl.DeleteTexture
-local glDepthMask            = gl.DepthMask
-local glDepthTest            = gl.DepthTest
-local glGetShaderLog         = gl.GetShaderLog
-local glGetUniformLocation   = gl.GetUniformLocation
-local glGetViewSizes         = gl.GetViewSizes
-local glPopMatrix            = gl.PopMatrix
-local glPushMatrix           = gl.PushMatrix
-local glTexCoord             = gl.TexCoord
-local glTexture              = gl.Texture
-local glTexRect              = gl.TexRect
-local glRect                 = gl.Rect
-local glRenderToTexture      = gl.RenderToTexture
-local glUniform              = gl.Uniform
-local glUniformInt           = gl.UniformInt
-local glUniformMatrix        = gl.UniformMatrix
-local glUseShader            = gl.UseShader
-local glVertex               = gl.Vertex
-local glTranslate            = gl.Translate
-local spEcho                 = Spring.Echo
-local spGetCameraPosition    = Spring.GetCameraPosition
-local spWorldToScreenCoords  = Spring.WorldToScreenCoords
-
-
-local glowImg			= "LuaUI/Images/glow2.dds"
-local beamGlowImg = ":n:LuaUI/Images/barglow-center.png"
-local beamGlowEndImg = ":n:LuaUI/Images/barglow-edge.png"
-
-local GLSLRenderer = true
-
-local vsx, vsy
-local ivsx = 1.0 
-local ivsy = 1.0 
-local screenratio = 1.0
-
--- dynamic light shaders
-local depthPointShader = nil
-local depthBeamShader = nil
-
--- shader uniforms
-local lightposlocPoint = nil
-local lightcolorlocPoint = nil
-local lightparamslocPoint = nil
-local uniformEyePosPoint
-local uniformViewPrjInvPoint
-
-local lightposlocBeam  = nil
-local lightpos2locBeam  = nil
-local lightcolorlocBeam  = nil
-local lightparamslocBeam  = nil
-local uniformEyePosBeam 
-local uniformViewPrjInvBeam
-
---------------------------------------------------------------------------------
---Light falloff functions: http://gamedev.stackexchange.com/questions/56897/glsl-light-attenuation-color-and-intensity-formula
---------------------------------------------------------------------------------
-
-local verbose = false
-local function VerboseEcho(...)
-	if verbose then
-		Spring.Echo(...) 
-	end
-end
-
-function TableEcho(data, name, indent, tableChecked)
-	name = name or "TableEcho"
-	indent = indent or ""
-	if (not tableChecked) and type(data) ~= "table" then
-		Spring.Echo(indent .. name, data)
-		return
-	end
-	Spring.Echo(indent .. name .. " = {")
-	local newIndent = indent .. "    "
-	for name, v in pairs(data) do
-		local ty = type(v)
-		if ty == "table" then
-			TableEcho(v, name, newIndent, true)
-		elseif ty == "boolean" then
-			Spring.Echo(newIndent .. name .. " = " .. (v and "true" or "false"))
-		elseif ty == "string" or ty == "number" then
-			Spring.Echo(newIndent .. name .. " = " .. v)
-		else
-			Spring.Echo(newIndent .. name .. " = ", v)
-		end
-	end
-	Spring.Echo(indent .. "},")
-end
-
-local collectionFunctions = {}
-local collectionFunctionCount = 0
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-function widget:ViewResize()
-	vsx, vsy = gl.GetViewSizes()
-	ivsx = 1.0 / vsx --we can do /n here!
-	ivsy = 1.0 / vsy
-	if (Spring.GetMiniMapDualScreen() == 'left') then
-		vsx = vsx / 2
-	end
-	if (Spring.GetMiniMapDualScreen() == 'right') then
-		vsx = vsx / 2
-	end
-	screenratio = vsy / vsx --so we dont overdraw and only always draw a square
-end
-
-widget:ViewResize()
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-local vertSrc = [[
-  void main(void)
-  {
-	gl_TexCoord[0] = gl_MultiTexCoord0;
-	gl_Position    = gl_Vertex;
-  }
-]]
-local fragSrc = [[
-//This code authored by Peter Sarkozy aka Beherith (mysterme@gmail.com )
-//License is GPL V2
-// old version with calced normals is 67 fps for 10 beamers full screen at 1440p
-// new version with buffered normals is 88 fps for 10 beamers full screen at 1440p
-
-
-//#define DEBUG
-
-#define LIGHTRADIUS lightpos.w
-uniform sampler2D modelnormals;
-uniform sampler2D modeldepths;
-uniform sampler2D mapnormals;
-uniform sampler2D mapdepths;
-uniform sampler2D modelExtra;
-
-uniform vec3 eyePos;
-uniform vec4 lightpos;
-#if (BEAM_LIGHT == 1)
-	uniform vec4 lightpos2;
-#endif
-uniform vec4 lightcolor;
-uniform mat4 viewProjectionInv;
-
-float attenuate(float dist, float radius) {
-	// float raw = constant-linear * dist / radius - squared * dist * dist / (radius * radius);
-	// float att = clamp(raw, 0.0, 0.5);
-	float raw = 0.7 - 0.3 * dist / radius - 1.0 * dist * dist / (radius * radius);
-	float att = clamp(raw, 0.0, 1.0);
-	return (att * att);
+local collectors = {}
+local beamLights, pointLights = {}, {}
+local beamLightCount, pointLightCount = 0, 0
+local points = {data = {}, capacity = 0, layout = {
+  {id = 0, name = "positionRadius", size = 4},
+  {id = 1, name = "colorGlow", size = 4},
+}}
+local beams = {data = {}, capacity = 0, layout = {
+  points.layout[1], points.layout[2],
+  {id = 2, name = "beamVector", size = 3},
+}}
+local glowShader, hasGlow, lastCollector
+local textures = {
+  "$model_gbuffer_normtex", "$model_gbuffer_zvaltex",
+  "$map_gbuffer_normtex", "$map_gbuffer_zvaltex", "$model_gbuffer_spectex",
 }
 
-void main(void)
-{
-	float mapDepth = texture2D(  mapdepths, gl_TexCoord[0].st).x;
-	float mdlDepth = texture2D(modeldepths, gl_TexCoord[0].st).x;
+local function register(fn)
+  for i = 1, #collectors do
+    if collectors[i] == fn then return end
+  end
+  collectors[#collectors + 1] = fn
+end
 
-	#if (CLIP_CONTROL == 1)
-	vec4 mappos4   = vec4(  vec3(gl_TexCoord[0].st * 2.0 - 1.0, mapDepth),  1.0);
-	vec4 modelpos4 = vec4(  vec3(gl_TexCoord[0].st * 2.0 - 1.0, mdlDepth),  1.0);
-	#else
-	vec4 mappos4   = vec4(  vec3(gl_TexCoord[0].st, mapDepth) * 2.0 - 1.0,  1.0);
-	vec4 modelpos4 = vec4(  vec3(gl_TexCoord[0].st, mdlDepth) * 2.0 - 1.0,  1.0);
-	#endif
+local function unregister(fn)
+  for i = 1, #collectors do
+    if collectors[i] == fn then
+      table.remove(collectors, i)
+      return
+    end
+  end
+end
 
-	vec4 map_normals4   = texture2D(mapnormals  , gl_TexCoord[0].st) * 2.0 - 1.0;
-	vec4 model_normals4 = texture2D(modelnormals, gl_TexCoord[0].st) * 2.0 - 1.0;
-	vec4 model_extra4   = texture2D(modelExtra  , gl_TexCoord[0].st) * 2.0 - 1.0;
+local function clearBuffers(batch)
+  if batch.vao then batch.vao:Delete() end
+  if batch.vbo then batch.vbo:Delete() end
+  batch.vao, batch.vbo, batch.capacity = nil, nil, 0
+end
 
+local function resize(batch, count)
+  local capacity = math.max(64, count, batch.capacity * 2)
+  clearBuffers(batch)
+  batch.vbo = assert(gl.GetVBO(GL.ARRAY_BUFFER, true), "Cannot allocate instance buffer")
+  batch.vbo:Define(capacity, batch.layout)
+  batch.vao = assert(gl.GetVAO(), "Cannot allocate vertex array")
+  batch.vao:AttachInstanceBuffer(batch.vbo)
+  batch.capacity = capacity
+end
 
-	float specularHighlight = 1.0;
-	float model_lighting_multiplier = 1.0; //models recieve additional lighting, looks better.
-
-
-	if ((mappos4.z - modelpos4.z) > 0.0) {
-		// this means we are processing a model fragment, not a map fragment
-		if (model_extra4.a > 0.5) {
-			map_normals4 = model_normals4;
-			mappos4 = modelpos4;
-			model_lighting_multiplier = 1.5;
-			specularHighlight = specularHighlight + 2.0 * model_extra4.g;
-		}
-	}
-
-
-	mappos4 = viewProjectionInv * mappos4;
-	mappos4.xyz = mappos4.xyz / mappos4.w;
-
-	vec3 light_direction;
-
-	#if (BEAM_LIGHT == 0)
-		light_direction = normalize(lightpos.xyz - mappos4.xyz);
-
-		float dist_light_here = dot(lightpos.xyz - mappos4.xyz, light_direction);
-		float cosphi = max(0.0, dot(normalize(map_normals4.xyz), light_direction));
-		float attenuation = attenuate(dist_light_here, LIGHTRADIUS);
-
-	#else
-
-		/*distance( Point P,  Segment P0:P1 ) // http://geomalgorithms.com/a02-_lines.html
-		{
-			v = P1 - P0
-			w = P - P0
-			if ( (c1 = w dot v) <= 0 )  // before P0
-				return d(P, P0)
-			if ( (c2 = v dot v) <= c1 ) // after P1
-				return d(P, P1)
-			b = c1 / c2
-			Pb = P0 + bv
-			return d(P, Pb)
-		}
-		*/
-
-		vec3 v = lightpos2.xyz - lightpos.xyz;
-		vec3 w = mappos4.xyz   - lightpos.xyz;
-		float c1 = dot(v, w);
-		float c2 = dot(v, v);
-
-		if (c1 <= 0.0){
-			v = mappos4.xyz;
-			w = lightpos.xyz;
-		} else if (c2 < c1) {
-			v = mappos4.xyz;
-			w = lightpos2.xyz;
-		} else {
-			w = lightpos.xyz + (c1 / c2) * v;
-			v = mappos4.xyz;
-		}
-
-		light_direction = normalize(w.xyz - v.xyz);
-
-		float dist_light_here = dot(w - v, light_direction);
-		float cosphi = max(0.0, dot(normalize(map_normals4.xyz), light_direction));
-		// float attenuation = max(0.0, (1.0 * LIGHT_CONSTANT - LIGHT_SQUARED * (dist_light_here * dist_light_here) / (LIGHTRADIUS * LIGHTRADIUS) - LIGHT_LINEAR * (dist_light_here) / (LIGHTRADIUS)));
-		float attenuation = attenuate(dist_light_here, LIGHTRADIUS);
-	#endif
-
-	vec3 viewDirection = normalize(vec3(eyePos - mappos4.xyz));
-
-	// light source on the wrong side?
-	if (dot(map_normals4.xyz, light_direction) > 0.02) {
-		vec3 reflection = reflect(-1.0 * light_direction, map_normals4.xyz);
-
-		float glossiness = dot(reflection, viewDirection);
-		float highlight = pow(max(0.0, glossiness), 8.0);
-
-		specularHighlight *= (0.5 * highlight);
-	} else {
-		specularHighlight = 0.0;
-	}
-
-
-	//OK, our blending func is the following: Rr=Lr*Dr+1*Dr
-	float lightalpha = cosphi * attenuation + attenuation * specularHighlight;
-	//dont light underwater:
-	lightalpha = clamp(lightalpha, 0.0, lightalpha * ((mappos4.y + 50.0) * (0.02)));
-
-	gl_FragColor = vec4(lightcolor.rgb * lightalpha * model_lighting_multiplier, 1.0);
-
-	#ifdef DEBUG
-		gl_FragColor = vec4(map_normals4.xyz, 1.0); //world normals debugging
-		gl_FragColor = vec4(fract(modelpos4.z * 0.01),sign(mappos4.z - modelpos4.z), 0.0, 1.0); //world pos debugging, very useful
-		if (length(lightcolor.rgb * lightalpha * model_lighting_multiplier) < (1.0 / 256.0)){ //shows light boudaries
-			gl_FragColor=vec4(vec3(0.5, 0.0, 0.5), 0.0);
-		}
-	#endif
-}
-
-]]
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-local function DeferredLighting_RegisterFunction(func)
-	collectionFunctionCount = collectionFunctionCount + 1
-	collectionFunctions[collectionFunctionCount] = func
+local function initShaders()
+  local path = "LuaUI/Widgets/Shaders/deferredLights."
+  local vertex = assert(VFS.LoadFile(path .. "vert.glsl"))
+  local fragment = assert(VFS.LoadFile(path .. "frag.glsl"))
+  local header = "#version 430 core\n" .. gl.GetEngineUniformBufferDef(0) .. "\n" .. gl.GetEngineUniformBufferDef(1) .. "\n"
+  if Platform.glSupportClipSpaceControl then header = header .. "#define CLIP_CONTROL\n" end
+  local function compile(mode)
+    local shader = gl.CreateShader({vertex = header .. mode .. vertex, fragment = header .. mode .. fragment})
+    if not shader then error(gl.GetShaderLog()) end
+    return shader
+  end
+  points.shader = compile("")
+  beams.shader = compile("#define BEAM\n")
+  glowShader = compile("#define GLOW\n")
 end
 
 function widget:Initialize()
-	
-	if (glCreateShader == nil) then
-		Spring.Echo('Deferred Rendering requires shader support!') 
-		widgetHandler:RemoveWidget(self)
-		return
-	end
-
-	if (Spring.GetConfigString("AllowDeferredMapRendering") == '0' or Spring.GetConfigString("AllowDeferredModelRendering") == '0') then
-		Spring.Echo('Deferred Rendering (gfx_deferred_rendering.lua) requires  AllowDeferredMapRendering and AllowDeferredModelRendering to be enabled in springsettings.cfg!') 
-		widgetHandler:RemoveWidget(self)
-		return
-	end
-	if ((not forceNonGLSL) and Spring.GetMiniMapDualScreen() ~= 'left') then --FIXME dualscreen
-		if (not glCreateShader) then
-			spEcho("gfx_deferred_rendering.lua: Shaders not found, removing self.")
-			GLSLRenderer = false
-			widgetHandler:RemoveWidget(self)
-		else
-			depthPointShader = depthPointShader or glCreateShader({
-				defines = {
-					"#version 120\n",
-					"#define BEAM_LIGHT 0\n",
-					"#define CLIP_CONTROL " .. (Platform ~= nil and Platform.glSupportClipSpaceControl and 1 or 0) .. "\n"
-				},
-				vertex = vertSrc,
-				fragment = fragSrc,
-				uniformInt = {
-					modelnormals = 0,
-					modeldepths = 1,
-					mapnormals = 2,
-					mapdepths = 3,
-					modelExtra = 4,
-				},
-			})
-
-			if (not depthPointShader) then
-				spEcho(glGetShaderLog())
-				spEcho("gfx_deferred_rendering.lua: Bad depth point shader, removing self.")
-				GLSLRenderer = false
-				widgetHandler:RemoveWidget(self)
-			else
-				lightposlocPoint       = glGetUniformLocation(depthPointShader, "lightpos")
-				lightcolorlocPoint     = glGetUniformLocation(depthPointShader, "lightcolor")
-				uniformEyePosPoint     = glGetUniformLocation(depthPointShader, 'eyePos')
-				uniformViewPrjInvPoint = glGetUniformLocation(depthPointShader, 'viewProjectionInv')
-			end
-			--fragSrc = "#define BEAM_LIGHT \n" .. fragSrc
-			depthBeamShader = depthBeamShader or glCreateShader({
-				defines = {
-					"#version 120\n",
-					"#define BEAM_LIGHT 1\n",
-					"#define CLIP_CONTROL " .. (Platform ~= nil and Platform.glSupportClipSpaceControl and 1 or 0) .. "\n"
-				},
-				vertex = vertSrc,
-				fragment = fragSrc,
-				uniformInt = {
-					modelnormals = 0,
-					modeldepths = 1,
-					mapnormals = 2,
-					mapdepths = 3,
-					modelExtra = 4,
-				},
-			})
-
-			if (not depthBeamShader) then
-				spEcho(glGetShaderLog())
-				spEcho("gfx_deferred_rendering.lua: Bad depth beam shader, removing self.")
-				GLSLRenderer = false
-				widgetHandler:RemoveWidget(self)
-			else
-				lightposlocBeam       = glGetUniformLocation(depthBeamShader, 'lightpos')
-				lightpos2locBeam      = glGetUniformLocation(depthBeamShader, 'lightpos2')
-				lightcolorlocBeam     = glGetUniformLocation(depthBeamShader, 'lightcolor')
-				uniformEyePosBeam     = glGetUniformLocation(depthBeamShader, 'eyePos')
-				uniformViewPrjInvBeam = glGetUniformLocation(depthBeamShader, 'viewProjectionInv')
-			end
-			
-			WG.DeferredLighting_RegisterFunction = DeferredLighting_RegisterFunction
-		end
-		screenratio = vsy / vsx --so we dont overdraw and only always draw a square
-	else
-		GLSLRenderer = false
-	end
-	
-	widget:ViewResize()
+  if Spring.GetConfigInt("AllowDeferredMapRendering", 0) == 0 or Spring.GetConfigInt("AllowDeferredModelRendering", 0) == 0 then
+    Spring.Echo("Dynamic lighting requires deferred map and model rendering.")
+    widgetHandler:RemoveWidget(self)
+    return
+  end
+  local ok, err = pcall(initShaders)
+  if not ok then
+    Spring.Echo("Deferred lighting shader error", err)
+    widgetHandler:RemoveWidget(self)
+    return
+  end
+  WG.DeferredLighting_RegisterFunction = register
+  WG.DeferredLighting_UnregisterFunction = unregister
 end
 
 function widget:Shutdown()
-	if (GLSLRenderer) then
-		if (glDeleteShader) then
-			glDeleteShader(depthPointShader)
-			glDeleteShader(depthBeamShader)
-		end
-	end
+  WG.DeferredLighting_RegisterFunction = nil
+  WG.DeferredLighting_UnregisterFunction = nil
+  WG.deferredLightsActive = nil
+  clearBuffers(points)
+  clearBuffers(beams)
+  if points.shader then gl.DeleteShader(points.shader) end
+  if beams.shader then gl.DeleteShader(beams.shader) end
+  if glowShader then gl.DeleteShader(glowShader) end
+  points.shader, beams.shader, glowShader = nil, nil, nil
 end
 
-local function DrawLightType(lights, lightsCount, lighttype) -- point = 0 beam = 1
-	--Spring.Echo('Camera FOV = ', Spring.GetCameraFOV()) -- default TA cam fov = 45
-	--set uniforms:
-	local cpx, cpy, cpz = spGetCameraPosition()
-	if lighttype == 0 then --point
-		glUseShader(depthPointShader)
-		glUniform(uniformEyePosPoint, cpx, cpy, cpz)
-		glUniformMatrix(uniformViewPrjInvPoint,  "viewprojectioninverse")
-	else --beam
-		glUseShader(depthBeamShader)
-		glUniform(uniformEyePosBeam, cpx, cpy, cpz)
-		glUniformMatrix(uniformViewPrjInvBeam,  "viewprojectioninverse")
-	end
-
-	glTexture(0, "$model_gbuffer_normtex")
-	glTexture(1, "$model_gbuffer_zvaltex")
-	glTexture(2, "$map_gbuffer_normtex")
-	glTexture(3, "$map_gbuffer_zvaltex")
-	glTexture(4, "$model_gbuffer_spectex")
-	
-	local cx, cy, cz = spGetCameraPosition()
-	for i = 1, lightsCount do
-		local light = lights[i]
-		local param = light.param
-		if verbose then
-			VerboseEcho('gfx_deferred_rendering.lua: Light being drawn:', i)
-			TableEcho(light)
-		end
-		if lighttype == 0 then -- point
-			local lightradius = param.radius
-			--Spring.Echo("Drawlighttype position = ", light.px, light.py, light.pz)
-			local sx, sy, sz = spWorldToScreenCoords(light.px, light.py, light.pz) -- returns x, y, z, where x and y are screen pixels, and z is z buffer depth.
-			sx = sx/vsx
-			sy = sy/vsy --since FOV is static in the Y direction, the Y ratio is the correct one
-			local dist_sq = (light.px-cx)^2 + (light.py-cy)^2 + (light.pz-cz)^2
-			local ratio = lightradius / math.sqrt(dist_sq) * 1.5
-			glUniform(lightposlocPoint, light.px, light.py, light.pz, param.radius) --in world space
-			glUniform(lightcolorlocPoint, param.r * light.colMult, param.g * light.colMult, param.b * light.colMult, 1) 
-			glTexRect(
-				math.max(-1 , (sx-0.5)*2-ratio*screenratio), 
-				math.max(-1 , (sy-0.5)*2-ratio), 
-				math.min( 1 , (sx-0.5)*2+ratio*screenratio), 
-				math.min( 1 , (sy-0.5)*2+ratio), 
-				math.max( 0 , sx - 0.5*ratio*screenratio), 
-				math.max( 0 , sy - 0.5*ratio), 
-				math.min( 1 , sx + 0.5*ratio*screenratio),
-				math.min( 1 , sy + 0.5*ratio)
-			) -- screen size goes from -1, -1 to 1, 1; uvs go from 0, 0 to 1, 1
-		end 
-		if lighttype == 1 then -- beam
-			local lightradius = 0
-			local px = light.px+light.dx*0.5
-			local py = light.py+light.dy*0.5
-			local pz = light.pz+light.dz*0.5
-			local lightradius = param.radius + math.sqrt(light.dx^2 + light.dy^2 + light.dz^2)*0.5
-			VerboseEcho("Drawlighttype position = ", light.px, light.py, light.pz)
-			local sx, sy, sz = spWorldToScreenCoords(px, py, pz) -- returns x, y, z, where x and y are screen pixels, and z is z buffer depth.
-			sx = sx/vsx
-			sy = sy/vsy --since FOV is static in the Y direction, the Y ratio is the correct one
-			local dist_sq = (px-cx)^2 + (py-cy)^2 + (pz-cz)^2
-			local ratio = lightradius / math.sqrt(dist_sq)
-			ratio = ratio*2
-
-			glUniform(lightposlocBeam, light.px, light.py, light.pz, param.radius) --in world space
-			glUniform(lightpos2locBeam, light.px+light.dx, light.py+light.dy+24, light.pz+light.dz, param.radius) --in world space, the magic constant of +24 in the Y pos is needed because of our beam distance calculator function in GLSL
-			glUniform(lightcolorlocBeam, param.r * light.colMult, param.g * light.colMult, param.b * light.colMult, 1) 
-			--TODO: use gl.Shape instead, to avoid overdraw
-			glTexRect(
-				math.max(-1 , (sx-0.5)*2-ratio*screenratio), 
-				math.max(-1 , (sy-0.5)*2-ratio), 
-				math.min( 1 , (sx-0.5)*2+ratio*screenratio), 
-				math.min( 1 , (sy-0.5)*2+ratio), 
-				math.max( 0 , sx - 0.5*ratio*screenratio), 
-				math.max( 0 , sy - 0.5*ratio), 
-				math.min( 1 , sx + 0.5*ratio*screenratio),
-				math.min( 1 , sy + 0.5*ratio)
-			) -- screen size goes from -1, -1 to 1, 1; uvs go from 0, 0 to 1, 1
-		end
-	end
-	glUseShader(0)
+-- Keep the high-water mark of the Lua arrays and upload only the live prefix.
+-- Cannon billboards reuse the same point data, including the original glow radius.
+local function upload(batch, lights, count)
+  if count == 0 then return end
+  if count > batch.capacity then resize(batch, count) end
+  local data, n = batch.data, 0
+  local beam = batch == beams
+  for i = 1, count do
+    local light = lights[i]
+    local param, mul = light.param, light.colMult
+    data[n+1], data[n+2], data[n+3], data[n+4] = light.px, light.py, light.pz, param.radius
+    data[n+5], data[n+6], data[n+7] = param.r * mul, param.g * mul, param.b * mul
+    if beam then
+      data[n+8], data[n+9], data[n+10], data[n+11] = 0, light.dx, light.dy, light.dz
+      n = n + 11
+    else
+      local glow = param.type == "Cannon" and not param.gib and param.glowradius or 0
+      if glow > 0 then hasGlow = true end
+      data[n+8] = glow
+      n = n + 8
+    end
+  end
+  batch.vbo:Upload(data, -1, 0, 1, n)
 end
 
-local function renderToTextureFunc(tex, s, t)
-	glTexture(tex)
-	glTexRect(-1 * s, -1 * t,  1 * s, 1 * t)
-	glTexture(false)
-end
-
-local function mglRenderToTexture(FBOTex, tex, s, t)
-	glRenderToTexture(FBOTex, renderToTextureFunc, tex, s, t)
-end
-	
-local beamLights = {}
-local beamLightCount = 0
-local pointLights = {}
-local pointLightCount = 0
 function widget:Update()
-	beamLights = {}
-	beamLightCount = 0
-	pointLights = {}
-	pointLightCount = 0
-	for i = 1, collectionFunctionCount do
-		beamLights, beamLightCount, pointLights, pointLightCount = collectionFunctions[i](beamLights, beamLightCount, pointLights, pointLightCount)
-	end
+  local prevBeams, prevPoints = beamLightCount, pointLightCount
+  beamLightCount, pointLightCount = 0, 0
+  local effects = WG.lighteffects
+  if effects and effects.collect then
+    local unchanged
+    beamLights, beamLightCount, pointLights, pointLightCount, unchanged = effects.collect(beamLights, 0, pointLights, 0)
+    -- Recoil can draw many frames between two simulation ticks. The GPU
+    -- projects the same world data against the current camera every draw.
+    if unchanged and #collectors == 0 and lastCollector == effects.collect
+        and beamLightCount == prevBeams and pointLightCount == prevPoints then return end
+  end
+  lastCollector = #collectors == 0 and effects and effects.collect or nil
+  for i = 1, #collectors do
+    beamLights, beamLightCount, pointLights, pointLightCount = collectors[i](beamLights, beamLightCount, pointLights, pointLightCount)
+  end
+  for i = beamLightCount + 1, prevBeams do beamLights[i] = nil end
+  for i = pointLightCount + 1, prevPoints do pointLights[i] = nil end
+  hasGlow = false
+  WG.deferredLightsActive = beamLightCount + pointLightCount > 0
+  upload(points, pointLights, pointLightCount)
+  upload(beams, beamLights, beamLightCount)
 end
 
--- adding a glow to Cannon projectiles
 function widget:DrawWorld()
-	local lights = pointLights
-	glBlending(GL.SRC_ALPHA, GL.ONE)
-	gl.Texture(glowImg)
-	local size = 1
-	for i = 1, pointLightCount do
-		local light = lights[i]
-		local param = light.param
-		if param.gib == nil and param.type == "Cannon"then
-			size = param.glowradius * 0.44
-			gl.PushMatrix()
-				local colorMultiplier = 1 / math.max(param.r, param.g, param.b)
-				gl.Color(param.r*colorMultiplier, param.g*colorMultiplier, param.b*colorMultiplier, 0.015 + (size/4000))
-				gl.Translate(light.px, light.py, light.pz)
-				gl.Billboard(true)
-				gl.TexRect(-(size/2), -(size/2), (size/2), (size/2))
-			gl.PopMatrix()
-		end
-	end
-	gl.Billboard(false)
-	gl.Texture(false)
-	glBlending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+  if not hasGlow then return end
+  gl.Blending(GL.SRC_ALPHA, GL.ONE)
+  gl.Texture(0, "LuaUI/Images/glow2.dds")
+  gl.UseShader(glowShader)
+  points.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, pointLightCount)
+  gl.UseShader(0)
+  gl.Texture(0, false)
+  gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
 end
-
 
 function widget:DrawScreenEffects()
-	if not (GLSLRenderer) then
-		Spring.Echo('Removing deferred rendering widget: failed to use GLSL shader')
-		widgetHandler:RemoveWidget(self)
-		return
-	end
-	
-	--glBlending(GL.DST_COLOR, GL.ONE) -- Set add blending mode
-	glBlending(GL.SRC_ALPHA, GL.ONE)
-	if beamLightCount > 0 then
-		DrawLightType(beamLights, beamLightCount, 1)
-	end
-	--glBlending(GL.ONE_MINUS_SRC_COLOR, GL.ONE)
-	if pointLightCount > 0 then
-		DrawLightType(pointLights, pointLightCount, 0)
-	end
-
-	glBlending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+  if beamLightCount + pointLightCount == 0 then return end
+  gl.Blending(GL.SRC_ALPHA, GL.ONE)
+  for i = 1, #textures do gl.Texture(i - 1, textures[i]) end
+  if beamLightCount > 0 then
+    gl.UseShader(beams.shader)
+    beams.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, beamLightCount)
+  end
+  if pointLightCount > 0 then
+    gl.UseShader(points.shader)
+    points.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, pointLightCount)
+  end
+  gl.UseShader(0)
+  for i = 1, #textures do gl.Texture(i - 1, false) end
+  gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
 end
