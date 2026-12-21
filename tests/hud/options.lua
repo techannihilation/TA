@@ -92,17 +92,25 @@ local minimal = buildModel({knownWidgets={}}, {}, {})
 assert(#minimal.tabs == 5, "no empty Game tab without game widgets")
 for _, section in ipairs(minimal.tabs) do assert(#section.pages >= 1) end
 local lups = {active=false}
+prefs.LupsPriority = 5
 local effects = buildModel({
     knownWidgets={LupsManager=lups},
     EnableWidget=function(_, name) assert(name == "LupsManager") lups.active = true end,
     DisableWidget=function(_, name) assert(name == "LupsManager") lups.active = false end,
-}, {}, {})
+}, {}, {Maximum = {version=2, lupseffectlevel=5}})
 local graphicFields = {}
 for _, section in ipairs(effects.tabs) do
     for _, page in ipairs(section.pages) do
         for _, f in ipairs(page) do graphicFields[f.id] = f end
     end
 end
+local quality = graphicFields.lupseffectlevel
+assert(quality.value == 4 and #quality.choices == 4 and quality.choices[4][2] == "High")
+assert(writes == 0, "opening options must not rewrite particle quality")
+effects.edit(quality, 2)
+assert(prefs.LupsPriority == 2, "particle quality must work without extra unit effects")
+effects.edit(graphicFields.preset, #graphicFields.preset.choices)
+assert(quality.value == 4 and prefs.LupsPriority == 4, "saved particle quality must stay in range")
 effects.edit(graphicFields.msaa, 2)
 effects.edit(graphicFields.preset, 1)
 assert(graphicFields.nanobeamamount.value == 4 and not graphicFields.lups.value)

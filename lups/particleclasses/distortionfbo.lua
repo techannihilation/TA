@@ -16,7 +16,6 @@ local fbo
 local depthTex, screenCopyTex, jitterTex
 local jitterShader
 local screenSizeLoc
-local HasBothDeferredTargets
 
 --//DisplayLists
 local enterIdentity,postDrawAndLeaveIdentity
@@ -86,27 +85,32 @@ end
 -----------------------------------------------------------------------------------------------------------------
 
 function PostDistortion.ViewResize()
-  if not HasBothDeferredTargets then
-	gl.DeleteTexture(depthTex)
-	depthTex = gl.CreateTexture(vsx,vsy, {
-		target = target,
-		format = PostDistortion.depthformat,
-		min_filter = GL.NEAREST,
-		mag_filter = GL.NEAREST,
-		wrap_s   = GL.CLAMP_TO_EDGE,
-		wrap_t   = GL.CLAMP_TO_EDGE,
-	})
-	
-	fbo.depth  = depthTex
+  if depthTex then
+    fbo.depth = nil
+    gl.DeleteTexture(depthTex)
   end
-  
-  if (gl.DeleteTextureFBO) then
-    gl.DeleteTextureFBO(screenCopyTex)
-    gl.DeleteTextureFBO(jitterTex)
+  if screenCopyTex then gl.DeleteTexture(screenCopyTex) end
+  if jitterTex then
+    fbo.color0 = nil
+    gl.DeleteTexture(jitterTex)
+  end
+  depthTex, screenCopyTex, jitterTex = nil, nil, nil
+end
+PostDistortion.ReleaseDistortionTargets = PostDistortion.ViewResize
+
+-- Do not allocate full-resolution attachments until a visible effect needs them.
+local function createTargets()
+  local target = pd.texRectangle and GL_TEXTURE_RECTANGLE
+  if pd.copyDepthBuffer then
+    depthTex = gl.CreateTexture(vsx,vsy, {
+      target = target,
+      format = pd.depthformat,
+      min_filter = GL.NEAREST, mag_filter = GL.NEAREST,
+      wrap_s = GL.CLAMP_TO_EDGE, wrap_t = GL.CLAMP_TO_EDGE,
+    })
+    fbo.depth = depthTex
   end
 
-  local target = (pd.texRectangle and GL_TEXTURE_RECTANGLE)
-  
   screenCopyTex = gl.CreateTexture(vsx,vsy, {
     target = target,
     min_filter = GL.LINEAR,
@@ -140,10 +144,11 @@ local glTexture       = gl.Texture
 
 
 function PostDistortion:BeginDraw()
+  if not screenCopyTex then createTargets() end
   glActiveFBO(fbo, gl.Clear, GL_COLOR_BUFFER_BIT, 0,0,0,0) --//clear jitterTex
 
   --// copy depthbuffer to a seperated depth texture, so we can use it in the MRT
-  if (pd.copyDepthBuffer and not HasBothDeferredTargets) then
+  if pd.copyDepthBuffer then
     glCopyToTexture(depthTex, 0, 0, vpx, vpy, vsx, vsy)
   end
 
@@ -156,10 +161,6 @@ function PostDistortion:EndDraw()
   if (pd.texRectangle) then glUniform(screenSizeLoc,vsx,vsy) end
   glTexture(0,jitterTex);
   glTexture(1,screenCopyTex); 
-  if HasBothDeferredTargets then
-	  glTexture(2,"$map_gbuffer_zvaltex"); 
-	  glTexture(3,"$model_gbuffer_zvaltex"); 
-  end
   glCallList(postDrawAndLeaveIdentity);
 end
 
@@ -200,15 +201,10 @@ function PostDistortion.Initialize()
   ------------------------------------------------------------------------------------------
   -- CREATE SHADER
   --
-  local HasBothDeferredTargets 	= (Spring.GetConfigString("AllowDeferredMapRendering") == '1' and Spring.GetConfigString("AllowDeferredModelRendering")=='1') 
-
-  local defines = ""
-  if (pd.copyDepthBuffer and not HasBothDeferredTargets) then defines = defines .. "#define depthtexture\n" end
-  
-  if HasBothDeferredTargets then defines = defines .. "#define hasdeferredbuffers\n" end
-  
+  -- Composite a color-only quad with depth testing off. The distortion
+  -- geometry was already depth-tested against the copied scene above.
   jitterShader = gl.CreateShader({
-    fragment = defines .. [[
+    fragment = [[
       #ifdef texrect
         #extension GL_ARB_texture_rectangle : enable
 
@@ -219,14 +215,6 @@ function PostDistortion.Initialize()
 
         uniform sampler2D infoTex;
         uniform sampler2D screenTex;
-
-      #ifdef depthtexture
-        uniform sampler2D depthTex;
-      #endif
-	  #ifdef hasdeferredbuffers
-		uniform sampler2D depthTex;
-		uniform sampler2D modeldepths;
-	  #endif
 
         void main(void)
         {
@@ -249,13 +237,6 @@ function PostDistortion.Initialize()
             gl_FragColor = texture2D(screenTex, texcoord2 );
             gl_FragColor.rgb += offset.b;
 
-      #ifdef depthtexture
-           gl_FragDepth = texture2D(depthTex, texcoord ).z;
-      #endif
-	  #ifdef hasdeferredbuffers
-			gl_FragDepth = min( texture2D(modeldepths, texcoord).x,texture2D(depthTex, texcoord).x);
-	  #endif
-
           }else{
             discard;
           }
@@ -264,8 +245,6 @@ function PostDistortion.Initialize()
     uniformInt = {
       infoTex   = 0,
       screenTex = 1,
-      depthTex  = 2,
-      modeldepthTex  = 3,
       ScreenSize = {vsx,vsy},
     },
   })
@@ -314,11 +293,7 @@ function PostDistortion.Initialize()
 end
 
 function PostDistortion.Finalize()
-  gl.DeleteTexture(depthTex or 0)
-  if (gl.DeleteTextureFBO) then
-    gl.DeleteTextureFBO(screenCopyTex or 0)
-    gl.DeleteTextureFBO(jitterTex or 0)
-  end
+  PostDistortion.ViewResize()
   if (gl.DeleteFBO) then
     gl.DeleteFBO(fbo or 0)
   end

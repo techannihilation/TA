@@ -148,14 +148,6 @@ VFS.Include(HEADERS_DIRNAME .. 'vectors.lua',nil,VFSMODE)
 VFS.Include(HEADERS_DIRNAME .. 'hsl.lua',nil,VFSMODE)
 VFS.Include(HEADERS_DIRNAME .. 'nanoupdate.lua',nil,VFSMODE)
 
---// load binary insert library
-VFS.Include(HEADERS_DIRNAME .. 'tablebin.lua')
-local flayer_comp = function( partA,partB )
-  return ( partA==partB )or
-         ( (partA.layer==partB.layer)and((partA.unit or -1)<(partB.unit or -1)) )or
-         ( partA.layer<partB.layer )
-end
-
 --// workaround for broken UnitDraw() callin
 local nilDispList
 
@@ -254,50 +246,93 @@ end
 particles = {}
 local particles = particles
 local particlesCount = 0
+local timedParticles = {}
 
 local RenderSequence = {}  --// mult-dim table with: [layer][partClass][unitID][fx]
 local effectsInDelay = {}  --// fxs which use the delay tag, and waiting for their spawn
 local partIDCount = 0  --// increasing ID used to identify the particles
 
---[[
-local function DebugPieces(unit,piecenum,level)
-  local piece = Spring.GetUnitPieceInfo(unit,piecenum)
-  Spring.Echo( string.rep(" ", level) .. "->" .. piece.name .. " (" .. piecenum .. ")")
-  for _,pieceChildName in ipairs(piece.children) do
-    local pieceNum = spGetUnitPieceMap(unit)[pieceChildName]
-    DebugPieces(unit,pieceNum,level+1)
-  end
+-- Sample the settings once per update for both the renderer and emitters.
+local HIGH = 4
+local function configuredQuality()
+  return math.max(1, math.min(HIGH, Spring.GetConfigInt("LupsPriority", 3)))
 end
---]]
 
+local manualQuality = configuredQuality()
+local quality = manualQuality
+local fpsSamples, sampleIndex, nextSample = {}, 1, 0
+local fpsSum, adaptiveLimit = 0, HIGH
 
---// the id param is internal don't use it!
-
-function AddParticles(Class,Options   ,__id)
-  if (not Options) then
-    print(PRIO_LESS,'LUPS->AddFX: no options given');
-    return -1;
+local function UpdateQuality(frame)
+  quality = configuredQuality()
+  -- Release full-screen targets on a manual downgrade, but keep them during
+  -- adaptive quality fluctuations to avoid repeated GPU allocations.
+  if manualQuality == HIGH and quality < HIGH then
+    for _, class in pairs(fxClasses) do
+      if class.ReleaseDistortionTargets then class.ReleaseDistortionTargets() end
+    end
   end
-
-  --[[
-  if Options.quality and Options.quality > GetLupsSetting("quality", 3) then
-    return -1;
+  manualQuality = quality
+  if Spring.GetConfigInt("DynamicLups", 0) ~= 1 then
+    if #fpsSamples > 0 then
+      fpsSamples, sampleIndex, nextSample = {}, 1, 0
+      fpsSum, adaptiveLimit = 0, HIGH
+    end
+    return
   end
-  --]]
+  if frame >= nextSample then
+    local fps = Spring.GetFPS()
+    fpsSum = fpsSum - (fpsSamples[sampleIndex] or 0) + fps
+    fpsSamples[sampleIndex] = fps
+    sampleIndex = sampleIndex % 10 + 1
+    -- Keep the original thresholds of 35, 40 and 45 FPS. Wait for a
+    -- full sampling window so loading stalls do not churn unit effects.
+    if #fpsSamples == 10 then
+      adaptiveLimit = math.max(1, math.min(HIGH, math.floor(fpsSum / 50) - 5))
+    end
+    nextSample = frame + (adaptiveLimit < quality and 140 or 35)
+  end
+  quality = math.min(quality, adaptiveLimit)
+end
 
-  if (Options.delay and Options.delay~=0) then
-    partIDCount = partIDCount+1
-    newOptions = {}; CopyTable(newOptions,Options); newOptions.delay=nil
-    effectsInDelay[#effectsInDelay+1] = {frame=thisGameFrame+Options.delay, class=Class, options=newOptions, id=partIDCount};
+local function GetQuality()
+  return quality
+end
+
+function LupsDistortionsEnabled()
+  return quality == HIGH and canDistortions
+end
+
+local function enabled(particleClass, options)
+  -- Sound plays during creation and has no render pass.
+  local priority = options.priority or (particleClass.pi.name == "Sound" and 1 or 3)
+  return priority <= quality and (not particleClass.distortionOnly or LupsDistortionsEnabled())
+end
+
+local function IsEffectEnabled(class, options)
+  local particleClass = fxClasses[StrToLower(class)]
+  return particleClass and enabled(particleClass, options)
+end
+
+-- Cache immutable model piece indices, never a unit's animated transform.
+local pieceMaps = {}
+
+function AddParticles(Class,Options,__id)
+  if not Options then return -1 end
+  local particleClass = fxClasses[StrToLower(Class)]
+  if not particleClass then
+    print(PRIO_LESS, "LUPS: unknown particle class ", Class)
+    return -1
+  end
+  if not enabled(particleClass, Options) then return -1 end
+
+  if Options.delay and Options.delay ~= 0 then
+    partIDCount = partIDCount + 1
+    local copy = {}
+    CopyTable(copy, Options)
+    copy.delay = nil
+    effectsInDelay[#effectsInDelay+1] = {frame=thisGameFrame+Options.delay, class=Class, options=copy, id=partIDCount}
     return partIDCount
-  end
-
-  Class = StrToLower(Class)
-  local particleClass = fxClasses[Class]
-
-  if (not particleClass) then
-    print(PRIO_LESS,'LUPS->AddFX: couldn\'t find a particle class named "' .. Class .. '"');
-    return -1;
   end
 
   if (Options.unit)and(not spValidUnitID(Options.unit)) then
@@ -305,24 +340,20 @@ function AddParticles(Class,Options   ,__id)
     return -1;
   end
 
-  --// piecename to piecenum conversion (spring >=76b1 only!)
-  if (Options.unit and Options.piece) then
-    local pieceMap = spGetUnitPieceMap(Options.unit)
-    Options.piecenum = pieceMap and pieceMap[Options.piece] --added check. switching spectator view can cause "attempt to index a nil value"
-    if (not Options.piecenum) then
-      local udid = Spring.GetUnitDefID(Options.unit)
-      if (not udid) then
-        print(PRIO_LESS,"LUPS->AddFX:wrong unitID")
-      else
-        print(PRIO_ERROR,"LUPS->AddFX:wrong unitpiece " .. Options.piece .. "(" .. UnitDefs[udid].name .. ")")
-      end
-      return -1;
+  if Options.unit and Options.piece then
+    local defID = Spring.GetUnitDefID(Options.unit)
+    if not defID then return -1 end
+    local pieceMap = pieceMaps[defID]
+    if not pieceMap then
+      pieceMap = spGetUnitPieceMap(Options.unit)
+      pieceMaps[defID] = pieceMap
+    end
+    Options.piecenum = pieceMap and pieceMap[Options.piece]
+    if not Options.piecenum then
+      print(PRIO_ERROR,"LUPS: unknown piece ", Options.piece, " on ", UnitDefs[defID].name)
+      return -1
     end
   end
-
-  --Spring.Echo("-------------")
-  --DebugPieces(Options.unit,1,0)
-
 
   local newParticles,reusedFxID = particleClass.Create(Options)
   if (newParticles) then
@@ -334,7 +365,11 @@ function AddParticles(Class,Options   ,__id)
       partIDCount = partIDCount+1
       newParticles.id = partIDCount
     end
-    particles[ newParticles.id ] = newParticles
+    newParticles.priority = particleClass.distortionOnly and HIGH or newParticles.priority or 3
+    particles[newParticles.id] = newParticles
+    if newParticles.Update or newParticles.dieGameFrame ~= math.huge then
+      timedParticles[newParticles.id] = newParticles
+    end
 
     local space = ((not newParticles.worldspace) and newParticles.unit) or (-1)
     local fxTable = CreateSubTables(RenderSequence,{newParticles.layer,particleClass,space})
@@ -372,11 +407,11 @@ end
 function RemoveParticles(particlesID)
   local fx = particles[particlesID]
   if (fx) then
-    if (type(fx.fxTable)=="table") then
-      for j,w in pairs(fx.fxTable) do
-        if (w.id==particlesID) then
-          pop(fx.fxTable,j)
-        end
+    local group = fx.fxTable
+    for i = 1, #group do
+      if group[i] == fx then
+        pop(group, i)
+        break
       end
     end
     fx:Destroy()
@@ -385,27 +420,16 @@ function RemoveParticles(particlesID)
 	    WG['lighteffects'].removeLight(fx.lightID)
 	  end
 	end
+    timedParticles[particlesID] = nil
     particles[particlesID] = nil
     particlesCount = particlesCount-1;
     return
   else
-    local status,err = pcall(function()
---//FIXME
-      for i=1,#effectsInDelay do
-        if (effectsInDelay[i].id==particlesID) then
-          table.remove(effectsInDelay,i)
-          return
-        end
+    for i = 1, #effectsInDelay do
+      if effectsInDelay[i].id == particlesID then
+        pop(effectsInDelay, i)
+        return
       end
---//
-    end)
-
-    if (not status) then
-      Spring.Echo("Error (Lups) - "..(#effectsInDelay).." :"..err)
-      for i=1,#effectsInDelay do
-        Spring.Echo("->",effectsInDelay[i],type(effectsInDelay[i]))
-      end
-      effectsInDelay = {}
     end
   end
 end
@@ -426,7 +450,7 @@ function GetStats()
           effects[partClass.pi.name] = {0,0} --//[1]:=fx count  [2]:=part count
         end
         for unitID,UnitEffects in pairs(Units) do
-          for _,fx in pairs(UnitEffects) do
+          for _,fx in ipairs(UnitEffects) do
             effects[partClass.pi.name][1] = effects[partClass.pi.name][1] + 1
             effects[partClass.pi.name][2] = effects[partClass.pi.name][2] + (fx.count or 0)
             --count = count+1
@@ -447,42 +471,18 @@ end
 
 
 function GetErrorLog(minPriority)
-  if (minPriority) then
-    local log = ""
-    for i=1,#errorLog do
-      if (errorLog[i].priority<=minPriority) then
-        log = log .. errorLog[i].message .. "\n"
-      end
-    end
-    if (log~="") then
-      local sysinfo = "Vendor:" .. glVendor ..
-                      "\nRenderer:" .. glRenderer ..
-                      (((isATI)and("\nisATI: true"))or("")) ..
-                      (((isMS)and("\nisMS: true"))or("")) ..
-                      (((isIntel)and("\nisIntel: true"))or("")) ..
-                      "\ncanFBO:" .. tostring(canFBO) ..
-                      "\ncanRTT:" .. tostring(canRTT) ..
-                      "\ncanCTT:" .. tostring(canCTT) ..
-                      "\ncanShader:" .. tostring(canShader) .. "\n"
-      log = sysinfo..log
-    end
-    return log
-  else
-    if (errorlog~="") then
-      local sysinfo = "Vendor:" .. glVendor ..
-                      "\nRenderer:" .. glRenderer ..
-                      "\nisATI:" .. tostring(isATI) ..
-                      "\nisMS:" .. tostring(isMS) ..
-                      "\nisIntel:" .. tostring(isIntel) ..
-                      "\ncanFBO:" .. tostring(canFBO) ..
-                      "\ncanRTT:" .. tostring(canRTT) ..
-                      "\ncanCTT:" .. tostring(canCTT) ..
-                      "\ncanShader:" .. tostring(canShader) .. "\n"
-      return sysinfo..errorLog
-    else
-      return errorLog
+  local messages = {}
+  for i = 1, #errorLog do
+    local entry = errorLog[i]
+    if not minPriority or entry.priority <= minPriority then
+      messages[#messages+1] = entry.message
     end
   end
+  if #messages == 0 then return "" end
+  return "Vendor:" .. glVendor .. "\nRenderer:" .. glRenderer ..
+         "\ncanFBO:" .. tostring(canFBO) .. "\ncanRTT:" .. tostring(canRTT) ..
+         "\ncanCTT:" .. tostring(canCTT) .. "\ncanShader:" .. tostring(canShader) ..
+         "\n" .. table.concat(messages, "\n") .. "\n"
 end
 
 --------------------------------------------------------------------------------
@@ -515,96 +515,71 @@ local function IsUnitPositionKnown(unitID)
   return not Spring.Utilities.getMovetype(UnitDefs[unitDefID])
 end
 
-local function RadarDotCheck(unitID)
-  return true
+local function applyUnitTransform(unitID)
+  if gadget and not IsUnitPositionKnown(unitID) then
+    local x, y, z = Spring.GetUnitPosition(unitID)
+    local a,b,c,d,e,f,g,h,i,j,k,l,_,_,_,w = Spring.GetUnitTransformMatrix(unitID)
+    if a and x then
+      gl.MultMatrix(a,b,c,d,e,f,g,h,i,j,k,l,x,y,z,w)
+      return
+    end
+  end
+  glUnitMultMatrix(unitID)
 end
 
-local function Draw(extension,layer)
-  local FxLayer = RenderSequence[layer];
-  if (not FxLayer) then return end
+local function Draw(extension, layer)
+  local classes = RenderSequence[layer]
+  if not classes then return end
+  local pass = "Draw"..extension
 
-  local BeginDrawPass = "BeginDraw"..extension
-  local DrawPass      = "Draw"..extension
-  local EndDrawPass   = "EndDraw"..extension
-
-  for partClass,Units in pairs(FxLayer) do
-    local beginDraw = partClass[BeginDrawPass]
-    if (beginDraw) then
-
-      beginDraw()
-      local drawfunc = partClass[DrawPass]
-
-      if (not next(Units)) then
-        FxLayer[partClass]=nil
-      else
-        for unitID,UnitEffects in pairs(Units) do
-          if (not UnitEffects[1]) then 
-            Units[unitID]=nil
-          else
-
-            if (unitID>-1) then
-
-              ------------------------------------------------------------------------------------
-              -- render in unit/piece space ------------------------------------------------------
-              ------------------------------------------------------------------------------------
-              glPushMatrix()
-              if gadget and not IsUnitPositionKnown(unitID) then
-			    local x, y, z = Spring.GetUnitPosition(unitID)
-				local a11, a12, a13, a14, a21, a22, a23, a24, a31, a32, a33, a34, a41, a42, a43, a44 = Spring.GetUnitTransformMatrix(unitID)
-				if a11 then
-				  gl.MultMatrix(a11, a12, a13, a14, a21, a22, a23, a24, a31, a32, a33, a34, x, y, z , a44)
-				else
-				  glUnitMultMatrix(unitID)
-				end
-			  else
-				glUnitMultMatrix(unitID)
-			  end
-			  --// render effects
-			  for i=1,#UnitEffects do
-
-                local fx = UnitEffects[i]
-                if (fx.alwaysVisible or fx.visible) then
-                  if (fx.piecenum) then
-                    --// enter piece space
-                    glPushMatrix()
-                      glUnitPieceMultMatrix(unitID,fx.piecenum)
-                      glScale(1,1,-1)
-                      drawfunc(fx)
-                    glPopMatrix()
-                    --// leave piece space
-                  else
-                    fx[DrawPass](fx)
-                  end
-                end
+  for class, groups in pairs(classes) do
+    local begin = class["Begin"..pass]
+    if begin then
+      local draw = class[pass]
+      local started = false
+      for unitID, effects in pairs(groups) do
+        -- Avoid shader binds, screen copies and matrix work for invisible groups.
+        local transformed = false
+        for i = 1, effects.visible and #effects or 0 do
+          local fx = effects[i]
+          if fx.visible then
+            if not started then
+              begin()
+              started = true
+            end
+            if unitID > -1 then
+              if not transformed then
+                glPushMatrix()
+                applyUnitTransform(unitID)
+                transformed = true
               end
-
-              --// leave unit space
-              glPopMatrix()
-
+              if fx.piecenum then
+                glPushMatrix()
+                glUnitPieceMultMatrix(unitID, fx.piecenum)
+                glScale(1, 1, -1)
+                draw(fx)
+                glPopMatrix()
+              else
+                draw(fx)
+              end
             else
-
-              ------------------------------------------------------------------------------------
-              -- render in world space -----------------------------------------------------------
-              ------------------------------------------------------------------------------------
-              for i=1,#UnitEffects do
-                local fx = UnitEffects[i]
-                if (fx.alwaysVisible or fx.visible) then
-                  glPushMatrix()
-                  if fx.projectile and not fx.worldspace then
-                    local x,y,z = spGetProjectilePosition(fx.projectile)
-                    glTranslate(x,y,z)
-                  end
-                  drawfunc(fx)
-                  glPopMatrix()
+              glPushMatrix()
+              if fx.projectile and not fx.worldspace then
+                local x,y,z = spGetProjectilePosition(fx.projectile)
+                if x then
+                  glTranslate(x,y,z)
+                  draw(fx)
                 end
-              end -- for
-            end -- if
-          end  --if
-        end  --for
+              else
+                draw(fx)
+              end
+              glPopMatrix()
+            end
+          end
+        end
+        if transformed then glPopMatrix() end
       end
-
-      partClass[EndDrawPass]()
-
+      if started then class["End"..pass]() end
     end
   end
 end
@@ -652,7 +627,7 @@ local function DrawParticles()
   glAlphaTest(false)
 
   --// DrawDistortion()
-  if (anyDistortionsVisible)and(DistortionClass) then
+  if anyDistortionsVisible and LupsDistortionsEnabled() then
     DistortionClass.BeginDraw()
     gl.ActiveFBO(DistortionClass.fbo,DrawDistortionLayers)
     DistortionClass.EndDraw()
@@ -700,19 +675,18 @@ local unitDrawStatus = {}
 local unitDrawStatusCheckTime = {}
 local ACTIVE_CHECK_PERIOD = 15
 
-local GetPriorityCheckTime = 0
-local GetDynamicLupsCheckTime = 0
-local GetPriorityConfig = Spring.GetConfigInt("LupsPriority") or 3
-local GetDynamicLupsStatus = Spring.GetConfigInt("DynamicLups") or 0
-local CONFIG_CHECK_PERIOD = 15
-
-
 local function GetUnitIsActive(unitID)
   if activeUnitCheckTime[unitID] and activeUnitCheckTime[unitID] > thisGameFrame then
     return activeUnit[unitID]
   end
   activeUnitCheckTime[unitID] = thisGameFrame + ACTIVE_CHECK_PERIOD
-  activeUnit[unitID] = spGetUnitIsActive(unitID)
+  local active = spGetUnitIsActive(unitID)
+  if active == nil then
+    -- Enemy activation can be hidden. Approximate it from movement.
+    local vx, _, vz = spGetUnitVelocity(unitID)
+    active = vx ~= nil and (vx ~= 0 or vz ~= 0)
+  end
+  activeUnit[unitID] = active
   return activeUnit[unitID]
 end
 
@@ -726,90 +700,6 @@ local function GetUnitDrawStatus(unitID)
   return unitDrawStatus[unitID]
 end
 
-local function GetPriority(priority)
-  if GetPriorityCheckTime and GetPriorityCheckTime > thisGameFrame then
-    return priority > GetPriorityConfig
-  end
-  GetPriorityCheckTime = thisGameFrame + ACTIVE_CHECK_PERIOD
-  GetPriorityConfig = Spring.GetConfigInt("LupsPriority") or 3
-  return priority > GetPriorityConfig 
-end
-
-local function GetDynamicLups()
-  if GetDynamicLupsCheckTime and GetDynamicLupsCheckTime > thisGameFrame then
-    return GetDynamicLupsStatus
-  end
-  GetDynamicLupsCheckTime = thisGameFrame + CONFIG_CHECK_PERIOD
-  GetDynamicLupsStatus = Spring.GetConfigInt("DynamicLups",0) or 0
-  return GetDynamicLupsStatus
-end
-
-local function ConvertRange(value)
-  local OldMax, OldMin, NewMax, NewMin = 50,30,5,1
-  local OldRange = (OldMax - OldMin)
-  local NewRange = (NewMax - NewMin)
-  value = (((value - OldMin) * NewRange) / OldRange) + NewMin
-  if value < 1 then value = 1 end
-  --value = (NewMax + NewMin) - value
-  return math.min(value)
-end
-
-local weight = 10
-local timecheck = 0
-local avgfps = 0
-local storedfps = {}
-local index = 1
-local SAMPLE_RATE = 35
-
-local index = 1
-local skipfpscheck = false
-
-for i=1,weight do
-  storedfps[i] = 200 --dummy value
-  avgfps = avgfps + storedfps[i]
-end
-
-local function GetAvgFPS()
-  if timecheck and timecheck > thisGameFrame then
-    return avgfps / weight
-  end
-  timecheck = thisGameFrame + SAMPLE_RATE
-  skipfpscheck = false
-  if index == weight + 1 then
-    index = 1
-  end
-  local oldfps = storedfps[index]
-  storedfps[index] = Spring.GetFPS()
-  avgfps = ((avgfps - oldfps) + storedfps[index])
-  index = index + 1
-  return avgfps / weight
-end
-
-local function GetReduceEffects(priority)
-  local avgFPS = GetAvgFPS()
-  if avgFPS < 68 then
-    if ConvertRange(avgFPS) < priority then
-      if not skipfpscheck then
-        timecheck = thisGameFrame + (SAMPLE_RATE * 4)
-        skipfpscheck = true
-      end
-      return true
-    end
-  end
-  return false
-end
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-local DrawWorldPreUnitVisibleFx
-local DrawWorldVisibleFx
-local DrawWorldReflectionVisibleFx
-local DrawWorldRefractionVisibleFx
-local DrawWorldShadowVisibleFx
-local DrawScreenEffectsVisibleFx
-local DrawInMiniMapVisibleFx
-
 local function UpdateAllyTeamStatus()
   local spec, specFullView = spGetSpectatingState()
   if (specFullView) then
@@ -820,30 +710,18 @@ local function UpdateAllyTeamStatus()
 end
 
 function IsPosInLos(x,y,z)
-  if LocalAllyTeamID == 0 then
-    UpdateAllyTeamStatus()
-  end
   return LocalAllyTeamID == Script.ALL_ACCESS_TEAM or (LocalAllyTeamID ~= Script.NO_ACCESS_TEAM and Spring.IsPosInLos(x,y,z, LocalAllyTeamID))
 end
 
 function IsPosInRadar(x,y,z)
-  if LocalAllyTeamID == 0 then
-    UpdateAllyTeamStatus()
-  end
   return LocalAllyTeamID == Script.ALL_ACCESS_TEAM or (LocalAllyTeamID ~= Script.NO_ACCESS_TEAM and Spring.IsPosInRadar(x,y,z, LocalAllyTeamID))
 end
 
 function IsPosInAirLos(x,y,z)
-  if LocalAllyTeamID == 0 then
-    UpdateAllyTeamStatus()
-  end
   return LocalAllyTeamID == Script.ALL_ACCESS_TEAM or (LocalAllyTeamID ~= Script.NO_ACCESS_TEAM and Spring.IsPosInAirLos(x,y,z, LocalAllyTeamID))
 end
 
 function GetUnitLosState(unitID)
-  if LocalAllyTeamID == 0 then
-    UpdateAllyTeamStatus()
-  end
   if LocalAllyTeamID == Script.ALL_ACCESS_TEAM then
     return true
   elseif LocalAllyTeamID == Script.NO_ACCESS_TEAM then
@@ -854,51 +732,14 @@ function GetUnitLosState(unitID)
 end
 
 local function IsUnitFXVisible(fx)
-  local unitActive = true
-  local unitID = fx.unit
-  local priority = fx.priority or 3
-  local disableOnLevel = fx.disableabovelevel or nil
-  if (disableOnLevel and GetPriority(priority+1)==false) then return false end
-  if GetPriority(priority) then return false end
-
-  if GetDynamicLups() == 1 then
-    if GetReduceEffects(priority) then return false end
-  end
-
-  if fx.onActive then
-    unitActive = GetUnitIsActive(unitID)
-    if (unitActive == nil) and GetPriority(5) then --because unitactive returns nil for enemy units, and onActive types are all airjets, we get the unit's velocity, and use that as an approximation to 'active' state --HACKY
-    local vx, vy, vz = spGetUnitVelocity(unitID)
-      if (vx~= nil and (vx~= 0  or vz~=0)) then
-        unitActive=true
-      end
-    end
-  end
-  if GetUnitDrawStatus(unitID) then
-    return false
-  elseif (not fx.onActive) or (unitActive) then
-    if fx.alwaysVisible then
-      return true
-    elseif (fx.Visible) then
-      return fx:Visible()
-    else
-      local unitRadius = (spGetUnitRadius(unitID) or 0) + 40
-      local r = fx.radius or 0
-      return Spring.IsUnitVisible(unitID, unitRadius + r, fx.noIconDraw)
-    end
-  else
-    return fx.alwaysVisible
-  end
+  if fx.onActive and not GetUnitIsActive(fx.unit) then return fx.alwaysVisible end
+  if fx.alwaysVisible then return true end
+  if fx.Visible then return fx:Visible() end
+  local radius = (spGetUnitRadius(fx.unit) or 0) + 40 + (fx.radius or 0)
+  return spIsUnitVisible(fx.unit, radius, fx.noIconDraw)
 end
 
 local function IsProjectileFXVisible(fx)
-  local priority = fx.priority or 3
-  if GetPriority(priority) then return false end
-
-  if GetDynamicLups() == 1 then
-    if GetReduceEffects(priority) then return false end
-  end
-
   if fx.alwaysVisible then
     return true
   elseif fx.Visible then
@@ -913,13 +754,6 @@ local function IsProjectileFXVisible(fx)
 end
 
 local function IsWorldFXVisible(fx)
-  local priority = fx.priority or 3
-  if GetPriority(priority) then return false end
-
- if GetDynamicLups() == 1 then
-    if GetReduceEffects(priority) then return false end
-  end
-
   if fx.alwaysVisible then
     return true
   elseif (fx.Visible) then
@@ -940,31 +774,43 @@ local function CreateVisibleFxList()
   local removeFX = visibleRemoveFX
   local removeCnt = 0
 
-  for _,fx in pairs(particles) do
-    if ((fx.unit or -1) > -1) then
-      fx.visible = IsUnitFXVisible(fx)
-      if (fx.visible) then
-        if (not anyFXVisible) then anyFXVisible = true end
-        if (not anyDistortionsVisible) then anyDistortionsVisible = fx.pi.distortion end
-      end
-    elseif ((fx.projectile or -1) > -1) then
-      fx.visible = IsProjectileFXVisible(fx)
-      if (fx.visible) then
-      if (not anyFXVisible) then anyFXVisible = true end
-      if (not anyDistortionsVisible) then anyDistortionsVisible = fx.pi.distortion end
-      end
-    else
-      fx.visible = IsWorldFXVisible(fx)
-      if (fx.visible) then
-        if (not anyFXVisible) then anyFXVisible = true end
-        if (not anyDistortionsVisible) then anyDistortionsVisible = fx.pi.distortion end
-      elseif (fx.Valid and (not fx:Valid())) then
-        removeCnt = removeCnt + 1
-        removeFX[removeCnt] = fx.id
+  -- Grouping by unit reuses the draw state for every emitter on the model.
+  -- World-space effects can have different owners in the same group.
+  for _, layer in pairs(RenderSequence) do
+    for class, groups in pairs(layer) do
+      for unitID, group in pairs(groups) do
+        local visibleGroup = false
+        local blocked = unitID >= 0 and GetUnitDrawStatus(unitID)
+        group.visibleRadius, group.hiddenRadius = math.huge, -1
+        for i = 1, #group do
+          local fx = group[i]
+          local visible = false
+          if not blocked and fx.priority <= quality then
+            if unitID >= 0 then
+              visible = IsUnitFXVisible(fx)
+            elseif (fx.unit or -1) >= 0 then
+              visible = not GetUnitDrawStatus(fx.unit) and IsUnitFXVisible(fx)
+            elseif (fx.projectile or -1) >= 0 then
+              visible = IsProjectileFXVisible(fx)
+            else
+              visible = IsWorldFXVisible(fx)
+              if not visible and fx.Valid and not fx:Valid() then
+                removeCnt = removeCnt + 1
+                removeFX[removeCnt] = fx.id
+              end
+            end
+          end
+          fx.visible = visible
+          if visible then visibleGroup = true end
+        end
+        group.visible = visibleGroup
+        if visibleGroup then
+          anyFXVisible = true
+          if class.pi.distortion then anyDistortionsVisible = true end
+        end
       end
     end
   end
-   --Spring.Echo("Lups fx cnt", particles.GetIndexMax())
 
   for i=1,removeCnt do
     RemoveParticles(removeFX[i])
@@ -1026,8 +872,6 @@ local function GameFrame(_,n)
 
   if ((not next(particles)) and (not effectsInDelay[1])) then return end
 
-  UpdateAllyTeamStatus()
-
   --// create delayed FXs
   if (effectsInDelay[1]) then
     local cnt = 1
@@ -1038,9 +882,6 @@ local function GameFrame(_,n)
         cnt=cnt+1
       else
         AddParticles(fx.class,fx.options, fx.id)
-        if (fx.frame-thisGameFrame>0) then
-          particles[fx.id]:Update(fx.frame-thisGameFrame)
-        end
       end
     end
     for i=cnt,#effectsInDelay do
@@ -1052,8 +893,8 @@ local function GameFrame(_,n)
 	CleanInvalidUnitFX()
 
 	--// update FXs
-	framesToUpdate = thisGameFrame - lastGameFrame
-	for _,partFx in pairs(particles) do
+  local framesToUpdate = thisGameFrame - lastGameFrame
+	for _,partFx in pairs(timedParticles) do
     if (n>=partFx.dieGameFrame) then
       --// lifetime ended
       if (partFx.repeatEffect) then
@@ -1093,6 +934,8 @@ local function Update(_,dt)
 
   --// Game Frame Update
   local x = spGetGameFrame()
+  UpdateQuality(x)
+  UpdateAllyTeamStatus()
   if ((x-lastGameFrame)>=1) then
     GameFrame(nil,x)
     lastGameFrame = x
@@ -1110,20 +953,23 @@ end
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
-local function CheckParticleClassReq(pi)
+local function CheckParticleClassReq(pi, distortionOnly)
   return
     (canShader or (not pi.shader))and
     (canFBO or (not pi.fbo))and
     (canRTT or (not pi.rtt))and
     (canCTT or (not pi.ctt))and
-    (canDistortions or (not pi.distortion))and
+    (canDistortions or not distortionOnly)and
     ((not isIntel) or (pi.intel~=0))and
     ((not isMS)  or (pi.ms~=0))
 end
 
 
 local function Initialize()
+  thisGameFrame = spGetGameFrame()
+  lastGameFrame = thisGameFrame
   LupsConfig = LoadConfig("./lups.cfg")
+  UpdateAllyTeamStatus()
 
   --// set verbose level
   local showWarnings = LupsConfig.showwarnings
@@ -1167,8 +1013,10 @@ local function Initialize()
 
   --// initialize particle classes
   for fxName,fxClass in pairs(fxClasses) do
-    local fi = fxClass.pi --// .fi = fxClass.GetInfo()
-    if (not disableFX[fxName]) and (fi) and CheckParticleClassReq(fi) then
+    local fi = fxClass.pi
+    -- Mixed classes such as AirJet and UnitJitter keep their normal pass.
+    fxClass.distortionOnly = fi and fi.distortion and not fxClass.Draw and not fxClass.DrawOpaque
+    if (not disableFX[fxName]) and (fi) and CheckParticleClassReq(fi, fxClass.distortionOnly) then
       local fine = true
       if (fxClass.Initialize) then fine = fxClass.Initialize() end
       if (fine~=nil)and(fine==false) then
@@ -1211,6 +1059,9 @@ local function Initialize()
   --// make global
   GG.Lups = {}
   GG.Lups.GetStats          = GetStats
+  GG.Lups.GetQuality        = GetQuality
+  GG.Lups.DistortionsEnabled = LupsDistortionsEnabled
+  GG.Lups.IsEffectEnabled   = IsEffectEnabled
   GG.Lups.GetErrorLog       = GetErrorLog
   GG.Lups.AddParticles      = AddParticles
   GG.Lups.GetParticles      = GetParticles

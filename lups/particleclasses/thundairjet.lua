@@ -7,7 +7,7 @@ AirJet.__index = AirJet
 local jetShader
 local tex --//screencopy
 local timerUniform --, colorUniform, distortionUniform, distortionMaxUniform
-local screenXUniform, screenYUniform
+local screenXUniform, screenYUniform, refractUniform
 
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
@@ -52,13 +52,24 @@ AirJet.Default = {
 -----------------------------------------------------------------------------------------------------------------
 
 function AirJet:BeginDraw()
-  gl.CopyToTexture(tex, 0, 0, 0, 0, vsx, vsy)
+  local refract = LupsDistortionsEnabled()
+  if refract then
+    if not tex then
+      tex = gl.CreateTexture(vsx, vsy, {
+        min_filter = GL.NEAREST, mag_filter = GL.NEAREST,
+        wrap_s = GL.CLAMP, wrap_t = GL.CLAMP,
+      })
+    end
+    gl.CopyToTexture(tex, 0, 0, vpx, vpy, vsx, vsy)
+    gl.Texture(0, tex)
+  else
+    gl.Blending(GL.SRC_ALPHA, GL.ONE)
+  end
   gl.UseShader(jetShader)
-    gl.UniformInt(screenXUniform, vsx )
-    gl.UniformInt(screenYUniform, vsy )
-    gl.Uniform(timerUniform, Spring.GetGameSeconds()*0.1 - 0.5 )
-  gl.Texture(0,tex)
-  --gl.DepthMask(true)
+  gl.UniformInt(refractUniform, refract and 1 or 0)
+  gl.UniformInt(screenXUniform, vsx)
+  gl.UniformInt(screenYUniform, vsy)
+  gl.Uniform(timerUniform, Spring.GetGameSeconds()*0.1 - 0.5)
 end
 
 function AirJet:EndDraw()
@@ -66,7 +77,7 @@ function AirJet:EndDraw()
   gl.Texture(0,false)
   gl.Texture(1,false)
   gl.Texture(2,false)
-  --gl.DepthMask(false)
+  gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
 end
 
 function AirJet:Draw()
@@ -102,8 +113,6 @@ end
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-function AirJet:Update()
-end
 
 -- used if repeatEffect=true;
 function AirJet:ReInitialize()
@@ -143,6 +152,7 @@ function AirJet.Initialize()
     fragment = [[
       #version 120
       uniform sampler2D tex0;
+      uniform bool refractScene;
       uniform sampler2D noiseMap;
       uniform sampler2D mask;
       uniform float     timer;
@@ -168,7 +178,7 @@ function AirJet.Initialize()
           noiseVec = dir * abs(noiseStrength) * opac;
           vec2 texCoord = vec2(gl_FragCoord.x/float(screenX),gl_FragCoord.y/float(screenY));
 
-          gl_FragColor.rgb  = texture2D(tex0, texCoord + noiseVec).rgb; //screen
+          gl_FragColor.rgb = refractScene ? texture2D(tex0, texCoord + noiseVec).rgb : vec3(0.0);
           gl_FragColor.rgb += opac*color;                               //color
           gl_FragColor.rgb += pow(opac,fract(timer*70.0)+6.0);           //white flame
           gl_FragColor.a    = opac*1.5;
@@ -196,31 +206,19 @@ function AirJet.Initialize()
   screenXUniform = gl.GetUniformLocation(jetShader, 'screenX')
   screenYUniform = gl.GetUniformLocation(jetShader, 'screenY')
 
-  tex = gl.CreateTexture(vsx, vsy, {
-    min_filter = GL.NEAREST,
-    mag_filter = GL.NEAREST,
-    wrap_s = GL.CLAMP,
-    wrap_t = GL.CLAMP,
-  })
+  refractUniform = gl.GetUniformLocation(jetShader, 'refractScene')
 end
+
+function AirJet.ViewResize()
+  if tex then gl.DeleteTexture(tex) end
+  tex = nil
+end
+AirJet.ReleaseDistortionTargets = AirJet.ViewResize
 
 function AirJet:Finalize()
-  gl.DeleteTextureFBO(tex)
+  AirJet.ViewResize()
   gl.DeleteShader(jetShader)
 end
-
-function AirJet.ViewResize(viewSizeX, viewSizeY)
-  gl.DeleteTextureFBO(tex)
-  tex = gl.CreateTexture(vsx, vsy, {
-    min_filter = GL.NEAREST,
-    mag_filter = GL.NEAREST,
-    wrap_s = GL.CLAMP,
-    wrap_t = GL.CLAMP,
-  })
-end
-
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
 
 function AirJet:CreateParticle()
   self.dList = 0
@@ -239,8 +237,6 @@ function AirJet.Create(Options)
 end
 
 function AirJet:Destroy()
-  gl.DeleteTexture(self.texture1)
-  gl.DeleteTexture(self.texture2)
   if (self.dList>0) then
     gl.DeleteList(self.dList)
   end

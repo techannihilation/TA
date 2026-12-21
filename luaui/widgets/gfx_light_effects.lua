@@ -555,7 +555,7 @@ local function GetProjectileLights(beamLights, beamLightCount, pointLights, poin
 						if projectileDrawParams then
 							projectileDrawParams[#projectileDrawParams + 1] = drawParams
 						end
-						if enableHeatDistortion and WG['Lups'] then
+						if enableHeatDistortion and WG.Lups and WG.Lups.DistortionsEnabled() then
 							local weaponDefID = Spring.GetProjectileDefID(pID)
 							if weaponDefID and weaponConf[weaponDefID] and not weaponConf[weaponDefID].noheatdistortion and Spring.IsSphereInView(x,y,z,100) then
 								if weaponConf[weaponDefID].wtype == 'DGun' then
@@ -810,7 +810,7 @@ function GadgetWeaponExplosion(px, py, pz, weaponID, ownerID)
 			explosionLights[explosionLightsCount] = params
 		end
 
-		if py > 0 and enableHeatDistortion and WG['Lups'] and params.param.radius > 80 and not weaponConf[weaponID].noheatdistortion and Spring.IsSphereInView(px,py,pz,100) then
+		if py > 0 and enableHeatDistortion and WG.Lups and WG.Lups.DistortionsEnabled() and params.param.radius > 80 and not weaponConf[weaponID].noheatdistortion and Spring.IsSphereInView(px,py,pz,100) then
 
 			local strength,animSpeed,life,heat,sizeGrowth,size,force
 

@@ -12,70 +12,47 @@ function gadget:GetInfo()
   }
 end
 
-local FIRE_WEAPONS = {
-  ["tllhtml_tll_rockets2"] = true,
-  ["corhurc_coradvbomb"] = true,
-  ["corshad_corebomb"] = true,
-  ["corfiend_arm_carpet_bomb"] = true,
-  ["corraven_exp_heavyrocket"] = true,
-  ["corraven1_exp_heavyrocket1"] = true,
-  ["corsb_seaadvbomb"] = true,
-}
+local FIRE, GAS, TELEPORT = 1, 2, 3
 
-local DISTORT_WEAPONS = {
-  ["armcom_teleport"] = true,
-  ["tllcom_teleport"] = true,
-  ["corcom_teleport"] = true,
-  ["armcom_teleport_blue"] = true,
-  ["tllcom_teleport_blue"] = true,
-  ["corcom_teleport_blue"] = true,
-  ["armcom_teleport_yellow"] = true,
-  ["tllcom_teleport_yellow"] = true,
-  ["corcom_teleport_yellow"] = true,
-  ["talon_com_teleport_blue"] = true,
-  ["talon_com_teleport_yellow"] = true,
-  ["talon_com_teleport"] = true,
-  --["armsonic_sonic_cannon"] = true,
-}
-
-local MUSTARD_WEAPONS = {
-  ["tllabomber_coradvbomb"] = true,
-  ["tllbomber_tllbomb"] = true,
-}
-
-  if (gadgetHandler:IsSyncedCode()) then
-
-  --// find napalms
-  for i=1,#WeaponDefs do
-    local wd = WeaponDefs[i]
-    if FIRE_WEAPONS[wd.name] or DISTORT_WEAPONS[wd.name] or MUSTARD_WEAPONS[wd.name] then
-
-      Script.SetWatchWeapon(wd.id,true)
+if gadgetHandler:IsSyncedCode() then
+  local weaponEffects = {}
+  local function watch(effect, names)
+    for i = 1, #names do
+      local weapon = WeaponDefNames[names[i]]
+      if weapon then
+        weaponEffects[weapon.id] = effect
+        Script.SetWatchExplosion(weapon.id, true)
+      end
     end
   end
 
-  --// Speed-ups
-  local SendToUnsynced = SendToUnsynced
+  watch(FIRE, {
+    "tllhtml_tll_rockets2", "corhurc_coradvbomb", "corshad_corebomb",
+    "corfiend_arm_carpet_bomb", "corraven_exp_heavyrocket",
+    "corraven1_exp_heavyrocket1", "corsb_seaadvbomb",
+  })
+  watch(GAS, {"tllabomber_coradvbomb", "tllbomber_tllbomb"})
+  watch(TELEPORT, {
+    "armcom_teleport", "tllcom_teleport", "corcom_teleport", "talon_com_teleport",
+    "armcom_teleport_blue", "tllcom_teleport_blue", "corcom_teleport_blue", "talon_com_teleport_blue",
+    "armcom_teleport_yellow", "tllcom_teleport_yellow", "corcom_teleport_yellow", "talon_com_teleport_yellow",
+  })
 
   function gadget:Explosion(weaponID, px, py, pz)
-    SendToUnsynced("napalm_Explosion", weaponID, px, py, pz)
+    -- Other gadgets also watch weapons on this Lua handle.
+    local effect = weaponEffects[weaponID]
+    if effect then
+      SendToUnsynced("napalm_Explosion", effect, px, py, pz)
+    end
     return false
   end
 
-  function gadget:GameFrame(n)
-    SendToUnsynced("napalm_GameFrame",n)
-  end
-
   function gadget:RecvLuaMsg(msg, id)
-    if (msg == "lups shutdown") then
-		SendToUnsynced("napalm_Toggle",false,id)
-	elseif (msg == "lups running") then
-		SendToUnsynced("napalm_Toggle",true,id)
-	end
+    if msg == "lups shutdown" or msg == "lups running" then
+      SendToUnsynced("napalm_Toggle", msg == "lups running", id)
+    end
   end
-
 else
-
   local napalmFX = {
     colormap        = { {0, 0, 0, 0.01}, {0.75, 0.75, 0.9, 0.02}, {0.45, 0.2, 0.3, 0.1}, {0.4, 0.16, 0.1, 0.12}, {0.3, 0.15, 0.01, 0.15},  {0.3, 0.15, 0.01, 0.15}, {0.3, 0.15, 0.01, 0.15}, {0.1, 0.035, 0.01, 0.1}, {0, 0, 0, 0.01} },
     count           = 4,
@@ -162,7 +139,7 @@ else
     texture       = "bitmaps/GPL/Lups/mynoise2.png",
   }
 
-    local distortFX = {
+  local distortFX = {
     count         = 1,
     emitVector    = {0,1,0},
     emitRotSpread = 60,
@@ -189,137 +166,43 @@ else
     texture       = "bitmaps/GPL/Lups/mynoise2.png",
   }
 
-  local Lups
-  local LupsAddParticles
-  local enabled = false
+  local plumes = {[FIRE] = napalmFX, [GAS] = mustardFX}
+  local heatEnabled = false
 
-  local napalmWeapons = {}
-  local napalmExplosions  = {}
-
-  local distortWeapons = {}
-  local distortExplosions  = {}
-
-  local mustardWeapons = {}
-  local mustardExplosions  = {}
-
-  local DISTORT_SHORT = {
-    ["armcom_teleport"] = true,
-    ["tllcom_teleport"] = true,
-    ["corcom_teleport"] = true,
-    ["armcom_teleport_blue"] = true,
-    ["tllcom_teleport_blue"] = true,
-    ["corcom_teleport_blue"] = true,
-    ["armcom_teleport_yellow"] = true,
-    ["tllcom_teleport_yellow"] = true,
-    ["corcom_teleport_yellow"] = true,
-    ["talon_com_teleport_blue"] = true,
-    ["talon_com_teleport_yellow"] = true,
-    ["talon_com_teleport"] = true,
-
-}
-  --// find napalms
-  for i=1,#WeaponDefs do
-    local wd = WeaponDefs[i]
-    if FIRE_WEAPONS[wd.name] then
-      napalmWeapons[wd.id] = true
-    elseif DISTORT_WEAPONS[wd.name] then
-      distortWeapons[wd.id] = true
-    elseif MUSTARD_WEAPONS[wd.name] then
-      mustardWeapons[wd.id] = true
+  local function Toggle(_, enable, playerID)
+    if playerID == Spring.GetMyPlayerID() then
+      heatEnabled = enable
     end
   end
 
+  local function Explosion(_, effect, x, y, z)
+    local lups = GG.Lups
+    if not lups then return end
 
-  local function napalm_Explosion(_, weaponID, px, py, pz)
-    if (napalmWeapons[weaponID]) then
-      napalmExplosions[#napalmExplosions+1] = {px, py, pz}
-    elseif (distortWeapons[weaponID]) then
-       distortExplosions[#distortExplosions+1] = {px, py, pz, weaponID}
-    elseif (mustardWeapons[weaponID]) then
-      mustardExplosions[#mustardExplosions+1] = {px, py, pz}
+    local plume = plumes[effect]
+    local heat = heatEnabled and lups.DistortionsEnabled()
+    if not plume and not heat then return end
+
+    -- The particle classes copy their options, including the position.
+    local pos = {x, y, z}
+    if plume then
+      plume.pos = pos
+      lups.AddParticles("SimpleParticles2", plume)
+    end
+    if heat then
+      local fx = effect == TELEPORT and distortFX or heatFX
+      fx.pos = pos
+      lups.AddParticles("JitterParticles2", fx)
     end
   end
-
-
-  local function SpawnNapalmFX(pos)
-    napalmFX.pos = {pos[1],pos[2],pos[3]}
-    Lups.AddParticles('SimpleParticles2',napalmFX)
-  end
-
-  local function SpawnMustardFX(pos)
-    mustardFX.pos = {pos[1],pos[2],pos[3]}
-    Lups.AddParticles('SimpleParticles2',mustardFX)
-  end
-
-  local function SpawnHeatFX(pos)
-     if enabled then
-       if pos[4] and (DISTORT_SHORT[WeaponDefs[pos[4]].name]) then
-	 distortFX.pos = {pos[1],pos[2],pos[3]}
-	 Lups.AddParticles('JitterParticles2',distortFX)
-       else
-	 heatFX.pos = {pos[1],pos[2],pos[3]}
-	 Lups.AddParticles('JitterParticles2',heatFX)
-       end
-   end
-end
-
-  local function napalm_GameFrame(_, n)
-    if (#napalmExplosions>0) then
-      napalmExplosions =  napalmExplosions
-      napalmCount      = #napalmExplosions
-      if (not Lups) then Lups = GG['Lups']; LupsAddParticles = Lups.AddParticles end
-      local explosions = napalmExplosions
-      for i=1,napalmCount do
-        SpawnNapalmFX(explosions[i])
-        SpawnHeatFX(explosions[i])
-      end
-      napalmExplosions = {}
-    elseif (#distortExplosions>0) then
-      distortExplosions =  distortExplosions
-      distortCount      = #distortExplosions
-      if (not Lups) then Lups = GG['Lups']; LupsAddParticles = Lups.AddParticles end
-      local heatexplosions = distortExplosions
-      for i=1,distortCount do
-        SpawnHeatFX(heatexplosions[i])
-      end
-      distortExplosions = {}
-    elseif (#mustardExplosions>0) then
-      mustardExplosions =  mustardExplosions
-      mustardCount      = #mustardExplosions
-      if (not Lups) then Lups = GG['Lups']; LupsAddParticles = Lups.AddParticles end
-      local mexplosions = mustardExplosions
-      for i=1,mustardCount do
-        SpawnMustardFX(mexplosions[i])
-	SpawnHeatFX(mexplosions[i])
-
-      end
-      mustardExplosions = {}
-    end
-end
-
-  local function Toggle(_,enable,playerId)
-    if (playerId == Spring.GetMyPlayerID()) then
-      if enable then
-	    enabled = true
-	  else
-	    enabled = false
-	  end
-	end
-  end
-
 
   function gadget:Initialize()
-    gl.DeleteTexture(napalmFX.texture)
-    gadgetHandler:AddSyncAction("napalm_GameFrame", napalm_GameFrame)
     gadgetHandler:AddSyncAction("napalm_Toggle", Toggle)
-    gadgetHandler:AddSyncAction("napalm_Explosion", napalm_Explosion)
+    gadgetHandler:AddSyncAction("napalm_Explosion", Explosion)
   end
-
 
   function gadget:Shutdown()
-    gadgetHandler.RemoveSyncAction("napalm_GameFrame")
-    gadgetHandler.RemoveSyncAction("napalm_Toggle")
+    gadgetHandler:RemoveSyncAction("napalm_Toggle")
     gadgetHandler:RemoveSyncAction("napalm_Explosion")
   end
-
 end

@@ -13,67 +13,38 @@ function gadget:GetInfo()
 end
 
 
-if (gadgetHandler:IsSyncedCode()) then
-
-local SHOCK_WEAPONS = {
-    --Arm
-    ["armguard_armfixed_gun"] = true,
-    ["armguard_armfixed_gun_high"] = true,
-    ["armthund_armbomb"] = true,
-    ["armcybr_arm_pidr"] = true,
-    ["armsb_seaadvbomb"] = true,
-    ["armshock_shocker"] = true,
-    ["armfboy_arm_fatboy_notalaser"] = true,
-    --Core
-
-    --The Lost Legacy
-    ["tllhtml_tll_gauss2"] = true,
-    ["tlldemon_demonslayer_cannon"] = true,
+if gadgetHandler:IsSyncedCode() then
+  local waves = {}
+  local names = {
+    "armguard_armfixed_gun", "armguard_armfixed_gun_high", "armthund_armbomb",
+    "armcybr_arm_pidr", "armsb_seaadvbomb", "armshock_shocker",
+    "armfboy_arm_fatboy_notalaser", "tllhtml_tll_gauss2", "tlldemon_demonslayer_cannon",
   }
 
-  local hasShockwave = {} -- other gadgets can do Script.SetWatchWeapon and it is a global setting
-
-  --// find weapons which cause a shockwave
-  for i=1,#WeaponDefs do
-    local wd = WeaponDefs[i]
-    local customParams = wd.customParams or {}
-    if (SHOCK_WEAPONS[wd.name]) then
-      local speed = 1
-      local life = 1
-      if customParams.lups_explodespeed then
-	    speed = wd.customParams.lups_explodespeed
-      end
-      if wd.customParams.lups_explodelife then
-	    life = wd.customParams.lups_explodelife
-      end
-      Script.SetWatchWeapon(wd.id,true)
-      hasShockwave[wd.id] = {life = life, speed = speed}
+  for i = 1, #names do
+    local weapon = WeaponDefNames[names[i]]
+    if weapon then
+      local params = weapon.customParams or {}
+      waves[weapon.id] = {
+        growth = (weapon.damageAreaOfEffect * 1.1) / 20 * (tonumber(params.lups_explodespeed) or 1),
+        life = 23 * (tonumber(params.lups_explodelife) or 1),
+      }
+      Script.SetWatchExplosion(weapon.id, true)
     end
   end
 
-  function gadget:Explosion(weaponID, px, py, pz, ownerID)
-    local wd = WeaponDefs[weaponID]
-    --if (wd.description=="PlasmaImplosionDumpRocket") then --// Liche
-    --  SendToUnsynced("lups_shockwave", px, py, pz, 6.4, 30, 0.13, true)
-    --  return true
-    --else
-	local shockwave = hasShockwave[weaponID]
-	if shockwave then
-
-    --local growth = wd.explosionSpeed
-    --local life = wd.damageAreaOfEffect / wd.explosionSpeed
-    local growth = (wd.damageAreaOfEffect*1.1)/20*shockwave.speed
-    local life = 23*shockwave.life
-    SendToUnsynced("lups_shockwave", px, py, pz, growth, life)
-	end
+  function gadget:Explosion(weaponID, x, y, z)
+    local wave = waves[weaponID]
+    if wave then
+      SendToUnsynced("lups_shockwave", x, y, z, wave.growth, wave.life)
+    end
     return false
   end
-
 else
-
-  local function SpawnShockwave(_,px,py,pz, growth, life, strength)
-    local Lups = GG['Lups']
-    Lups.AddParticles('ShockWave',{pos={px,py,pz}, growth=growth, life=life, priority=2})
+  local function SpawnShockwave(_, x, y, z, growth, life)
+    local lups = GG.Lups
+    if not lups or not lups.DistortionsEnabled() then return end
+    lups.AddParticles("ShockWave", {pos = {x, y, z}, growth = growth, life = life, priority = 4})
   end
 
   function gadget:Initialize()
@@ -81,7 +52,6 @@ else
   end
 
   function gadget:Shutdown()
-    gadgetHandler.RemoveSyncAction("lups_shockwave")
+    gadgetHandler:RemoveSyncAction("lups_shockwave")
   end
-
 end

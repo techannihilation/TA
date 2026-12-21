@@ -46,6 +46,10 @@ local function flag(value)
     return value and 1 or 0
 end
 
+local function particleQuality(value)
+    return max(1, math.min(4, value))
+end
+
 local function configure(key, command)
     return function(value)
         if type(value) == "boolean" then value = flag(value) end
@@ -185,8 +189,8 @@ local function collect(handler, wg, custom)
     -- settings available when the optional LuaUI effects manager is off.
     if fields.lups or wg.Lups then
         slider("nanobeamamount", "New build beams per frame", get("NanoBeamAmount", 6), 1, 10, 1, configure("NanoBeamAmount"))
-        selectOne("lupseffectlevel", "Particle quality", get("LupsPriority", 3),
-            {{1,"Basic"}, {2,"Low"}, {3,"Standard"}, {4,"High"}, {5,"Ultra"}}, configure("LupsPriority"))
+        selectOne("lupseffectlevel", "Particle quality", particleQuality(get("LupsPriority", 3)),
+            {{1,"Basic"}, {2,"Low"}, {3,"Standard"}, {4,"High"}}, configure("LupsPriority"))
         selectOne("lupsnanoeffect", "Build effect", get("LupsNanoEffect", 1),
             {{1,"Laser"}, {2,"Particles"}, {3,"None"}}, configure("LupsNanoEffect"))
         add("lupsdynamic", "Adaptive particles", get("DynamicLups", 0) == 1, configure("DynamicLups"))
@@ -366,6 +370,7 @@ local function collect(handler, wg, custom)
         for id, value in pairs(profile) do
             local f = fields[id]
             if f and f.graphics and type(value) == type(f.value) then
+                if id == "lupseffectlevel" then value = particleQuality(value) end
                 if f.min then value = math.max(f.min, math.min(f.max, value)) end
                 if not f.choices or indexOf(f.choices, value) then values[id] = value end
             end

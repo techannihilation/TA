@@ -207,19 +207,19 @@ cafus = {
 
   ---- OTHER ----------------------------
  cjuno = {
-    {class='ShieldSphere',options=junoShieldSphere, priority=1},
+    {class='ShieldSphere',options=junoShieldSphere},
     {class='GroundFlash',options=groundFlashJuno},
   },
  ajuno = {
-    {class='ShieldSphere',options=junoShieldSphere, priority=1},
+    {class='ShieldSphere',options=junoShieldSphere},
     {class='GroundFlash',options=groundFlashJuno},
   },
  tlljuno = {
-    {class='ShieldSphere',options=tlljunoShieldSphere, priority=1},
+    {class='ShieldSphere',options=tlljunoShieldSphere},
     {class='GroundFlash',options=groundFlashJuno},
   },
  talon_juno = {
-    {class='ShieldSphere',options=tlljunoShieldSphere, priority=1},
+    {class='ShieldSphere',options=tlljunoShieldSphere},
     {class='GroundFlash',options=groundFlashJuno},
   },
 
@@ -242,14 +242,14 @@ cafus = {
   gok_wall = {
     {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {1,0,0}, length=225, piece="flare1a", noIconDraw = true, priority=1, onActive=true}},
     {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {1,0,0}, length=250, piece="flare1b", noIconDraw = true, priority=1, onActive=true}},
-    {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {-1,0,0}, ength=225, piece="flare2a", noIconDraw = true, priority=1, onActive=true}},
+    {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {-1,0,0}, length=225, piece="flare2a", noIconDraw = true, priority=1, onActive=true}},
     {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {-1,0,0}, length=250, piece="flare2b", noIconDraw = true, priority=1, onActive=true}},
   },
   gok_wall1 = {
     {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {1,0,0}, length=480, piece="flare1a", noIconDraw = true, priority=1, onActive=true}},
     {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {1,0,0}, length=500, piece="flare1b", noIconDraw = true, priority=1, onActive=true}},
     {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {1,0,0}, length=500, piece="flare1c", noIconDraw = true, priority=1, onActive=true}},
-    {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {-1,0,0}, ength=480, piece="flare2a", noIconDraw = true, priority=1, onActive=true}},
+    {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {-1,0,0}, length=480, piece="flare2a", noIconDraw = true, priority=1, onActive=true}},
     {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {-1,0,0}, length=500, piece="flare2b", noIconDraw = true, priority=1, onActive=true}},
     {class='AirJet',options={color={0.78, 0.08, 0.52}, width=1, emitVector = {-1,0,0}, length=500, piece="flare2c", noIconDraw = true, priority=1, onActive=true}},
   },
@@ -307,21 +307,11 @@ cafus = {
     {class='ThundAirJet',options={color={0.8,0.2,0}, width=10, length=40, emitVector = {0,1,0}, piece="flame5", noIconDraw = true, priority=3, onActive=true}},
     {class='ThundAirJet',options={color={0.8,0.2,0}, width=10, length=40, emitVector = {0,1,0}, piece="flame6", noIconDraw = true, priority=3, onActive=true}},
   },
-  rumad_research_lvl1 = {
-    {class='AirJet',options={color={1,1,1}, width=5, length=50, emitVector = {0,1,0}, piece="rthrust", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={1,1,1}, width=5, length=50, emitVector = {0,1,0}, piece="lthrust", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={1,1,1}, width=5, length=50, emitVector = {0,1,0}, piece="fthrust", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={1,1,1}, width=5, length=50, emitVector = {0,1,0}, piece="bthrust", noIconDraw = true, priority=3, onActive=true}},
-  },
   rumad_thirdeye = {
     {class='AirJet',options={color={1,1,1}, width=5, length=50, emitVector = {0,1,0}, piece="rthrust", noIconDraw = true, priority=3, onActive=true}},
     {class='AirJet',options={color={1,1,1}, width=5, length=50, emitVector = {0,1,0}, piece="lthrust", noIconDraw = true, priority=3, onActive=true}},
     {class='AirJet',options={color={1,1,1}, width=5, length=50, emitVector = {0,1,0}, piece="fthrust", noIconDraw = true, priority=3, onActive=true}},
     {class='AirJet',options={color={1,1,1}, width=5, length=50, emitVector = {0,1,0}, piece="bthrust", noIconDraw = true, priority=3, onActive=true}},
-  },
-  rumad_ap = {
-    {class='AirJet',options={color={1,1,1}, width=2.5, length=25, emitVector = {0,1,0}, piece="rthrust", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={1,1,1}, width=2.5, length=25, emitVector = {0,1,0}, piece="lthrust", noIconDraw = true, priority=3, onActive=true}},
   },
   rumad_ca = {
     {class='AirJet',options={color={1,1,1}, width=2.5, length=25, emitVector = {0,1,0}, piece="thrust1", noIconDraw = true, priority=3, onActive=true}},
@@ -361,10 +351,10 @@ cafus = {
     {class='AirJet',options={color={1,1,1}, width=3, length=35, emitVector = {0,1,0}, piece="thrust4b", noIconDraw = true, priority=3, onActive=true}},
   },
   rumad_overlord = {
-    {class='AirJet',options={color={1,1,1}, width=2, length=15, emitVector = {0,0,1}, piece="thrust11", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={1,1,1}, width=2, length=15, emitVector = {0,0,1}, piece="thrust12", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={1,1,1}, width=2, length=15, emitVector = {0,0,1}, piece="thrust21", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={1,1,1}, width=2, length=15, emitVector = {0,0,1}, piece="thrust22", noIconDraw = true, priority=3, onActive=true}},
+    {class='AirJet',options={color={1,1,1}, width=2, length=15, piece="thrust1", noIconDraw = true, priority=3, onActive=true}},
+    {class='AirJet',options={color={1,1,1}, width=2, length=15, piece="thrust2", noIconDraw = true, priority=3, onActive=true}},
+    {class='AirJet',options={color={1,1,1}, width=2, length=15, piece="thrust3", noIconDraw = true, priority=3, onActive=true}},
+    {class='AirJet',options={color={1,1,1}, width=2, length=15, piece="thrust4", noIconDraw = true, priority=3, onActive=true}},
   },
   corseahook = {
     {class='ThundAirJet',options={color={0.3,0.2,0}, width=6, length=20, emitVector = {0,1,0}, piece="thrust1", noIconDraw = true, priority=3, onActive=true}},
@@ -400,11 +390,6 @@ talon_medic = {
 talon_aca = {
     {class='AirJet',options={color={0.2,0.9,1}, width=4, length=17, piece="emit1", noIconDraw = true, priority=3, onActive=true}},
 	{class='AirJet',options={color={0.2,0.9,1}, width=4, length=17, piece="emit2", noIconDraw = true, priority=3, onActive=true}},
-  },
-talon_eca = {
-    {class='AirJet',options={color={0.3,0.1,0}, width=3, length=20, piece="emit1", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={0.2,0.9,1}, width=4, length=17, piece="emit2", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={0.2,0.9,1}, width=4, length=17, piece="emit3", noIconDraw = true, priority=3, onActive=true}},
   },
 talon_wyvern = {
     {class='AirJet',options={color={0.3,0.1,0}, width=3.25, length=25, piece="emit", noIconDraw = true, priority=3, onActive=true}},
@@ -442,13 +427,13 @@ talon_handgod = {
 	{class='AirJet',options={color={0.2,0.9,1}, width=3, length=30, piece="emit5", noIconDraw = true, priority=3, onActive=true}},
     {class='AirJet',options={color={0.2,0.9,1}, width=3, length=30, piece="emit6", noIconDraw = true, priority=3, onActive=true}},
   },
-  armor = {
+  armmuat = {
     {class='ThundAirJet',options={color={0.1,0.4,0.6}, width=7, length=35, emitVector = {0,1,0}, piece="jet1", noIconDraw = true, priority=3, onActive=true}},
     {class='ThundAirJet',options={color={0.1,0.4,0.6}, width=7, length=35, emitVector = {0,1,0}, piece="jet2", noIconDraw = true, priority=3, onActive=true}},
     {class='ThundAirJet',options={color={0.1,0.4,0.6}, width=7, length=35, emitVector = {0,1,0}, piece="jet3", noIconDraw = true, priority=3, onActive=true}},
     {class='ThundAirJet',options={color={0.1,0.4,0.6}, width=7, length=35, emitVector = {0,1,0}, piece="jet4", noIconDraw = true, priority=3, onActive=true}},
   },
-  corbtrans = {
+  tllbtrans = {
     {class='ThundAirJet',options={color={0.9,0.3,0}, width=7, length=35, emitVector = {0,1,0}, piece="flthrust", noIconDraw = true, priority=3, onActive=true}},
     {class='ThundAirJet',options={color={0.9,0.3,0}, width=7, length=35, emitVector = {0,1,0}, piece="frthrust", noIconDraw = true, priority=3, onActive=true}},
     {class='ThundAirJet',options={color={0.9,0.3,0}, width=7, length=35, emitVector = {0,1,0}, piece="blthrust", noIconDraw = true, priority=3, onActive=true}},
@@ -459,9 +444,6 @@ talon_handgod = {
     {class='ThundAirJet',options={color={0.3,0.2,0}, width=7, length=20, emitVector = {0,1,0}, piece="thrust2", noIconDraw = true, priority=3, onActive=true}},
     {class='ThundAirJet',options={color={0.3,0.2,0}, width=7, length=20, emitVector = {0,1,0}, piece="thrust3", noIconDraw = true, priority=3, onActive=true}},
     {class='ThundAirJet',options={color={0.3,0.2,0}, width=7, length=20, emitVector = {0,1,0}, piece="thrust4", noIconDraw = true, priority=3, onActive=true}},
-  },
-  corfalc = {
-    {class='AirJet',options={color={0.6,0.1,0}, width=5.7, length=45, piece="thrust", noIconDraw = true, priority=3, onActive=true}},
   },
   tllrobber = {
     {class='ThundAirJet',options={color={0.3,0.2,0}, width=7, length=25, emitVector = {0,1,0}, piece="jet1", noIconDraw = true, priority=3, onActive=true}},
@@ -478,16 +460,8 @@ talon_handgod = {
   armfig = {
     {class='AirJet',options={color={0.3,0.2,0}, width=6, length=45, piece="rearthrust", noIconDraw = true, priority=3, onActive=true}},
   },
-  armseap = {
-    {class='AirJet',options={color={0.3,0.2,0}, width=6, length=45, piece="thrust", noIconDraw = true, priority=3, onActive=true}},
-  },
   armhawk = {
     {class='AirJet',options={color={0.3,0.1,0}, width=6, length=75, piece="rearthrust", noIconDraw = true, priority=3, onActive=true}},
-  },
-  corshrike = {
-    {class='AirJet',options={color={0.3,0.1,0}, width=4, length=75, piece="lthrust", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={0.3,0.1,0}, width=4, length=75, piece="rthrust", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={0.3,0.1,0}, width=4, length=75, piece="cthrust", noIconDraw = true, priority=3, onActive=true}},
   },
   corfink = {
     {class='AirJet',options={color={0.3,0.1,0}, width=3, length=35, piece="thrustb", noIconDraw = true, priority=3, onActive=true}},
@@ -501,10 +475,6 @@ talon_handgod = {
   corveng = {
     {class='AirJet',options={color={0.3,0.1,0}, width=3, length=42, piece="thrusta1", noIconDraw = true, priority=3, onActive=true}},
     {class='AirJet',options={color={0.3,0.1,0}, width=3, length=42, piece="thrusta2", noIconDraw = true, priority=3, onActive=true}},
-  },
-  corseap = {
-    {class='AirJet',options={color={0.3,0.1,0}, width=3, length=42, piece="thrust1", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={0.3,0.1,0}, width=3, length=42, piece="thrust2", noIconDraw = true, priority=3, onActive=true}},
   },
   corshad = {
     {class='AirJet',options={color={0.6,0.1,0}, width=4, length=52, piece="thrusta1", noIconDraw = true, priority=3, onActive=true}},
@@ -537,9 +507,6 @@ talon_handgod = {
     {class='AirJet',options={color={0.8,0.45,0}, width=4, length=50, piece="thrust", noIconDraw = true, priority=3, onActive=true}},
   },
   armawac = {
-    {class='AirJet',options={color={0.1,0.4,0.6}, width=3.5, length=50, piece="thrust", noIconDraw = true, priority=3, onActive=true}},
-  },
-  armsehak = {
     {class='AirJet',options={color={0.1,0.4,0.6}, width=3.5, length=50, piece="thrust", noIconDraw = true, priority=3, onActive=true}},
   },
   armcybr = {
@@ -579,45 +546,20 @@ talon_handgod = {
      {class='AirJet',options={color={0.6,0.1,0}, width=3.7, length=50, piece="thrust3", noIconDraw = true, priority=3, onActive=true}},
   },
   corblackdawn = {
-    {class='AirJet',options={color={0.1,0.4,0.6}, width=3.7, length=30, piece="thrust1", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={0.1,0.4,0.6}, width=3.7, length=30, piece="thrust2", noIconDraw = true, priority=3, onActive=true}},
+    -- The paired delay markers sit at the two exhausts. Only one thrust marker exists.
+    {class='AirJet',options={color={0.1,0.4,0.6}, width=3.7, length=30, piece="delay1", noIconDraw = true, priority=3, onActive=true}},
+    {class='AirJet',options={color={0.1,0.4,0.6}, width=3.7, length=30, piece="delay2", noIconDraw = true, priority=3, onActive=true}},
   },
 
 -- Construction Aircraft
-abuilderlvl3 = {
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=4.7, length=25, emitVector = {0,1,0}, piece="thrust11", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=4.7, length=20, emitVector = {0,1,0}, piece="thrust12", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=4.7, length=20, emitVector = {0,1,0}, piece="thrust21", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=4.7, length=20, emitVector = {0,1,0}, piece="thrust22", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=4.7, length=20, emitVector = {0,1,0}, piece="thrust3", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=4.7, length=20, emitVector = {0,1,0}, piece="thrust4", noIconDraw = true, priority=3, onActive=true}},
-},
-abuilderlvl4 = {
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=6.5, length=25, emitVector = {0,1,0}, piece="thrust11", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=6.5, length=25, emitVector = {0,1,0}, piece="thrust12", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=6.5, length=25, emitVector = {0,1,0}, piece="thrust21", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=6.5, length=25, emitVector = {0,1,0}, piece="thrust22", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=6.5, length=25, emitVector = {0,1,0}, piece="thrust3", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={1.0,0.2,0.3}, width=6.5, length=25, emitVector = {0,1,0}, piece="thrust4", noIconDraw = true, priority=3, onActive=true}},
-},
 abuilderlvl5 = {
 	{class='AirJet',options={color={1,1,1}, width=12, length=15, piece="thrust", noIconDraw = true, priority=3, onActive=true}},
 	{class='AirJet',options={color={1,1,1}, width=12, length=15, piece="thrust1", noIconDraw = true, priority=3, onActive=true}},
 	{class='AirJet',options={color={1,1,1}, width=12, length=15, piece="thrust2", noIconDraw = true, priority=3, onActive=true}},
 },
 cbuilderlvl1 = {
-	{class='AirJet',options={color={0.8,0.1,0.1}, width=3, length=12, piece="engineExR", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={0.8,0.1,0.1}, width=3, length=12, piece="engineExL", noIconDraw = true, priority=3, onActive=true}},
-},
-cbuilderlvl3 = {
-	{class='AirJet',options={color={0.8,0.1,0.1}, width=4, length=14, piece="engine1", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={0.8,0.1,0.1}, width=4, length=14, piece="engine2", noIconDraw = true, priority=3, onActive=true}},
-},
-cbuilderlvl4 = {
-	{class='AirJet',options={color={0.8,0.1,0.1}, width=4, length=14, piece="engine1", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={0.8,0.1,0.1}, width=4, length=14, piece="engine2", noIconDraw = true, priority=3, onActive=true}},
-{class='AirJet',options={color={0.8,0.1,0.1}, width=4, length=14, piece="engine3", noIconDraw = true, priority=3, onActive=true}},
-	{class='AirJet',options={color={0.8,0.1,0.1}, width=4, length=14, piece="engine4", noIconDraw = true, priority=3, onActive=true}},
+	{class='AirJet',options={color={0.8,0.1,0.1}, width=3, length=12, piece="engineexr", noIconDraw = true, priority=3, onActive=true}},
+	{class='AirJet',options={color={0.8,0.1,0.1}, width=3, length=12, piece="engineexl", noIconDraw = true, priority=3, onActive=true}},
 },
 coreca = {
 	{class='AirJet',options={color={0.8,0.1,0.1}, width=4, length=14, piece="engine1", noIconDraw = true, priority=3, onActive=true}},
@@ -625,9 +567,9 @@ coreca = {
 {class='AirJet',options={color={0.8,0.1,0.1}, width=4, length=14, piece="engine3", noIconDraw = true, priority=3, onActive=true}},
 	{class='AirJet',options={color={0.8,0.1,0.1}, width=4, length=14, piece="engine4", noIconDraw = true, priority=3, onActive=true}},
 },
- cbuilderlvl5 = {
- 	{class='AirJet',options={color={0.8,0.1,0.1}, width=12, length=15, piece="thruster1", noIconDraw = true, priority=3, onActive=true}},
- 	{class='AirJet',options={color={0.8,0.1,0.1}, width=12, length=15, piece="thruster.55552", noIconDraw = true, priority=3, onActive=true}},
+cbuilderlvl5 = {
+	{class='AirJet',options={color={0.8,0.1,0.1}, width=12, length=15, piece="thruster1", noIconDraw = true, priority=3, onActive=true}},
+	{class='AirJet',options={color={0.8,0.1,0.1}, width=12, length=15, piece="thruster2", noIconDraw = true, priority=3, onActive=true}},
 },
  tllbuilderlvl3 = {
  	{class='AirJet',options={color={1,1,1}, width=10, length=35, piece="thruster", noIconDraw = true, priority=3, onActive=true}},
@@ -673,10 +615,6 @@ coreca = {
  },
  coreclipse = {
     {class='AirJet',options={color={0.6,0.1,0}, width=5.7, length=45, piece="thrust", noIconDraw = true, priority=3, onActive=true}},
- },
- armjade = {
-    {class='Ribbon', options={width=1, size=8, piece="ribbon1", priority=3, noIconDraw = true}},
-    {class='Ribbon', options={width=1, size=8, piece="ribbon2", priority=3, noIconDraw = true}},
  },
  corbladew = {
     {class='Ribbon', options={width=1, size=8, piece="lribbon", priority=4, noIconDraw = true}},
@@ -741,10 +679,6 @@ coreca = {
     {class='AirJet',options={color={0,0,1}, width=3, length=34, piece="rrthrust", noIconDraw = true, priority=3, onActive=true}},
     {class='AirJet',options={color={0,0,1}, width=3, length=34, piece="lthrust", noIconDraw = true, priority=3, onActive=true}},
     {class='AirJet',options={color={0,0,1}, width=3, length=34, piece="llthrust", noIconDraw = true, priority=3, onActive=true}},
- },
- tllvaliant = {
-    {class='AirJet',options={color={0.6,0.1,0}, width=17, length=30, piece="rthrust", noIconDraw = true, priority=3, onActive=true}},
-    {class='AirJet',options={color={0.6,0.1,0}, width=17, length=30, piece="lthrust", noIconDraw = true, priority=3, onActive=true}},
  },
  arm_broadside = {
     {class='AirJet',options={color={1,1,1}, width=30, length=35, piece="rthrust", noIconDraw = true, priority=3, onActive=true}},
