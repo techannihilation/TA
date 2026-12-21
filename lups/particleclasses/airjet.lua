@@ -6,7 +6,7 @@ local AirJet = {}
 AirJet.__index = AirJet
 
 local jetShader,jitShader
-local tex --//screencopy
+local geometry = {}
 local timerUniform, timer2Uniform
 
 local lastTexture1,lastTexture2
@@ -59,16 +59,8 @@ AirJet.Default = {
 
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
-local spGetUnitViewPosition = Spring.GetUnitViewPosition
-local spGetPositionLosState = Spring.GetPositionLosState
-local spGetUnitLosState     = Spring.GetUnitLosState
-local spIsSphereInView      = Spring.IsSphereInView
-local spGetUnitRadius       = Spring.GetUnitRadius
-
-local IsPosInLos    = Spring.IsPosInLos
-local IsPosInAirLos = Spring.IsPosInAirLos
-local IsPosInRadar  = Spring.IsPosInRadar
-
+local spIsUnitVisible = Spring.IsUnitVisible
+local spGetUnitRadius = Spring.GetUnitRadius
 local spGetGameSeconds = Spring.GetGameSeconds
 local glUseShader = gl.UseShader
 local glUniform   = gl.Uniform
@@ -291,6 +283,7 @@ function AirJet.Initialize()
 end
 
 function AirJet:Finalize()
+  for _, shared in pairs(geometry) do gl.DeleteList(shared.list) end
   if (gl.DeleteShader) then
     gl.DeleteShader(jetShader)
     gl.DeleteShader(jitShader)
@@ -324,66 +317,45 @@ local function BeginEndDrawList(self)
 end
 
 
-function AirJet:CreateParticle()
-  self.dList = glCreateList(glBeginEnd,GL_QUADS,
-                            BeginEndDrawList,self)
-
-  --// used for visibility check
-  self.radius = self.length*self.jitterLengthScale
-
-  self.dieGameFrame  = thisGameFrame + self.life
-end
-
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
-
-local MergeTable   = MergeTable
-local setmetatable = setmetatable
-
-function AirJet.Create(Options)
-  local newObject = MergeTable(Options, AirJet.Default)
-  setmetatable(newObject,AirJet)  -- make handle lookup
-  newObject:CreateParticle()
-  return newObject
+-- All units using the same emitter definition share one immutable quad.
+-- The animated piece matrix is still supplied separately for every draw.
+function AirJet.Create(options)
+  local jet = setmetatable(MergeTable(options, AirJet.Default), AirJet)
+  local shared = geometry[options]
+  if not shared then
+    shared = {list = glCreateList(glBeginEnd, GL_QUADS, BeginEndDrawList, jet), users = 0}
+    geometry[options] = shared
+  end
+  shared.users = shared.users + 1
+  jet.definition = options
+  jet.dList = shared.list
+  jet.radius = jet.length + (spGetUnitRadius(jet.unit) or 30)
+  jet.dieGameFrame = thisGameFrame + jet.life
+  return jet
 end
 
 function AirJet:Destroy()
-  --gl.DeleteTexture(self.texture1)
-  --gl.DeleteTexture(self.texture2)
-  glDeleteList(self.dList)
+  local shared = geometry[self.definition]
+  shared.users = shared.users - 1
+  if shared.users == 0 then
+    glDeleteList(shared.list)
+    geometry[self.definition] = nil
+  end
 end
 
 function AirJet:Visible()
-  local radius = self.length
-  local posX,posY,posZ = self.pos[1],self.pos[2],self.pos[3]
-  local losState
-  if (self.unit and not self.worldspace) then
-    losState = GetUnitLosState(self.unit)
-    local ux,uy,uz = spGetUnitViewPosition(self.unit)
-    if ux then
-      radius = radius + (spGetUnitRadius(self.unit) or 30)
-      if self.noIconDraw then
-        if not Spring.IsUnitVisible(self.unit, radius, self.noIconDraw) then
-          return false
-        end
-      end
-      posX,posY,posZ = posX+ux,posY+uy,posZ+uz  
-    end
+  -- Every jet on the unit uses a sphere with the same center. A larger
+  -- sphere cannot be hidden if a smaller one already passed this frame.
+  if not self.noIconDraw then return spIsUnitVisible(self.unit, self.radius) end
+  local group, radius = self.fxTable, self.radius
+  if radius >= group.visibleRadius then return true end
+  if radius <= group.hiddenRadius then return false end
+  if spIsUnitVisible(self.unit, radius, true) then
+    group.visibleRadius = radius
+    return true
   end
-  if (losState==nil) then
-    if (self.radar) then
-      losState = IsPosInRadar(posX,posY,posZ)
-    end
-    if ((not losState) and self.airLos) then
-      losState = IsPosInAirLos(posX,posY,posZ)
-    end
-    if ((not losState) and self.los) then
-      losState = IsPosInLos(posX,posY,posZ)
-    end
-  end
-  return (losState)and(spIsSphereInView(posX,posY,posZ,radius))
+  group.hiddenRadius = radius
+  return false
 end
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
 
 return AirJet

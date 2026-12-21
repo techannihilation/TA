@@ -13,27 +13,8 @@ function gadget:GetInfo()
 end
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
-local weapons = include("LuaRules/Configs/lups_projectile_fxs.lua")	--{}
---[[
-for i=1,#WeaponDefs do
-	local wd = WeaponDefs[i]
-	if wd.customParams and wd.customParams.projectilelups then
-		local data
-		local func, err = loadstring("return" .. (ud.customParams.projectilelups or ""))
-		if func then
-			data = func()
-		elseif err then
-			Spring.Log(gadget:GetInfo().name, LOG.WARNING, "malformed projectile Lups definition for weapon " .. wd.name .. "\n" .. err  )
-		end
-		if data then
-			Script.SetWatchWeapon(i, true)
-			weapons[i] = data
-		end
-	end
-end
-]]
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
+local weapons = include("LuaRules/Configs/lups_projectile_fxs.lua")
+
 if (gadgetHandler:IsSyncedCode()) then
 
 --------------------------------------------------------------------------------
@@ -57,14 +38,13 @@ end
 
 function gadget:Initialize()
 	for weaponID in pairs(weapons) do
-		Spring.Echo("Lups Projectile for WeaponID: ", weaponID)
-		Script.SetWatchWeapon(weaponID, true)
+		Script.SetWatchProjectile(weaponID, true)
 	end
 end
 
 function gadget:Shutdown()
 	for weaponID in pairs(weapons) do
-		Script.SetWatchWeapon(weaponID, false)
+		Script.SetWatchProjectile(weaponID, false)
 	end
 end
 
@@ -75,59 +55,44 @@ else
 -- unsynced
 --------------------------------------------------------------------------------
 
-local Lups
-local LupsAddParticles 
-local SYNCED = SYNCED
-
 local projectiles = {}
 
-function CopyTable(tableToCopy, deep)
-	local copy = {}
-	for key, value in pairs(tableToCopy) do
-		if (deep and type(value) == "table") then
-			copy[key] = Spring.Utilities.CopyTable(value, true)
-		else
-			copy[key] = value
-		end
-	end
-	return copy
-end
-
 local function AddProjectile(_, proID, proOwnerID, weaponID)
-  if (not Lups) then Lups = GG['Lups']; LupsAddParticles = Lups.AddParticles end
-  projectiles[proID] = {}
+  local lups = GG.Lups
+  if not lups then return end
   local def = weapons[weaponID]
-  for i=1,#def do
-    local fxTable = projectiles[proID]
+  local ids
+  for i = 1, #def do
     local fx = def[i]
-    local options = CopyTable(fx.options)
-    --options.unit = proOwnerID
-    options.projectile = proID
-    options.weapon = weaponID
-    --options.worldspace = true
-    local fxID = LupsAddParticles(fx.class, options)
-    if fxID ~= -1 then
-      fxTable[#fxTable+1] = fxID
+    if lups.IsEffectEnabled(fx.class, fx.options) then
+      local options = {projectile = proID, weapon = weaponID}
+      for key, value in pairs(fx.options) do options[key] = value end
+      local id = lups.AddParticles(fx.class, options)
+      if id ~= -1 then
+        ids = ids or {}
+        ids[#ids+1] = id
+      end
     end
   end
+  projectiles[proID] = ids
 end
 
 local function RemoveProjectile(_, proID)
-  if projectiles[proID] then
-    for i=1,#projectiles[proID] do
-      local fxID = projectiles[proID][i]
-      local fx = Lups.GetParticles(fxID)
+  local ids = projectiles[proID]
+  projectiles[proID] = nil
+  local lups = GG.Lups
+  if not ids or not lups then return end
+  for i = 1, #ids do
+    local fx = lups.GetParticles(ids[i])
+    if fx then
       if fx.persistAfterDeath then
-	fx.isvalid = nil
+        fx.isvalid = nil
       else
-	Lups.RemoveParticles(fxID)
+        lups.RemoveParticles(ids[i])
       end
     end
-    projectiles[proID] = nil
   end
 end
-
-
 
 function gadget:Initialize()
   gadgetHandler:AddSyncAction("lupsProjectiles_AddProjectile", AddProjectile)

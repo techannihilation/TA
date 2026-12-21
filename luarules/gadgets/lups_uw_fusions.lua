@@ -21,9 +21,6 @@ else
 -------------------------------------------------------------------------------------
 -- -> UNSYNCED
 -------------------------------------------------------------------------------------
-  GG.LUPS = GG.LUPS or {}
-
-  local update = 4.0
   local fusions = {}
   local UWFusions = {
   [UnitDefNames["armuwfus"].id] = {size = 60, offsetx = 0, offsety = 40, offsetz = 0},
@@ -78,34 +75,18 @@ else
     end
   end
 
-local timeCounter = math.huge -- force the first update
-
-
-function gadget:Update(deltaTime)
-  if (Spring.GetGameFrame()<1) then return end
-  if (timeCounter < update) then
-    timeCounter = timeCounter + deltaTime
-    return
-  end    
-  if tonumber(Spring.GetConfigInt("Water",1) or 1) > 2 then
-    canDraw = false
-  else
-   	canDraw = true
-  end
-end
-
   function gadget:GameFrame(frame)
-    if (frame%30==0) and canDraw then 
-      for unitID, thing in pairs(fusions) do
-        local myTeamID = Spring.GetMyTeamID()
+    if frame % 30 == 0 and next(fusions) and GG.Lups and GG.Lups.DistortionsEnabled()
+        and Spring.GetConfigInt("Water", 1) <= 2 then
+      local myTeamID = Spring.GetMyTeamID()
+      for unitID, def in pairs(fusions) do
         if not Spring.IsUnitIcon(unitID) and (CallAsTeam(myTeamID, Spring.IsUnitInView, unitID)) then
           local posx, posy, posz  = Spring.GetUnitPosition(unitID,true)
-          distortFX.size = fusions[unitID].size
-          posx = posx - fusions[unitID].offsetx
-          posy = posy - fusions[unitID].offsety
-          posz = posz - fusions[unitID].offsetz
-          distortFX.pos = {posx, posy, posz}
-          GG.Lups.AddParticles('JitterParticles2', distortFX)
+          if posx then
+            distortFX.size = def.size
+            distortFX.pos = {posx - def.offsetx, posy - def.offsety, posz - def.offsetz}
+            GG.Lups.AddParticles("JitterParticles2", distortFX)
+          end
         end
       end
     end

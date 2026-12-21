@@ -47,6 +47,10 @@ if (gadgetHandler:IsSyncedCode()) then
   GG.LUPS = GG.LUPS or {}
   GG.LUPS.FlameShot = FlameShot
 
+  function gadget:UnitDestroyed(unitID)
+    lastLupsSpawn[unitID] = nil
+  end
+
   function gadget:GameFrame(n)
     thisGameFrame = n
   end
@@ -74,59 +78,52 @@ else
   local particleCnt  = 1
   local particleList = {}
 
-  local lastShoot = {}
-
-  function FlameShot(_,unitID, unitDefID, weapon)
-    if Spring.IsUnitIcon(unitID) then return end
-
-    -- why is this even needed? we limited frequency of fire FX back in synced
-    --[[
-    local n = Spring.GetGameFrame()
-    lastShoot[unitID] = lastShoot[unitID] or {}
-    if ((lastShoot[unitID][weapon] or 0) > (n-MIN_EFFECT_INTERVAL) ) then
-      return
-    end
-    lastShoot[unitID][weapon] = n
-    ]]--
+  local function FlameShot(_, unitID, unitDefID, weapon)
+    local lups = GG.Lups
+    if not lups or lups.GetQuality() < 2 or Spring.IsUnitIcon(unitID) then return end
 
     local posx,posy,posz, dirx,diry,dirz = Spring.GetUnitWeaponVectors(unitID,weapon)
+    if not posx then return end
     local wd  = WeaponDefs[UnitDefs[unitDefID].weapons[weapon].weaponDef]
     local weaponRange = wd.range * wd.duration
     local weaponVelocity = wd.projectilespeed * 30
 
     local speedx,speedy,speedz = Spring.GetUnitVelocity(unitID)
+    if not speedx then return end
     local partpos = "x*delay,y*delay,z*delay|x="..speedx..",y="..speedy..",z="..speedz
 
 	local altFlameTexture = wd.customParams.altflametex	-- FIXME: more elegant solution when this is actually implemented (as in, one that doesn't rely on different unitdef)
 
-    particleList[particleCnt] = {
-      class        = 'JitterParticles2',
-      colormap     = { {1,1,1,1},{1,1,1,1} },
-      count        = 3,
-      life         = weaponRange / 5,
-      delaySpread  = 25,
-      force        = {0,1.5,0},
-      --forceExp     = 0.2,
+    if lups.DistortionsEnabled() then
+      particleList[particleCnt] = {
+        class        = 'JitterParticles2',
+        colormap     = { {1,1,1,1},{1,1,1,1} },
+        count        = 3,
+        life         = weaponRange / 5,
+        delaySpread  = 25,
+        force        = {0,1.5,0},
+        --forceExp     = 0.2,
 
-      partpos      = partpos,
-      pos          = {posx,posy,posz},
-      priority     = 2,
+        partpos      = partpos,
+        pos          = {posx,posy,posz},
+        priority     = 2,
 
-      emitVector   = {dirx,diry,dirz},
-      emitRotSpread= 10,
+        emitVector   = {dirx,diry,dirz},
+        emitRotSpread= 10,
 
-      speed        = weaponVelocity / 50,
-      speedSpread  = 0,
-      speedExp     = 1.5,
+        speed        = weaponVelocity / 50,
+        speedSpread  = 0,
+        speedExp     = 1.5,
 
-      size         = 15,
-      sizeGrowth   = 5.0,
+        size         = 15,
+        sizeGrowth   = 5.0,
 
-      scale        = 1.5,
-      strength     = 1.0,
-      heat         = 2,
-    }
-    particleCnt = particleCnt + 1
+        scale        = 1.5,
+        strength     = 1.0,
+        heat         = 2,
+      }
+      particleCnt = particleCnt + 1
+    end
 
     particleList[particleCnt] = {
       class        = 'SimpleParticles2',
@@ -167,6 +164,7 @@ else
     }
     particleCnt = particleCnt + 1
 
+    if lups.GetQuality() < 3 then return end
     particleList[particleCnt] = {
       class        = 'SimpleParticles2',
       colormap     = { {1, 1, 1, 0.01}, {0, 0, 0, 0.01} },
@@ -205,8 +203,7 @@ else
 
   function gadget:GameFrame()
     if (particleCnt>1) then
-      particleList.n = particleCnt
-      GG.Lups.AddParticlesArray(particleList)
+      if GG.Lups then GG.Lups.AddParticlesArray(particleList) end
       particleList = {}
       particleCnt  = 1
     end

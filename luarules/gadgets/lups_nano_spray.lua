@@ -89,7 +89,6 @@ else
 -------------------------------------------------------------------------------------
 
 local Lups  --// Lua Particle System
-local initialized = false --// if LUPS isn't started yet, we try it once a gameframe later
 
 -------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------
@@ -209,18 +208,8 @@ end
 --  �� NanoSpray handling ��
 --
 
-local nanoParticles = {}
-
-local currentNanoEffect = (Spring.GetConfigInt("LupsNanoEffect",1) or 1)
-local maxEngineParticles = Spring.GetConfigInt("MaxNanoParticles", 10000)
-local maxNewNanoEmitters = (Spring.GetConfigInt("NanoBeamAmount", 6) or 6) -- limit for performance reasons
-
-
-local function GetFaction(udid) --todo add faction color nano spray support (needs nano color baked for all faction)
-  --local udef_factions = UnitDefs[udid].factions or {}
-  --return ((#udef_factions~=1) and 'unknown') or udef_factions[1]
-  return "default" -- default
-end
+local currentNanoEffect
+local maxNewNanoEmitters
 
 local NanoFxNone = 3
 local NanoFx = {
@@ -254,33 +243,42 @@ NanoFx.default = NanoFx.particles
 -------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------
 
-local builders = {}
+-- Visit each builder on its original (unitID + frame) % 30 == 0 tick.
+local updateFramerate = 30
+local buildersByFrame = {}
+local builderSlots = {}
 
-local function BuilderFinished(unitID)
-	builders[#builders+1] = unitID
+function gadget:UnitFinished(unitID, unitDefID)
+	if not Lups or currentNanoEffect == NanoFxNone or not builderWorkTime[unitDefID] or builderSlots[unitID] then
+		return
+	end
+	local builders = buildersByFrame[(-unitID) % updateFramerate]
+	builders[#builders + 1] = unitID
+	builderSlots[unitID] = #builders
 end
 
-local function BuilderDestroyed(unitID)
-	for i=1,#builders do
-		if (builders[i] == unitID) then
-			builders[i] = builders[#builders]
-		end
-	end
+function gadget:UnitDestroyed(unitID)
+	local slot = builderSlots[unitID]
+	if not slot then return end
+	local builders = buildersByFrame[(-unitID) % updateFramerate]
+	local last = builders[#builders]
+	builders[slot] = last
+	builderSlots[last] = slot
 	builders[#builders] = nil
+	builderSlots[unitID] = nil
 end
 
 local terraformerNanoPieces = VFS.Include("luarules/configs/terraformerNanoPieces.lua") or {}
 
-local function GetTerraformNanoPieces(unitID)
-	local pieceMap = Spring.GetUnitPieceMap(unitID) or {}
+local function GetTerraformNanoPieces(unitID, unitDefID)
 	local nanoPieces = Spring.GetUnitNanoPieces(unitID)
 	if nanoPieces and #nanoPieces > 0 then
 		return nanoPieces
 	end
 
-	local unitDefID = Spring.GetUnitDefID(unitID)
-	local configuredPieceNames = unitDefID and terraformerNanoPieces[unitDefID]
+	local configuredPieceNames = terraformerNanoPieces[unitDefID]
 	if configuredPieceNames then
+		local pieceMap = Spring.GetUnitPieceMap(unitID) or {}
 		nanoPieces = {}
 		for i = 1, #configuredPieceNames do
 			local pieceName = configuredPieceNames[i]
@@ -302,15 +300,13 @@ local function GetTerraformNanoPieces(unitID)
 	return {}
 end
 
-local function AddTerraformNanoEffect(task, frame, updateFramerate, totalNanoEmitters, myFullview)
+local function AddTerraformNanoEffect(task, frame, totalNanoEmitters, myFullview)
 	if task.state ~= "working" then
 		return totalNanoEmitters
 	end
 
 	local unitID = tonumber(task.unitID)
-	if not unitID
-			or not Spring.ValidUnitID(unitID)
-			or ((unitID + frame) % updateFramerate >= 1) then
+	if not unitID or (unitID + frame) % updateFramerate ~= 0 or not Spring.ValidUnitID(unitID) then
 		return totalNanoEmitters
 	end
 
@@ -332,7 +328,7 @@ local function AddTerraformNanoEffect(task, frame, updateFramerate, totalNanoEmi
 		return totalNanoEmitters
 	end
 
-	local nanoPieces = GetTerraformNanoPieces(unitID)
+	local nanoPieces = GetTerraformNanoPieces(unitID, unitDefID)
 	totalNanoEmitters = totalNanoEmitters + #nanoPieces
 	if totalNanoEmitters > maxNewNanoEmitters then
 		return totalNanoEmitters
@@ -365,51 +361,32 @@ local function AddTerraformNanoEffect(task, frame, updateFramerate, totalNanoEmi
 
 		local nanoSettings = CopyMergeTables(NanoFx.default, nanoParams)
 		ExecuteLuaCode(nanoSettings)
-		if not nanoParticles[unitID] then
-			nanoParticles[unitID] = {}
-		end
-		if Lups then
-			local unitFxs = nanoParticles[unitID]
-			unitFxs[#unitFxs + 1] = Lups.AddParticles(nanoSettings.fxtype, nanoSettings)
-		end
+		Lups.AddParticles(nanoSettings.fxtype, nanoSettings)
 	end
 	return totalNanoEmitters
 end
 
 function gadget:GameFrame(frame)
-	if currentNanoEffect == NanoFxNone then return end
+	if not Lups or currentNanoEffect == NanoFxNone then return end
 
-    local updateFramerate = 30 ---math.min(30, 3 + math.floor(#builders/25)) -- update fast at gamestart and gradually slower
-    local totalNanoEmitters = 0
-    local myTeamID = Spring.GetMyTeamID()
-    local _, myFullview = Spring.GetSpectatingState()
+	local builders = buildersByFrame[frame % updateFramerate]
+	local terraformTasks = SYNCED.terraformPreviewTasks
+	if #builders == 0 and not terraformTasks then return end
 
-    --Spring.Echo(currentNanoEffect,updateFramerate)
-	local terraformTasks = SYNCED.terraformPreviewTasks or {}
-	for _, task in pairs(terraformTasks) do
-		totalNanoEmitters = AddTerraformNanoEffect(
-			task,
-			frame,
-			updateFramerate,
-			totalNanoEmitters,
-			myFullview
-		)
-		if totalNanoEmitters > maxNewNanoEmitters then
-			break
-		end
+	local totalNanoEmitters = 0
+	local _, myFullview = Spring.GetSpectatingState()
+	for _, task in pairs(terraformTasks or {}) do
+		totalNanoEmitters = AddTerraformNanoEffect(task, frame, totalNanoEmitters, myFullview)
+		if totalNanoEmitters >= maxNewNanoEmitters then return end
 	end
 
-	for i=1,#builders do
-        if totalNanoEmitters > maxNewNanoEmitters then
-            break
-        end
+	for i = 1, #builders do
+		if totalNanoEmitters >= maxNewNanoEmitters then break end
 		local unitID = builders[i]
-	if tonumber(unitID) then
-		local UnitDefID = Spring.GetUnitDefID(unitID)
-		local buildpower = builderWorkTime[UnitDefID] or 1
-    	if ((unitID + frame) % updateFramerate < 1) then
-			local strength = ((Spring.GetUnitCurrentBuildPower(unitID)or 1)*buildpower) or 1
-      		--Spring.Echo(strength,Spring.GetUnitCurrentBuildPower(unitID)*builderWorkTime[UnitDefID])
+		local unitDefID = Spring.GetUnitDefID(unitID)
+		local buildpower = builderWorkTime[unitDefID]
+		if buildpower then
+			local strength = (Spring.GetUnitCurrentBuildPower(unitID) or 1) * buildpower
 			if (strength > 0) then
 				local type, target, isFeature = Spring.Utilities.GetUnitNanoTarget(unitID)
 				if (target) then
@@ -446,8 +423,6 @@ function gadget:GameFrame(frame)
 						local cmdTag = GetCmdTag(unitID)
 						local teamID = Spring.GetUnitTeam(unitID)
 						local allyID = Spring.GetUnitAllyTeam(unitID)
-						local unitDefID = Spring.GetUnitDefID(unitID)
-						local faction = GetFaction(unitDefID)
 						local teamColor = {Spring.GetTeamColor(teamID)}
 						local nanoPieces = Spring.GetUnitNanoPieces(unitID) or {}
 
@@ -483,44 +458,29 @@ function gadget:GameFrame(frame)
 								cmdTag       = cmdTag, --//used to end the fx when the command is finished
 							}
 
-                            local nanoSettings = CopyMergeTables(NanoFx.default, nanoParams)
+							local nanoSettings = CopyMergeTables(NanoFx.default, nanoParams)
 							ExecuteLuaCode(nanoSettings)
-
-							local fxType  = nanoSettings.fxtype
-							if (not nanoParticles[unitID]) then nanoParticles[unitID] = {} end
-							local unitFxs = nanoParticles[unitID]
-							if Lups then
-								unitFxs[#unitFxs+1] = Lups.AddParticles(nanoSettings.fxtype,nanoSettings)
-							end
+							Lups.AddParticles(nanoSettings.fxtype, nanoSettings)
 						end
 					end
 				end
 			end
 		end
 	end
-	end --//for
-	--Spring.Echo(frame..'  '..totalNanoEmitters)
 end
 
+local function InitNanoEffects()
+	builderSlots = {}
+	buildersByFrame = {}
+	if currentNanoEffect == NanoFxNone then return end
 
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
-
-
-function init()
-    if currentNanoEffect == NanoFxNone then
-        registeredBuilders = {}
-    return
-    elseif currentNanoEffect == 2 then
-        NanoFx.default = NanoFx.particles
-  else
-        NanoFx.default = NanoFx.lasers
-  end
-
-    for _,unitID in ipairs(Spring.GetAllUnits()) do
-        local unitDefID = Spring.GetUnitDefID(unitID)
-        gadget:UnitFinished(unitID, unitDefID)
-  end
+	NanoFx.default = currentNanoEffect == 2 and NanoFx.particles or NanoFx.lasers
+	for i = 0, updateFramerate - 1 do
+		buildersByFrame[i] = {}
+	end
+	for _, unitID in ipairs(Spring.GetAllUnits()) do
+		gadget:UnitFinished(unitID, Spring.GetUnitDefID(unitID))
+	end
 
   --// init user custom nano fxs
     for _,fx in pairs(Lups.Config or {}) do
@@ -553,51 +513,19 @@ function init()
     end
 
 function gadget:Update()
-	if (spGetGameFrame()<1) then return end
-
-    if initialized then
-        --// enable particle effect?
-        maxNewNanoEmitters = (Spring.GetConfigInt("NanoBeamAmount", 6) or 6) or 3
-        if currentNanoEffect ~= (Spring.GetConfigInt("LupsNanoEffect",1) or 1) then
-            currentNanoEffect = (Spring.GetConfigInt("LupsNanoEffect",1) or 1)
-            init()
-		end
-    return
-    end
-	--gadgetHandler:RemoveCallIn("Update")
-
-	Lups = GG['Lups']
-	if (Lups) then
-    	maxNewNanoEmitters = (Spring.GetConfigInt("NanoBeamAmount", 6) or 6)
-		currentNanoEffect = (Spring.GetConfigInt("LupsNanoEffect",1) or 1)
-		init()
-		initialized=true
+	if spGetGameFrame() < 1 then return end
+	if not GG.Lups then
+		Lups = nil
+		return
 	end
-end
 
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
-
-local registeredBuilders = {}
-
-function gadget:UnitFinished(uid, udid)
-    if currentNanoEffect == NanoFxNone then return end
-	if (UnitDefs[udid].isBuilder) and not registeredBuilders[uid] then
-		BuilderFinished(uid)
-		registeredBuilders[uid] = nil
+	maxNewNanoEmitters = Spring.GetConfigInt("NanoBeamAmount", 6) or 6
+	local effect = Spring.GetConfigInt("LupsNanoEffect", 1) or 1
+	if Lups ~= GG.Lups or currentNanoEffect ~= effect then
+		Lups = GG.Lups
+		currentNanoEffect = effect
+		InitNanoEffects()
 	end
-end
-
-function gadget:UnitDestroyed(uid, udid)
-    if currentNanoEffect == NanoFxNone then return end
-	if (UnitDefs[udid].isBuilder) and registeredBuilders[uid] then
-		BuilderDestroyed(uid)
-		registeredBuilders[uid] = nil
-	end
-end
-
-function gadget:Initialize()
-
 end
 
 -------------------------------------------------------------------------------------
