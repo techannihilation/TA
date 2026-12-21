@@ -375,6 +375,10 @@ function AddParticles(Class,Options,__id)
     local fxTable = CreateSubTables(RenderSequence,{newParticles.layer,particleClass,space})
     newParticles.fxTable = fxTable
     fxTable[#fxTable+1] = newParticles
+    if particleClass.DrawBatch then
+      fxTable.batchState = nil
+      particleClass.batchDirty = true
+    end
 
     return newParticles.id;
   else
@@ -408,6 +412,7 @@ function RemoveParticles(particlesID)
   local fx = particles[particlesID]
   if (fx) then
     local group = fx.fxTable
+    if fx.DrawBatch then group.batchState = nil end
     for i = 1, #group do
       if group[i] == fx then
         pop(group, i)
@@ -535,6 +540,8 @@ local function Draw(extension, layer)
   for class, groups in pairs(classes) do
     local begin = class["Begin"..pass]
     if begin then
+      -- A batch renderer returns only groups that still need individual draws.
+      if class.DrawBatch then groups = class.DrawBatch(groups, extension, layer) end
       local draw = class[pass]
       local started = false
       for unitID, effects in pairs(groups) do
@@ -778,30 +785,39 @@ local function CreateVisibleFxList()
   -- World-space effects can have different owners in the same group.
   for _, layer in pairs(RenderSequence) do
     for class, groups in pairs(layer) do
+      local groupVisibility = class.DrawBatch and class.GroupVisibility
       for unitID, group in pairs(groups) do
-        local visibleGroup = false
+        local visibleGroup
         local blocked = unitID >= 0 and GetUnitDrawStatus(unitID)
-        group.visibleRadius, group.hiddenRadius = math.huge, -1
-        for i = 1, #group do
-          local fx = group[i]
-          local visible = false
-          if not blocked and fx.priority <= quality then
-            if unitID >= 0 then
-              visible = IsUnitFXVisible(fx)
-            elseif (fx.unit or -1) >= 0 then
-              visible = not GetUnitDrawStatus(fx.unit) and IsUnitFXVisible(fx)
-            elseif (fx.projectile or -1) >= 0 then
-              visible = IsProjectileFXVisible(fx)
-            else
-              visible = IsWorldFXVisible(fx)
-              if not visible and fx.Valid and not fx:Valid() then
-                removeCnt = removeCnt + 1
-                removeFX[removeCnt] = fx.id
+        if groupVisibility and unitID >= 0 then
+          visibleGroup = groupVisibility(class, unitID, group, blocked, quality, GetUnitIsActive)
+        else
+          group.visibleRadius, group.hiddenRadius = math.huge, -1
+        end
+        if visibleGroup == nil then
+          visibleGroup = false
+          for i = 1, #group do
+            local fx = group[i]
+            local visible = false
+            if not blocked and fx.priority <= quality then
+              if unitID >= 0 then
+                visible = IsUnitFXVisible(fx)
+              elseif (fx.unit or -1) >= 0 then
+                visible = not GetUnitDrawStatus(fx.unit) and IsUnitFXVisible(fx)
+              elseif (fx.projectile or -1) >= 0 then
+                visible = IsProjectileFXVisible(fx)
+              else
+                visible = IsWorldFXVisible(fx)
+                if not visible and fx.Valid and not fx:Valid() then
+                  removeCnt = removeCnt + 1
+                  removeFX[removeCnt] = fx.id
+                end
               end
             end
+            if groupVisibility and (fx.visible or false) ~= (visible or false) then class.batchDirty = true end
+            fx.visible = visible
+            if visible then visibleGroup = true end
           end
-          fx.visible = visible
-          if visible then visibleGroup = true end
         end
         group.visible = visibleGroup
         if visibleGroup then
