@@ -133,6 +133,47 @@ function AirJet:ReInitialize()
   self.dieGameFrame = self.dieGameFrame + self.life
 end
 
+local colorFragment = [[
+      uniform sampler2D noiseMap;
+      uniform sampler2D mask;
+
+      varying float distortion;
+      varying vec4 texCoords;
+
+      void main(void)
+      {
+          vec2 displacement = texCoords.pq;
+
+          vec2 txCoord = texCoords.st;
+          txCoord.s += (texture2D(noiseMap, displacement * distortion * 20.0).y - 0.5) * 40.0 * distortion;
+          txCoord.t +=  texture2D(noiseMap, displacement).x * (1.0-texCoords.t)        * 15.0 * distortion;
+          float opac = texture2D(mask,txCoord.st).r;
+
+          gl_FragColor.rgb  = opac * gl_Color.rgb; //color
+          gl_FragColor.rgb += pow(opac, 5.0 );     //white flame
+          gl_FragColor.a    = opac*1.5;
+      }
+
+    ]]
+
+local distortionFragment = [[
+      uniform sampler2D noiseMap;
+      uniform sampler2D mask;
+
+      varying float distortion;
+      varying vec4 texCoords;
+
+      void main(void)
+      {
+          float opac    = texture2D(mask,texCoords.st).r;
+          vec2 noiseVec = (texture2D(noiseMap, texCoords.pq).st - 0.5) * distortion * opac;
+          gl_FragColor  = vec4(noiseVec.xy,0.0,gl_FragCoord.z);
+      }
+
+    ]]
+
+local releaseBatch
+
 function AirJet.Initialize()
 
   jetShader = gl.CreateShader({
@@ -173,28 +214,7 @@ function AirJet.Initialize()
         distortion = DISTORTION_STRENGTH;
       }
     ]],
-    fragment = [[
-      uniform sampler2D noiseMap;
-      uniform sampler2D mask;
-
-      varying float distortion;
-      varying vec4 texCoords;
-
-      void main(void)
-      {
-          vec2 displacement = texCoords.pq;
-
-          vec2 txCoord = texCoords.st;
-          txCoord.s += (texture2D(noiseMap, displacement * distortion * 20.0).y - 0.5) * 40.0 * distortion;
-          txCoord.t +=  texture2D(noiseMap, displacement).x * (1.0-texCoords.t)        * 15.0 * distortion;
-          float opac = texture2D(mask,txCoord.st).r;
-
-          gl_FragColor.rgb  = opac * gl_Color.rgb; //color
-          gl_FragColor.rgb += pow(opac, 5.0 );     //white flame
-          gl_FragColor.a    = opac*1.5;
-      }
-
-    ]],
+    fragment = colorFragment,
     uniformInt = {
       noiseMap = 1,
       mask = 2,
@@ -248,21 +268,7 @@ function AirJet.Initialize()
         distortion = DISTORTION_STRENGTH;
       }
     ]],
-    fragment = [[
-      uniform sampler2D noiseMap;
-      uniform sampler2D mask;
-
-      varying float distortion;
-      varying vec4 texCoords;
-
-      void main(void)
-      {
-          float opac    = texture2D(mask,texCoords.st).r;
-          vec2 noiseVec = (texture2D(noiseMap, texCoords.pq).st - 0.5) * distortion * opac;
-          gl_FragColor  = vec4(noiseVec.xy,0.0,gl_FragCoord.z);
-      }
-
-    ]],
+    fragment = distortionFragment,
     uniformInt = {
       noiseMap = 1,
       mask = 2,
@@ -280,9 +286,22 @@ function AirJet.Initialize()
 
   timerUniform  = gl.GetUniformLocation(jetShader, 'timer')
   timer2Uniform = gl.GetUniformLocation(jitShader, 'timer')
+
+  if widget and gl.GetVBO and gl.GetVAO and gl.GetEngineUniformBufferDef and Spring.GetUnitDrawFlag then
+    local build = VFS.Include("lups/headers/airjetbatch.lua")
+    if build then
+      local ok, draw, release = pcall(build, AirJet, geometry, colorFragment, distortionFragment)
+      if ok then
+        AirJet.DrawBatch, releaseBatch = draw, release
+      else
+        Spring.Echo("LUPS: failed to initialize AirJet instancing", draw)
+      end
+    end
+  end
 end
 
 function AirJet:Finalize()
+  if releaseBatch then releaseBatch() end
   for _, shared in pairs(geometry) do gl.DeleteList(shared.list) end
   if (gl.DeleteShader) then
     gl.DeleteShader(jetShader)
@@ -335,6 +354,7 @@ function AirJet.Create(options)
 end
 
 function AirJet:Destroy()
+  AirJet.batchDirty = true
   local shared = geometry[self.definition]
   shared.users = shared.users - 1
   if shared.users == 0 then
@@ -356,6 +376,83 @@ function AirJet:Visible()
   end
   group.hiddenRadius = radius
   return false
+end
+
+-- AirJet spheres share the unit center. Cache their extents until an emitter
+-- is added or removed. Mixed visibility policies use the per-effect path.
+local function GetJetBounds(self, group)
+  local first = group[1]
+  if not first then return false end
+  local inner, outer, priority = first.radius, first.radius, first.priority
+  for i = 1, #group do
+    local fx = group[i]
+    if fx.alwaysVisible or not fx.noIconDraw or fx.onActive ~= first.onActive or fx.Visible ~= self.Visible
+        or not fx.piecenum or fx.texture1 ~= self.Default.texture1 or fx.texture2 ~= self.Default.texture2
+        or fx.texture3 ~= self.Default.texture3 then
+      return false
+    end
+    if fx.radius < inner then inner = fx.radius end
+    if fx.radius > outer then outer = fx.radius end
+    if fx.priority > priority then priority = fx.priority end
+  end
+  return {inner = inner, outer = outer, priority = priority, onActive = first.onActive}
+end
+
+function AirJet:GroupVisibility(unitID, group, blocked, quality, isActive)
+  local bounds = group.batchState
+  if bounds == nil then
+    bounds = GetJetBounds(self, group)
+    group.batchState = bounds
+  end
+  if not bounds or quality < bounds.priority then
+    if bounds then bounds.visible, bounds.partial = nil, nil end
+    group.visibleRadius, group.hiddenRadius = math.huge, -1
+    return nil
+  end
+
+  local visible = false
+  if not blocked and (not bounds.onActive or isActive(unitID)) then
+    -- Recheck LOS, icon state and the camera every update. Start with the
+    -- sphere that can confirm the previous result in one engine call.
+    local shown, hidden
+    if bounds.partial then
+      -- The per-effect pass found adjacent radii on either side of the
+      -- view edge. If neither crossed it the individual flags still match.
+      if spIsUnitVisible(unitID, group.visibleRadius, true) then
+        if not spIsUnitVisible(unitID, group.hiddenRadius, true) then return true end
+        shown = group.hiddenRadius
+      else
+        hidden = group.visibleRadius
+      end
+    else
+      local radius = bounds.visible == false and bounds.outer or bounds.inner
+      if spIsUnitVisible(unitID, radius, true) then shown = radius else hidden = radius end
+    end
+
+    if shown then
+      if shown ~= bounds.inner and not spIsUnitVisible(unitID, bounds.inner, true) then
+        hidden = bounds.inner
+      end
+    elseif hidden ~= bounds.outer and spIsUnitVisible(unitID, bounds.outer, true) then
+      shown = bounds.outer
+    end
+    if shown and hidden then
+      group.visibleRadius, group.hiddenRadius = shown, hidden
+      bounds.visible, bounds.partial = nil, true
+      return nil
+    end
+    visible = shown ~= nil
+  end
+
+  if bounds.visible ~= visible then
+    for i = 1, #group do
+      local fx = group[i]
+      if (fx.visible or false) ~= visible then self.batchDirty = true end
+      fx.visible = visible
+    end
+    bounds.visible, bounds.partial = visible, nil
+  end
+  return visible
 end
 
 return AirJet
