@@ -116,6 +116,7 @@ local prevOsClock = os.clock()
 local gameStarted = false
 
 local enabled = false
+local widgetDisabledSnow = false
 local previousFps				= (maxFps + minFps) / 1.75
 local particleStep				= math.floor(particleSteps / 1.33)
 if particleStep < 1 then particleStep = 1 end
@@ -165,21 +166,17 @@ local windDirX, _, windDirZ, _ = spGetWind()
 local startOsClock = os.clock()
 
 
-function widget:Shutdown()
-	removeSnow()
-	WG['snow'] = nil
-end
-
 function removeSnow()
 	removeParticleLists()
 	if shader ~= nil then
 		glDeleteShader(shader)
+		shader = nil
 	end
 end
 
 function removeParticleLists()
 	if particleLists[1] ~= nil then
-		for layer=1, 3 do
+		for layer=1, #particleLists do
 			for step=1, particleSteps do
 				glDeleteList(particleLists[layer][step])
 			end
@@ -341,6 +338,7 @@ function widget:Initialize()
 	WG['snow'].setSnowMap = function(value)
 		snowMaps[currentMapname] = value
 		enabled = value
+		widgetDisabledSnow = false
 		if value then
 			init()
 		else
@@ -393,12 +391,12 @@ end
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
-local widgetDisabledSnow = false
 function widget:GameFrame(gameFrame)
 	if gameFrame == 1 then
 		gameStarted = true
 		if drawinfolist ~= nil then
 			gl.DeleteList(drawinfolist)
+			drawinfolist = nil
 		end
 	end
 
@@ -442,6 +440,8 @@ function widget:GameFrame(gameFrame)
 end
 
 function widget:Shutdown()
+	WG.snow = nil
+	removeSnow()
 	enabled = false
 	if drawinfolist ~= nil then
 		gl.DeleteList(drawinfolist)

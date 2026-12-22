@@ -20,6 +20,7 @@ local TOP_OFFSET = 126 -- balance the short Quick page and the longest detail pa
 local PAD, MARGIN = 5, 12
 local TRACK_LEFT, TRACK_RIGHT, RIGHT = 214, 430, WIDTH-MARGIN
 local customPresets = {}
+local preferredWater
 local model, tab, page, popup, pressed, drag, pendingX
 local width, height, left, bottom, scale, rows, panelHeight
 local hitboxes = {}
@@ -80,9 +81,14 @@ local function layout()
 end
 
 local function edit(field, value)
-    local changed, presetChanged = model.edit(field, value)
-    if changed then
-        model = collect(widgetHandler, WG, customPresets)
+    if field.id == "preset" then
+        preferredWater = field.choices[value][3].water or preferredWater
+    elseif field.id == "water" then
+        preferredWater = value
+    end
+    local updated, presetChanged = model.edit(field, value)
+    if updated then
+        model = updated
         tab = min(tab, #model.tabs)
         page = min(page, #model.tabs[tab].pages)
         layout()
@@ -318,8 +324,6 @@ function widget:DrawScreen()
             math.ceil(WIDTH * scale) + 2 * pad, math.ceil(panelHeight * scale) + 2 * pad)
         dirty = false
     end
-    color(0.008, 0.02, 0.035, 0.22)
-    rect(0, 0, width, height)
     local moved = position.x ~= 0 or position.y ~= 0
     if moved then
         gl.PushMatrix()
@@ -518,11 +522,20 @@ function widget:TextCommand(command)
 end
 
 function widget:GetConfigData()
-    return {customPresets=customPresets}
+    return {customPresets=customPresets, preferredWater=preferredWater}
 end
 
 function widget:SetConfigData(data)
     customPresets = data.customPresets or {}
+    -- Some map gadgets switch Recoil to Basic water at startup. Restore
+    -- only a mode explicitly chosen in Options, after those gadgets ran.
+    local water = data.preferredWater
+    if type(water) == "number" and water >= 0 and water <= 4 and water == floor(water) then
+        preferredWater = water
+        if Spring.GetConfigInt("Water", 1) ~= water then
+            Spring.SendCommands("water " .. water)
+        end
+    end
     -- Migrate the old widget-only preference once. The engine is now the
     -- single source of truth across LuaUI reloads and restarts.
     if type(data.minimapIconsize) == "number" and data.minimapIconsize ~= 2.5

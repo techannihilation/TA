@@ -16,13 +16,31 @@ local cameras = {
     [5] = {command="viewov"},
 }
 
+-- Snow is gated by the widget. Leave its per-map weather overrides intact.
+-- High uses the original light multipliers. Balanced covers fewer pixels.
 local profiles = {
-    {"Fast", {shadows=0, decals=false, grounddetail=90, grassdetail=0,
-        particles=5000, water=1, nanobeamamount=4, lighteffects=false, lups=false}},
-    {"Balanced", {shadows=2048, decals=true, grounddetail=140, grassdetail=0,
-        particles=15000, water=3, nanobeamamount=6, lighteffects=true, lups=true}},
-    {"High", {shadows=4096, decals=true, grounddetail=180, grassdetail=5,
-        particles=20000, water=4, nanobeamamount=8, lighteffects=true, lups=true}},
+    {"Lowest", {shadows=0, lighteffects=false, grounddetail=90, grassdetail=0,
+        decals=false, featuredrawdist=8000, water=0, darkenmap=0,
+        darkenmap_darkenfeatures=false, snow=false, snowamount=1, snowauto=true,
+        particles=0, lupseffectlevel=1, lupsdynamic=false, lups=false,
+        lupsnanoeffect=1, nanobeamamount=1, construction=false}},
+    {"Fast", {shadows=0, lighteffects=false, grounddetail=90, grassdetail=0,
+        decals=false, featuredrawdist=8000, water=1, darkenmap=0,
+        darkenmap_darkenfeatures=false, snow=false,
+        particles=5000, lupseffectlevel=2, lupsdynamic=true, lups=false,
+        lupsnanoeffect=1, nanobeamamount=2, construction=false}},
+    {"Balanced", {shadows=2048, lighteffects=true, light=1.2, radius=1, laser=1.3, laserradius=0.8,
+        grounddetail=140, grassdetail=0, decals=true, featuredrawdist=12000,
+        water=3, darkenmap=0, darkenmap_darkenfeatures=false,
+        snow=true, snowamount=0.6, snowauto=true,
+        particles=15000, lupseffectlevel=3, lupsdynamic=true, lups=true,
+        lupsnanoeffect=1, nanobeamamount=3, construction=true, highlight=0.4, shader=true, teamcolor=false}},
+    {"High", {shadows=4096, lighteffects=true, light=1.3, radius=1.3, laser=1.4, laserradius=0.9,
+        grounddetail=180, grassdetail=5, decals=true, featuredrawdist=16000,
+        water=4, darkenmap=0, darkenmap_darkenfeatures=false,
+        snow=true, snowamount=1, snowauto=true,
+        particles=20000, lupseffectlevel=4, lupsdynamic=false, lups=true,
+        lupsnanoeffect=1, nanobeamamount=6, construction=true, highlight=0.4, shader=true, teamcolor=false}},
 }
 
 -- Older profiles saved the one-based Water index and decal lifetime.
@@ -68,7 +86,18 @@ local function setEdgeScrolling(value)
     if get("FullscreenEdgeMove", 1) ~= enabled then set("FullscreenEdgeMove", enabled) end
 end
 
-local function collect(handler, wg, custom)
+-- Recoil stores slider values as floats, including values such as 0.89999998.
+local function matches(field, value)
+    return field.value == value or (field.step and abs(field.value - value) < 0.00001)
+end
+
+local function write(field, value)
+    if matches(field, value) then return end
+    field.value = value
+    field.apply(value)
+end
+
+local function collect(handler, wg, custom, pending)
     local fields, ordered, tabs = {}, {}, {}
     local rebuild = false
     local function refreshHUD()
@@ -168,16 +197,6 @@ local function collect(handler, wg, custom)
         end)
     selectOne("water", "Water", get("Water", 1), {{0,"Basic"}, {1,"Reflective"}, {2,"Dynamic"},
         {3,"Reflective and refractive"}, {4,"Bump-mapped"}}, configure("Water", "water"))
-    local edgeChoices = {{0, "None"}}
-    if handler.knownWidgets["Map External VR Grid"] then edgeChoices[#edgeChoices + 1] = {1, "Grid"} end
-    if handler.knownWidgets["Map Edge Extension"] then edgeChoices[#edgeChoices + 1] = {2, "Map"} end
-    if #edgeChoices > 1 then
-        selectOne("edges", "Map edges", active("Map External VR Grid") and 1 or (active("Map Edge Extension") and 2 or 0),
-            edgeChoices, function(v)
-                enable("Map External VR Grid", v == 1)
-                enable("Map Edge Extension", v == 2)
-            end)
-    end
     if wg.darkenmap then
         slider("darkenmap", "Map darkness", wg.darkenmap.getMapDarkness(), 0, 0.5, 0.01, wg.darkenmap.setMapDarkness)
         add("darkenmap_darkenfeatures", "Darken features", wg.darkenmap.getDarkenFeatures(), wg.darkenmap.setDarkenFeatures)
@@ -401,10 +420,11 @@ local function collect(handler, wg, custom)
     tab("Controls", "camera movespeed speed reverse edgescroll edge shake cursor cursorstyle mousefx tracked")
     tab("Game", "repeat passive guard fighters snap area auto reclaim group target cloak quit")
     tab("Graphics", {
-        {"Display", "preset mode vsync msaa shadows lighteffects light radius laser laserradius"},
-        {"Map", "grounddetail grassdetail decals featuredrawdist water edges darkenmap darkenmap_darkenfeatures " ..
+        {"Display", "preset mode vsync msaa shadows"},
+        {"Map", "grounddetail grassdetail decals featuredrawdist water darkenmap darkenmap_darkenfeatures " ..
             "snow snowmap snowamount snowauto"},
-        {"Effects", "particles lupseffectlevel lupsdynamic lups lupsnanoeffect nanobeamamount " ..
+        {"Effects", "particles lupseffectlevel lupsdynamic lups " ..
+            "lighteffects light radius laser laserradius lupsnanoeffect nanobeamamount " ..
             "construction highlight shader teamcolor"},
     })
     tab("Sound", "master battle replies ui musicplayer music")
@@ -418,11 +438,24 @@ local function collect(handler, wg, custom)
         for i, choice in ipairs(choices) do
             local match = true
             for key, value in pairs(choice[3]) do
-                if fields[key].value ~= value then match = false break end
+                if not matches(fields[key], value) then match = false break end
             end
             if match then return i end
         end
         return 0
+    end
+    -- Enabling a widget exposes new controls. Apply just those settings
+    -- from the freshly validated profile, using the new widget's callbacks.
+    if pending then
+        for _, choice in ipairs(choices) do
+            if choice[2] == pending[2] and choice[4] == pending[4] then
+                for _, field in ipairs(ordered) do
+                    local v = choice[3][field.id]
+                    if v ~= nil and pending[3][field.id] == nil then write(field, v) end
+                end
+                break
+            end
+        end
     end
     preset.value = detectProfile()
     local function applyRanges()
@@ -438,12 +471,6 @@ local function collect(handler, wg, custom)
         if not on then enable("Defense Range", false) end
     end
 
-    local function write(f, v)
-        if f.value == v then return end
-        f.value = v
-        f.apply(v)
-    end
-
     local function edit(f, value)
         local oldPreset = preset.value
         rebuild = false
@@ -456,6 +483,9 @@ local function collect(handler, wg, custom)
             end
             for _, field in ipairs(ordered) do
                 if field.provider and values[field.id] == false then write(field, false) end
+            end
+            if values.lighteffects and wg.lighteffects and not wg.lighteffects.getDeferred() then
+                wg.lighteffects.setDeferred(true)
             end
             preset.value = value
         elseif f.id == "ally" or f.id == "enemy" then
@@ -472,7 +502,8 @@ local function collect(handler, wg, custom)
             if f.graphics then preset.value = detectProfile() end
         end
         -- Widget toggles and camera changes can replace controls and callbacks.
-        return rebuild, oldPreset ~= preset.value
+        local updated = rebuild and collect(handler, wg, custom, f == preset and choices[value])
+        return updated, oldPreset ~= preset.value
     end
     local function deletePreset(index)
         local choice = choices[index]

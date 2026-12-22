@@ -42,7 +42,6 @@ RECOIL_LINUX_SHA256=1057f69f54efb1da0f4c6b08fed778e8b7bee97af6ba9c1e9dd08990e9d0
 # springsettings.cfg contents
 RECOIL_SETTINGS=${RECOIL_SETTINGS:-"AllowDeferredMapRendering = 1
 AllowDeferredModelRendering = 1
-AllowDrawMapDeferredEvents = 1
 BuildWarnings = 1
 BumpWaterAnisotropy = 2
 BumpWaterBlurReflection = 1
@@ -199,6 +198,7 @@ numallies=0;
 [modoptions]
 {
 minimalsetup=1;
+maxunits=10000;
 }
 gametype=__GAME__;
 ishost=1;

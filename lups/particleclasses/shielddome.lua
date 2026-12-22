@@ -6,9 +6,17 @@ local ShieldDome = {}
 ShieldDome.__index = ShieldDome
 
 local mesh, shader, resolveMode, inverseSize
-local pulseState, sphere
-local impactMatrix
-local impactData = {0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0}
+local vao, instances, vertexCount
+local capacity, instanceData = 0, {}
+local instanceLayout = {
+    {id = 1, name = "sphere", size = 4},
+    {id = 2, name = "tintPhase", size = 4},
+    {id = 3, name = "hit0", size = 4},
+    {id = 4, name = "hit1", size = 4},
+    {id = 5, name = "hit2", size = 4},
+    {id = 6, name = "hit3", size = 4},
+}
+local stride = #instanceLayout * 4
 local buffer, surface, priorityDepth, sceneDepth
 local targetWidth, targetHeight
 local bodies = {}
@@ -38,59 +46,63 @@ local function buildMesh()
         {5,10,6}, {3,5,12}, {7,3,11}, {9,7,8}, {10,9,2},
     }
     local steps = 7
-    gl.BeginEnd(GL.TRIANGLES, function()
-        for _, face in ipairs(faces) do
-            local a, b, c = points[face[1]], points[face[2]], points[face[3]]
-            local function vertex(i, j, bx, by, bz)
-                local u, v = i / steps, j / steps
-                local w = 1 - u - v
-                local x = w*a[1] + u*b[1] + v*c[1]
-                local y = w*a[2] + u*b[2] + v*c[2]
-                local z = w*a[3] + u*b[3] + v*c[3]
-                local length = math.sqrt(x*x + y*y + z*z)
-                x, y, z = x / length, y / length, z / length
-                -- A mesh vertex is a hex center. Quantize before hashing so
-                -- shared centers get the same pulse across icosahedron faces.
-                local seed = (math.floor(x*1024+0.5)*73 + math.floor(y*1024+0.5)*151
-                    + math.floor(z*1024+0.5)*307) % 997 / 997
-                gl.TexCoord(bx, by, bz, seed)
-                gl.Vertex(x, y, z)
-            end
-            local function triangle(i0, j0, i1, j1, i2, j2)
-                vertex(i0, j0, 1, 0, 0)
-                vertex(i1, j1, 0, 1, 0)
-                vertex(i2, j2, 0, 0, 1)
-            end
-            for i = 0, steps - 1 do
-                for j = 0, steps - i - 1 do
-                    triangle(i, j, i+1, j, i, j+1)
-                    if i+j < steps-1 then
-                        triangle(i+1, j, i+1, j+1, i, j+1)
-                    end
+    local vertices = {}
+    for _, face in ipairs(faces) do
+        local a, b, c = points[face[1]], points[face[2]], points[face[3]]
+        local function vertex(i, j)
+            local u, v = i / steps, j / steps
+            local w = 1 - u - v
+            local x = w*a[1] + u*b[1] + v*c[1]
+            local y = w*a[2] + u*b[2] + v*c[2]
+            local z = w*a[3] + u*b[3] + v*c[3]
+            local length = math.sqrt(x*x + y*y + z*z)
+            x, y, z = x / length, y / length, z / length
+            -- A mesh vertex is a hex center. Quantize before hashing so
+            -- shared centers get the same pulse across icosahedron faces.
+            local seed = (math.floor(x*1024+0.5)*73 + math.floor(y*1024+0.5)*151
+                + math.floor(z*1024+0.5)*307) % 997 / 997
+            local k = #vertices
+            vertices[k+1], vertices[k+2], vertices[k+3], vertices[k+4] = x, y, z, seed
+        end
+        local function triangle(i0, j0, i1, j1, i2, j2)
+            vertex(i0, j0)
+            vertex(i1, j1)
+            vertex(i2, j2)
+        end
+        for i = 0, steps - 1 do
+            for j = 0, steps - i - 1 do
+                triangle(i, j, i+1, j, i, j+1)
+                if i+j < steps-1 then
+                    triangle(i+1, j, i+1, j+1, i, j+1)
                 end
             end
         end
-    end)
+    end
+    vertexCount = #vertices / 4
+    mesh = assert(gl.GetVBO(GL.ARRAY_BUFFER, false))
+    mesh:Define(vertexCount, {{id = 0, name = "normalSeed", size = 4}})
+    mesh:Upload(vertices)
 end
 
 function ShieldDome.Initialize()
     shader = gl.CreateShader({
         uniformInt = {heightMap = 1},
         uniform = {heightScale = {1/(Game.mapSizeX + 8), 1/(Game.mapSizeZ + 8)}},
-        vertex = [[
+        vertex = [[#version 430 compatibility
+            layout(location = 0) in vec4 normalSeed;
+            layout(location = 1) in vec4 sphere;
+            layout(location = 2) in vec4 tintPhase;
+            layout(location = 3) in mat4 impacts;
             uniform sampler2D heightMap;
             uniform vec2 heightScale;
-            uniform vec4 sphere;
-            uniform vec2 pulseState; // idle phase, active wave count
-            uniform mat4 impacts; // direction scaled by strength, normalized age
-            varying vec3 bary, cellLight;
-            varying vec3 ray, moment;
-            varying float clearance;
-            varying float spark;
-            varying vec4 waveOffset, waveGain;
-            varying vec3 tint;
+            out vec3 bary, cellLight;
+            out vec3 ray, moment;
+            out float clearance, spark;
+            out vec4 waveOffset;
+            flat out vec4 waveGain;
+            flat out vec3 tint;
             void main() {
-                vec3 n = gl_Vertex.xyz;
+                vec3 n = normalSeed.xyz;
                 vec3 camera = (gl_ModelViewMatrixInverse[3].xyz - sphere.xyz) / sphere.w;
                 vec3 view = camera - n;
                 float facing = dot(n, normalize(view));
@@ -108,11 +120,12 @@ function ShieldDome.Initialize()
                 clearance = (world.y - ground) / sphere.w;
 
                 // Keep idle flicker subtle and reserve bright cells for impacts.
-                float seed = gl_MultiTexCoord0.w;
-                float phase = pulseState.x;
+                float seed = normalSeed.w;
+                float phase = tintPhase.w;
                 float beat = fract(phase * (5.0 + floor(seed * 6.0)) + seed);
                 float pulse = 1.0 - smoothstep(0.04, 0.23, abs(beat - 0.5));
-                bary = gl_MultiTexCoord0.xyz;
+                bary = vec3(0.0);
+                bary[gl_VertexID % 3] = 1.0;
                 cellLight = bary * (0.025 * pulse);
 
                 // Interpolate signed chord distances, so a narrow crest can
@@ -120,8 +133,9 @@ function ShieldDome.Initialize()
                 spark = 0.0;
                 waveOffset = vec4(0.0);
                 waveGain = vec4(0.0);
-                for (int i = 0; i < int(pulseState.y); ++i) {
+                for (int i = 0; i < 4; ++i) {
                     vec4 hit = impacts[i];
+                    if (hit.w < 0.0) break;
                     float strength = length(hit.xyz);
                     float d = length(n - hit.xyz / strength);
                     float age = hit.w;
@@ -132,28 +146,28 @@ function ShieldDome.Initialize()
                     waveOffset[i] = (d - radius + 0.055 * (seed - 0.5)) * 7.5;
                     waveGain[i] = gain * (1.0 - smoothstep(0.37, 1.0, age));
                 }
-                tint = gl_Color.rgb;
+                tint = tintPhase.rgb;
             }
         ]],
-        fragment = [[
-            uniform int surfaceMode;
-            uniform vec2 pulseState;
+        fragment = [[#version 430 compatibility
+            uniform int surfaceMode; // 0 direct, 1 merged, 2 reduced merged
             uniform sampler2D sceneDepth;
             uniform vec2 inverseSize;
-            varying vec3 bary, cellLight;
-            varying vec3 ray, moment;
-            varying float clearance;
-            varying float spark;
-            varying vec4 waveOffset, waveGain;
-            varying vec3 tint;
+            in vec3 bary, cellLight;
+            in vec3 ray, moment;
+            in float clearance, spark;
+            in vec4 waveOffset;
+            flat in vec4 waveGain;
+            flat in vec3 tint;
             void main() {
                 // Calculate derivatives before terrain clipping. The ray's
                 // squared distance to the center gives a smooth circular rim.
                 float edge = 1.0 - dot(moment, moment) / max(dot(ray, ray), 0.00001);
-                float width = clamp(0.75 * fwidth(edge), 0.024, 0.09);
+                float scale = surfaceMode == 2 ? 0.75 : 1.0;
+                float width = clamp(0.75 * scale * fwidth(edge), 0.024, 0.09);
                 vec3 delta = bary - bary.yzx;
-                vec3 footprint = max(fwidth(delta), vec3(0.00001));
-                if (surfaceMode == 1 &&
+                vec3 footprint = max(scale * fwidth(delta), vec3(0.00001));
+                if (surfaceMode != 0 &&
                     gl_FragCoord.z > texture2D(sceneDepth, gl_FragCoord.xy * inverseSize).r) discard;
 
                 // The two largest weights meet on a wall. Recover the winning
@@ -175,7 +189,7 @@ function ShieldDome.Initialize()
                 rim *= rim;
                 float grid = seam * (0.055 + 0.24 * rim + 0.55 * light);
                 float impact = 0.0;
-                if (pulseState.y > 0.0) {
+                if (waveGain.x > 0.0) {
                     // Evaluate four crests together. Only the brightest one contributes.
                     vec4 band = max(vec4(0.0), 1.0 - waveOffset * waveOffset);
                     band *= band * waveGain;
@@ -190,8 +204,9 @@ function ShieldDome.Initialize()
                 vec3 color = mix(tint, vec3(0.88, 0.96, 1.0),
                     min(1.0, 0.26 * core + 0.22 * seam * detail + 0.38 * light + 0.45 * impact));
                 // Private depth picks the strongest contribution at every visible pixel.
-                gl_FragDepth = surfaceMode == 1 ? 1.0 - opacity : gl_FragCoord.z;
-                gl_FragColor = vec4(color, opacity);
+                gl_FragDepth = surfaceMode != 0 ? 1.0 - opacity : gl_FragCoord.z;
+                // Filter premultiplied colours when upscaling translucent rims.
+                gl_FragColor = vec4(surfaceMode == 2 ? color * opacity : color, opacity);
             }
         ]],
     })
@@ -199,12 +214,9 @@ function ShieldDome.Initialize()
         Spring.Echo("ShieldDome shader: " .. gl.GetShaderLog())
         return false
     end
-    sphere = gl.GetUniformLocation(shader, "sphere")
-    pulseState = gl.GetUniformLocation(shader, "pulseState")
-    impactMatrix = gl.GetUniformLocation(shader, "impacts")
     resolveMode = gl.GetUniformLocation(shader, "surfaceMode")
     inverseSize = gl.GetUniformLocation(shader, "inverseSize")
-    mesh = gl.CreateList(buildMesh)
+    buildMesh()
 end
 
 local function releaseBuffer()
@@ -222,7 +234,7 @@ local function prepareBuffer(w, h)
     w, h = math.max(w, targetWidth or 0), math.max(h, targetHeight or 0)
     releaseBuffer()
     targetWidth, targetHeight = w, h
-    surface = gl.CreateTexture(w, h, {format = rgba8, min_filter = GL.NEAREST, mag_filter = GL.NEAREST})
+    surface = gl.CreateTexture(w, h, {format = rgba8, min_filter = GL.NEAREST, mag_filter = GL.LINEAR})
     sceneDepth = gl.CreateTexture(w, h, {format = depth24, min_filter = GL.NEAREST, mag_filter = GL.NEAREST})
     priorityDepth = gl.CreateRBO(w, h, {format = depth24})
     if surface and sceneDepth and priorityDepth then
@@ -240,7 +252,10 @@ end
 
 function ShieldDome.Finalize()
     ShieldDome.ViewResize()
-    if mesh then gl.DeleteList(mesh) end
+    if vao then vao:Delete() end
+    if instances then instances:Delete() end
+    if mesh then mesh:Delete() end
+    vao, instances, mesh, capacity = nil, nil, nil, 0
     if shader then gl.DeleteShader(shader) end
 end
 
@@ -317,62 +332,108 @@ function ShieldDome:Draw()
     bodies[#bodies + 1] = self
 end
 
-local function drawBody(fx)
-    local phase = (drawFrame / 165 + fx.phase) % 1
-    local hits, count = fx.hits, 0
+local function reserveInstances(count)
+    if count <= capacity then return end
+    if vao then vao:Delete() end
+    if instances then instances:Delete() end
+    capacity = math.max(16, count, capacity * 2)
+    instances = assert(gl.GetVBO(GL.ARRAY_BUFFER, true))
+    instances:Define(capacity, instanceLayout)
+    vao = assert(gl.GetVAO())
+    vao:AttachVertexBuffer(mesh)
+    vao:AttachInstanceBuffer(instances)
+    -- Keep a dense upload array, even when only a few shields have waves.
+    for i = #instanceData + 1, capacity * stride do instanceData[i] = 0 end
+end
+
+local function writeInstance(fx, offset)
+    local data = instanceData
+    data[offset+1], data[offset+2], data[offset+3], data[offset+4] = fx.x, fx.y, fx.z, fx.size
+    data[offset+5], data[offset+6], data[offset+7] = fx.red, fx.green, fx.blue
+    data[offset+8] = (drawFrame / 165 + fx.phase) % 1
+
+    local hits, j = fx.hits, offset + 8
     if hits and drawFrame - hits[fx.lastHitSlot].frame < rippleFrames then
         for i = 1, #hits do
             local hit = hits[i]
             local age = (drawFrame - hit.frame) / rippleFrames
             if age < 1 then
-                local s, j = hit.strength, count * 4
-                impactData[j+1], impactData[j+2] = hit.x*s, hit.y*s
-                impactData[j+3], impactData[j+4] = hit.z*s, math.max(0, age)
-                count = count + 1
+                local s = hit.strength
+                data[j+1], data[j+2], data[j+3] = hit.x*s, hit.y*s, hit.z*s
+                data[j+4] = math.max(0, age)
+                j = j + 4
             end
         end
-        -- One upload per hit shield. The shader ignores unused columns.
-        gl.UniformMatrix(impactMatrix, unpack(impactData))
     end
-    gl.Uniform(pulseState, phase, count)
-    gl.Color(fx.red, fx.green, fx.blue, 1)
-    local x, y, z, r = fx.x, fx.y, fx.z, fx.size
-    local dx, dy, dz = cameraX - x, cameraY - y, cameraZ - z
-    gl.Culling(dx*dx + dy*dy + dz*dz < r*r and GL.FRONT or GL.BACK)
-    gl.Uniform(sphere, x, y, z, r)
-    gl.CallList(mesh)
+    -- A negative age ends the active columns, including after slot reuse.
+    if j < offset + stride then data[j+4] = -1 end
 end
 
-local function drawBodies(mode)
+local function drawBodies(mode, sx, sy)
+    local count = #bodies
+    reserveInstances(count)
+    -- Pack outside and inside views from opposite ends of one buffer.
+    local outside, inside = 0, 0
+    for i = 1, count do
+        local fx = bodies[i]
+        local dx, dy, dz = cameraX - fx.x, cameraY - fx.y, cameraZ - fx.z
+        if dx*dx + dy*dy + dz*dz < fx.size*fx.size then
+            inside = inside + 1
+            writeInstance(fx, (count - inside) * stride)
+        else
+            writeInstance(fx, outside * stride)
+            outside = outside + 1
+        end
+    end
+    instances:Upload(instanceData, -1, 0, 1, count * stride)
     gl.UseShader(shader)
     gl.UniformInt(resolveMode, mode)
-    if mode == 1 then gl.Uniform(inverseSize, 1/targetWidth, 1/targetHeight) end
+    if mode ~= 0 then gl.Uniform(inverseSize, sx/targetWidth, sy/targetHeight) end
     gl.Texture(1, "$heightmap")
-    for i = 1, #bodies do drawBody(bodies[i]) end
+    if outside > 0 then
+        gl.Culling(GL.BACK)
+        vao:DrawArrays(GL.TRIANGLES, vertexCount, 0, outside)
+    end
+    if inside > 0 then
+        gl.Culling(GL.FRONT)
+        vao:DrawArrays(GL.TRIANGLES, vertexCount, 0, inside, outside)
+    end
     gl.Texture(1, false)
     gl.UseShader(0)
     gl.Culling(false)
 end
 
 local function drawMergedBodies(x, y, w, h)
+    -- Only reduce the private colour pass for crowded, distant fields on
+    -- Basic. Keep the scene depth at native resolution for terrain and units.
+    local reduced = false
+    if #bodies >= 24 and GG.Lups.GetQuality() == 1 then
+        local _, _, _, ground = Spring.GetGroundExtremes()
+        reduced = cameraY - math.max(ground, 0) > 2048
+    end
+    local sw, sh = w, h
+    if reduced then
+        sw, sh = math.max(1, math.floor(w * 0.75)), math.max(1, math.floor(h * 0.75))
+    end
     local previous = gl.RawBindFBO(buffer, drawFramebuffer)
-    gl.Viewport(0, 0, w, h)
+    gl.Viewport(0, 0, sw, sh)
     gl.Blending(false)
     gl.DepthTest(GL.LESS)
     gl.DepthMask(true)
     gl.Clear(GL.COLOR_BUFFER_BIT, 0, 0, 0, 0)
     gl.Clear(GL.DEPTH_BUFFER_BIT, 1)
     gl.Texture(0, sceneDepth)
-    drawBodies(1)
+    drawBodies(reduced and 2 or 1, w/sw, h/sh)
     gl.RawBindFBO(nil, drawFramebuffer, previous)
     gl.Viewport(x, y, w, h)
 
     gl.DepthMask(false)
     gl.DepthTest(false)
-    gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+    gl.Blending(reduced and GL.ONE or GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
     -- Keep large fields of overlapping rims from hiding units.
     local opacity = math.max(0.52, 1 - math.max(0, #bodies - 4) * 0.025)
-    gl.Color(1, 1, 1, opacity)
+    local rgb = reduced and opacity or 1
+    gl.Color(rgb, rgb, rgb, opacity)
     gl.Texture(0, surface)
     gl.MatrixMode(GL.PROJECTION)
     gl.PushMatrix()
@@ -380,7 +441,7 @@ local function drawMergedBodies(x, y, w, h)
     gl.MatrixMode(GL.MODELVIEW)
     gl.PushMatrix()
     gl.LoadIdentity()
-    gl.TexRect(-1, -1, 1, 1, 0, 0, w/targetWidth, h/targetHeight)
+    gl.TexRect(-1, -1, 1, 1, 0, 0, sw/targetWidth, sh/targetHeight)
     gl.PopMatrix()
     gl.MatrixMode(GL.PROJECTION)
     gl.PopMatrix()
@@ -409,6 +470,21 @@ function ShieldDome.EndDraw()
     for i = #bodies, 1, -1 do bodies[i] = nil end
     gl.PopAttrib()
     gl.Color(1, 1, 1, 1)
+end
+
+-- World-space domes need no per-particle matrix stack changes.
+local noGroups = {}
+function ShieldDome.DrawBatch(groups)
+    local effects = groups[-1]
+    if effects and effects.visible then
+        ShieldDome.BeginDraw()
+        for i = 1, #effects do
+            local fx = effects[i]
+            if fx.visible then fx:Draw() end
+        end
+        ShieldDome.EndDraw()
+    end
+    return noGroups
 end
 
 return ShieldDome

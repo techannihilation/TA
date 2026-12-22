@@ -46,15 +46,11 @@ local handler = {
 }
 -- Record each rendered label in screen pixels so clicks follow the layout.
 local labels, left, bottom, scale
-local drawAlpha, backdropAlpha
 local gl = setmetatable({
     GetViewSizes = sizes,
-    Color = function(_, _, _, a) drawAlpha = a end,
     Rect = function(x1, y1, x2, y2)
-        if x1 == 0 and y1 == 0 and x2 == width and y2 == height then
-            backdropAlpha = backdropAlpha or drawAlpha
-            assert(drawAlpha == backdropAlpha, "Options backdrop changed brightness during interaction")
-        end
+        assert(not (x1 <= 0 and y1 <= 0 and x2 >= width and y2 >= height),
+            "Options must not draw a fullscreen backdrop")
     end,
     GetTextWidth = function(s) return #s * 0.5 end,
     Translate = function(x, y) left, bottom = x, y end,
@@ -87,23 +83,46 @@ end
 -- Supported controls survive filtering. Custom profiles from the old UI use
 -- a one-based water index and numeric decals. Removed keys are not applied.
 local buildModel = load("Include/ClassicSettings.lua")
-local profiles = {old = {water=5, decals=2, treeradius=300, shadows=false, msaa=8}}
+local profiles = {old = {water=5, edges=2, decals=2, treeradius=300, shadows=false, msaa=8}}
 local minimal = buildModel({knownWidgets={}}, {}, {})
 assert(#minimal.tabs == 5, "no empty Game tab without game widgets")
 for _, section in ipairs(minimal.tabs) do assert(#section.pages >= 1) end
-local lups = {active=false}
+-- The light API only exists while its widget is enabled. Start from custom
+-- values so turning the provider on without applying its sliders will fail.
+local lups, providers = {active=false}, {}
+local lights = {globalLightMult=2, globalRadiusMult=0.7, globalLightMultLaser=2, globalRadiusMultLaser=1.5}
+local api = {
+    getDeferred=function() return lights.enableDeferred end,
+    setDeferred=function(v) lights.enableDeferred = v end,
+    setGlobalBrightness=function(v) lights.globalLightMult = v end,
+    setGlobalRadius=function(v) lights.globalRadiusMult = v end,
+    setLaserBrightness=function(v) lights.globalLightMultLaser = v end,
+    setLaserRadius=function(v) lights.globalRadiusMultLaser = v end,
+}
+local graphicsHandler = {
+    knownWidgets={LupsManager=lups, ["Light Effects"]={active=false}, ["Under construction gfx"]={active=true}},
+    FindWidget=noop, configData={["Light Effects"]=lights},
+    EnableWidget=function(self, name)
+        self.knownWidgets[name].active = true
+        if name == "Light Effects" then providers.lighteffects = api end
+    end,
+    DisableWidget=function(self, name)
+        self.knownWidgets[name].active = false
+        if name == "Light Effects" then providers.lighteffects = nil end
+    end,
+}
 prefs.LupsPriority = 5
-local effects = buildModel({
-    knownWidgets={LupsManager=lups},
-    EnableWidget=function(_, name) assert(name == "LupsManager") lups.active = true end,
-    DisableWidget=function(_, name) assert(name == "LupsManager") lups.active = false end,
-}, {}, {Maximum = {version=2, lupseffectlevel=5}})
-local graphicFields = {}
-for _, section in ipairs(effects.tabs) do
-    for _, page in ipairs(section.pages) do
-        for _, f in ipairs(page) do graphicFields[f.id] = f end
+local effects = buildModel(graphicsHandler, providers, {Maximum = {version=2, lupseffectlevel=5}})
+local function snapshot(model)
+    local result = {}
+    for _, section in ipairs(model.tabs) do
+        for _, page in ipairs(section.pages) do
+            for _, f in ipairs(page) do result[f.id] = f end
+        end
     end
+    return result
 end
+local graphicFields = snapshot(effects)
 local quality = graphicFields.lupseffectlevel
 assert(quality.value == 4 and #quality.choices == 4 and quality.choices[4][2] == "High")
 assert(writes == 0, "opening options must not rewrite particle quality")
@@ -111,24 +130,52 @@ effects.edit(quality, 2)
 assert(prefs.LupsPriority == 2, "particle quality must work without extra unit effects")
 effects.edit(graphicFields.preset, #graphicFields.preset.choices)
 assert(quality.value == 4 and prefs.LupsPriority == 4, "saved particle quality must stay in range")
+local presetIndex = {}
+for i, choice in ipairs(graphicFields.preset.choices) do presetIndex[choice[2]] = i end
 effects.edit(graphicFields.msaa, 2)
-effects.edit(graphicFields.preset, 1)
-assert(graphicFields.nanobeamamount.value == 4 and not graphicFields.lups.value)
-assert(prefs.NanoBeamAmount == 4 and not commands["water 1"])
-assert(effects.edit(graphicFields.preset, 2), "changed providers require a fresh model")
-assert(graphicFields.nanobeamamount.value == 6 and graphicFields.lups.value and lups.active)
-assert(prefs.NanoBeamAmount == 6 and prefs.MSAALevel == 2 and commands["water 3"])
+local function choose(name)
+    local updated = effects.edit(graphicFields.preset, presetIndex[name])
+    if updated then
+        effects, graphicFields = updated, snapshot(updated)
+    end
+    assert(graphicFields.preset.value == presetIndex[name] and prefs.MSAALevel == 2, name)
+    return updated
+end
+choose("Fast")
+assert(prefs.LupsPriority == 2 and prefs.MaxParticles == 5000 and prefs.DynamicLups == 1)
+assert(prefs.NanoBeamAmount == 2 and not commands["water 1"] and not lups.active)
+assert(choose("Balanced"), "changed providers require a fresh model")
+assert(prefs.LupsPriority == 3 and prefs.MaxParticles == 15000 and prefs.DynamicLups == 1)
+assert(prefs.NanoBeamAmount == 3 and lups.active and commands["water 3"])
+assert(graphicFields.lighteffects.value and graphicFields.construction.value and lights.enableDeferred)
+assert(lights.globalLightMult == 1.2 and lights.globalRadiusMult == 1)
+assert(lights.globalLightMultLaser == 1.3 and lights.globalRadiusMultLaser == 0.8)
 local before = writes
-assert(not effects.edit(graphicFields.preset, 2) and writes == before, "unchanged preset was rewritten")
-effects.edit(graphicFields.preset, 1)
-assert(not lups.active)
+assert(not choose("Balanced") and writes == before, "unchanged preset was rewritten")
+effects.edit(graphicFields.lupsnanoeffect, 2)
+assert(presetIndex.Lowest == 1 and choose("Lowest"))
+assert(not graphicFields.lighteffects.value and not graphicFields.construction.value and not graphicFields.radius)
+assert(prefs.DynamicLups == 0 and prefs.LupsNanoEffect == 1)
+assert(not lups.active and prefs.LupsPriority == 1 and prefs.NanoBeamAmount == 1)
+assert(prefs.MaxParticles == 0 and prefs.Water == 0 and prefs.GroundDetail == 90)
+assert(prefs.FeatureDrawDistance == 8000)
+choose("High")
+assert(prefs.LupsPriority == 4 and prefs.MaxParticles == 20000 and prefs.DynamicLups == 0)
+assert(prefs.NanoBeamAmount == 6 and prefs.GrassDetail == 5 and prefs.GroundDecals == 1)
+assert(lights.globalLightMult == 1.3 and lights.globalRadiusMult == 1.3)
+assert(lights.globalLightMultLaser == 1.4 and lights.globalRadiusMultLaser == 0.9)
+lights.globalRadiusMultLaser = 0.89999998
+assert(snapshot(buildModel(graphicsHandler, providers, {})).preset.value == presetIndex.High)
+choose("Balanced")
+assert(lights.globalRadiusMult == 1 and prefs.LupsPriority == 3)
+choose("Fast")
 writes, commands, prefs.MaxParticles = 0, {}, nil
 local model = buildModel(handler, wg, profiles)
 local fields, tabs = {}, {}
 for _, section in ipairs(model.tabs) do
     tabs[section.name] = section.pages
     for _, page in ipairs(section.pages) do
-        assert(#page <= 13)
+        assert(#page <= (page.name == "Effects" and 15 or 13))
         if #section.pages > 1 then assert(page.name, "each subpage needs a name") end
         for _, field in ipairs(page) do
             assert(not fields[field.id] or fields[field.id] == field)
@@ -146,7 +193,9 @@ local function shows(page, field)
 end
 assert(not shows(tabs.Quick[1], fields.bars))
 assert(tabs.Quick[1][2] == fields.msaa and shows(tabs.Graphics[1], fields.msaa))
+assert(not fields.edges, "Map extensions should not be offered in Options")
 for _, choice in ipairs(fields.preset.choices) do
+    assert(choice[3].edges == nil, "Presets must ignore removed map extensions")
     assert(choice[3].msaa == nil, "Presets must ignore anti-aliasing")
 end
 assert(tabs.Interface[1][3] == fields.bars and tabs.Interface[1][4] == fields.dps)
@@ -228,7 +277,6 @@ wg.options.toggle(true)
 widget:DrawScreen()
 widget:DrawScreen()
 assert(lists == 1, "idle settings must reuse the display list")
-assert(backdropAlpha and backdropAlpha > 0, "missing Options backdrop")
 assert(callbacks.DrawScreen and callbacks.IsAbove and callbacks.Update)
 assert(not labels.Apply and not labels.Cancel)
 local previous = writes
@@ -244,6 +292,9 @@ assert(widget:KeyPress(27, {}) and wg.options.isvisible(), "Escape closes only t
 widget:DrawScreen()
 assert(presets["User 9"] and writes == previous)
 click(fields.preset.name)
+click("Lowest")
+assert(labels.Lowest and prefs.MaxParticles == 0 and prefs.Water == 0)
+click(fields.preset.name)
 click("Fast")
 assert(prefs.Water == 1 and writes > previous, "preset changes must be live")
 previous = writes
@@ -257,6 +308,11 @@ click(fields.preset.name)
 click("High")
 click("Quick")
 assert(labels.High and labels["8x"] and prefs.MSAALevel == 8)
+local savedHigh = widget:GetConfigData()
+assert(savedHigh.preferredWater == 4)
+prefs.Water, commands["water 4"] = 0, nil
+widget:SetConfigData(savedHigh)
+assert(commands["water 4"] and prefs.MSAALevel == 8, "restore the chosen water mode after a map override")
 click(fields.preset.name)
 click("Fast")
 assert(labels.Fast and labels["8x"] and prefs.MSAALevel == 8)
@@ -452,6 +508,7 @@ widget:MouseRelease(x, row[2], 1)
 assert(alpha == 0.30)
 assert(widget:TextCommand("savepreset Effects"))
 local saved = presets.Effects
+assert(saved.edges == nil, "Custom presets must omit map extensions")
 assert(saved.msaa == nil, "Custom presets must not save anti-aliasing")
 assert(saved.commandsfx and saved.commandopacity == alpha and saved.mousefx, "moved effects must stay in presets")
 assert(saved.bars == nil and saved.queue == nil and saved.mode == nil and saved.vsync == nil)
@@ -462,6 +519,26 @@ widget:MouseRelease(0, 0, 1)
 assert(wg.options.isvisible(), "click outside closed Options")
 widget:KeyPress(27)
 assert(not wg.options.isvisible() and next(callbacks) == nil)
+-- All 15 effect rows must fit when lights and construction are expanded.
+width, height = 1024, 576
+handler.knownWidgets["Light Effects"] = {active=true}
+handler.knownWidgets["Under construction gfx"] = {active=true}
+handler.knownWidgets.LupsManager = {active=true}
+handler.configData["Light Effects"] = lights
+wg.lighteffects = api
+wg.underconstructiongfx = {
+    getOpacity=function() return 0.4 end, getShader=function() return true end,
+    getTeamcolor=function() return false end,
+}
+wg.options.toggle(true)
+widget:DrawScreen()
+click("Graphics")
+assert(labels.Shadows and not labels["Dynamic lights"] and not labels.Brightness)
+click("Effects")
+assert(labels["Particle limit"] and labels["Use team color"])
+assert(labels["Dynamic lights"] and labels.Brightness and labels.Radius)
+assert(labels["Laser brightness"] and labels["Laser radius"])
+wg.options.toggle(false)
 widget:Shutdown()
 assert(not wg.options)
 

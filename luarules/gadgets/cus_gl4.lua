@@ -22,7 +22,7 @@ end
 -- forward opaque + reflections
 -- deferred opaque, all units
 -- shadows. Now all units need their vertex displacement for efficient shadows, so better to bind a separate shader for this
--- Shaders / shaderconfig via bitoptions uniform:
+-- Shaders / shader configuration via material options:
 -- Features
 -- simplefeatures: metallic nonwrecks
 -- treepbr: Real Trees with proper tex2
@@ -140,8 +140,6 @@ end
 
 -- TODO: reduce the amount of deferred buffers being used from 6 to 4
 
--- TODO: check if LuaShader UniformLocations are cached
-
 -- DONE: add a wreck texture to raptors! It uses lavadistortion texture, its fine
 
 -- TODO: Use a 3d texture lookup instead of perlin implementation for damage shading
@@ -216,22 +214,9 @@ end
 -- floats 0-5 are already in use by HealthBars
 
 local debugmode = false
-local perfdebug = false
 
--- These 4 things are for the UnitViewportAPI
-local unitsInViewport = {}    -- unitID:UnitDefIF
-local numUnitsInViewport = 0
-local featuresInViewport = {} --featureID:featureDefID
-local numFeaturesInViewport = 0
-
-local objectDefToBitShaderOptions = {} -- This is a table containing positive UnitIDs, negative featureDefIDs to bitShaderOptions mapping
-
-local objectDefToUniformBin = {}       -- maps unitDefID/featuredefID to a uniform bin
--- IMPORTANT: OBJECTID AND OBJECTDEFID ARE ALWAYS POS FOR UNITS, NEG FOR FEATURES!
--- this will still use the same shader, but we gotta switch uniforms in between for efficiency
--- a uniform bin contains
--- objectDefs are negative for features
--- objectIDs are negative for features too
+-- Positive definition IDs are units, negative IDs are features.
+local objectDefToUniformBin = {}
 
 local function GetUniformBinID(objectDefID, reason)
 	if objectDefID and objectDefToUniformBin[objectDefID] then
@@ -244,142 +229,24 @@ local function GetUniformBinID(objectDefID, reason)
 	end
 end
 
-local uniformBins = {}
+-- Factions share the same material options. Specialize the shaders once so
+-- the driver can drop unused varyings, samplers and per-fragment branches.
+local OPTION_NORMALMAPPING    = 2
+local OPTION_VERTEX_AO        = 8
+local OPTION_HEALTH_TEXTURING = 128
+local OPTION_HEALTH_DISPLACE  = 256
+local OPTION_PBROVERRIDE      = 4096
+local defaultOptions = OPTION_NORMALMAPPING + OPTION_VERTEX_AO
+local uniformBins = {
+	unit = {bitOptions = OPTION_VERTEX_AO, constantNormal = true, brightnessFactor = 1.3},
+	unit_detail = {bitOptions = defaultOptions, brightnessFactor = 1.3},
+	unit_health = {
+		bitOptions = defaultOptions + OPTION_HEALTH_TEXTURING + OPTION_HEALTH_DISPLACE,
+		brightnessFactor = 1.3,
+	},
+	feature = {bitOptions = defaultOptions + OPTION_PBROVERRIDE, brightnessFactor = 1.0},
+}
 
-do --save a ton of locals
-	local OPTION_SHADOWMAPPING    = 1
-	local OPTION_NORMALMAPPING    = 2
-	local OPTION_SHIFT_RGBHSV     = 4 -- userDefined[2].rgb (gl.SetUnitBufferUniforms(unitID, {math.random(),math.random()-0.5,math.random()-0.5}, 8) -- shift Hue, saturation, valence )
-	local OPTION_VERTEX_AO        = 8
-	local OPTION_FLASHLIGHTS      = 16
-	local OPTION_THREADS_ARM      = 32
-	local OPTION_THREADS_CORE     = 64
-	local OPTION_HEALTH_TEXTURING = 128
-	local OPTION_HEALTH_DISPLACE  = 256
-	local OPTION_HEALTH_TEXCHICKS = 512
-	local OPTION_MODELSFOG        = 1024
-	local OPTION_TREEWIND         = 2048
-	local OPTION_PBROVERRIDE      = 4096
-
-	local defaultBitShaderOptions = OPTION_NORMALMAPPING + OPTION_VERTEX_AO
-
-	uniformBins                   = {
-		arm_unit = {
-			bitOptions = defaultBitShaderOptions, -- + OPTION_FLASHLIGHTS,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		arm_unit_health = {
-			bitOptions = defaultBitShaderOptions + OPTION_HEALTH_TEXTURING + OPTION_HEALTH_DISPLACE,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		core_unit = {
-			bitOptions = defaultBitShaderOptions,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		core_unit_health = {
-			bitOptions = defaultBitShaderOptions + OPTION_HEALTH_TEXTURING + OPTION_HEALTH_DISPLACE,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		gok_unit = {
-			bitOptions = defaultBitShaderOptions,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		gok_unit_health = {
-			bitOptions = defaultBitShaderOptions + OPTION_HEALTH_TEXTURING + OPTION_HEALTH_DISPLACE,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		rumad_unit = {
-			bitOptions = defaultBitShaderOptions,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		rumad_unit_health = {
-			bitOptions = defaultBitShaderOptions + OPTION_HEALTH_TEXTURING + OPTION_HEALTH_DISPLACE,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		talon_unit = {
-			bitOptions = defaultBitShaderOptions,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		talon_unit_health = {
-			bitOptions = defaultBitShaderOptions + OPTION_HEALTH_TEXTURING + OPTION_HEALTH_DISPLACE,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		tll_unit = {
-			bitOptions = defaultBitShaderOptions,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		tll_unit_health = {
-			bitOptions = defaultBitShaderOptions + OPTION_HEALTH_TEXTURING + OPTION_HEALTH_DISPLACE,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.3,
-			hasAlphaShadows = 0.0,
-		},
-		-- raptor = {
-		-- 	bitOptions = defaultBitShaderOptions + OPTION_FLASHLIGHTS + OPTION_HEALTH_DISPLACE + OPTION_HEALTH_TEXCHICKS +
-		-- 	OPTION_TREEWIND + OPTION_SHIFT_RGBHSV,                                                                                                        -- + OPTION_VERTEX_AO
-		-- 	baseVertexDisplacement = 0.0,
-		-- 	brightnessFactor = 1.0,
-		-- },
-		-- otherunit = {
-		-- 	bitOptions = defaultBitShaderOptions,
-		-- 	baseVertexDisplacement = 0.0,
-		-- 	brightnessFactor = 1.0,
-		-- },
-		feature = {
-			bitOptions = defaultBitShaderOptions + OPTION_PBROVERRIDE,
-			baseVertexDisplacement = 0.0,
-			brightnessFactor = 1.0,
-		},
-		-- featurepbr = {
-		-- 	bitOptions = defaultBitShaderOptions,
-		-- 	baseVertexDisplacement = 0.0,
-		-- 	brightnessFactor = 1.0,
-		-- },
-		-- treepbr = {
-		-- 	bitOptions = defaultBitShaderOptions + OPTION_TREEWIND + OPTION_PBROVERRIDE,
-		-- 	baseVertexDisplacement = 0.0,
-		-- 	hasAlphaShadows = 1.0,
-		-- 	brightnessFactor = 1.0,
-		-- },
-		-- tree = {
-		-- 	bitOptions = defaultBitShaderOptions + OPTION_TREEWIND + OPTION_PBROVERRIDE,
-		-- 	baseVertexDisplacement = 0.0,
-		-- 	hasAlphaShadows = 1.0,
-		-- 	brightnessFactor = 1.0,
-		-- },
-		-- wreck = {
-		-- 	bitOptions = defaultBitShaderOptions,
-		-- 	baseVertexDisplacement = 0.0,
-		-- 	brightnessFactor = 1.0,
-		-- },
-	} -- maps uniformbins to a table of uniform names/values
-end
-
-local alphaMult            = 0.35
-local alphaThresholdOpaque = 0.5
-local alphaThresholdAlpha  = 0.1
 local overrideDrawFlags    = {
 	[0]  = true, --SO_OPAQUE_FLAG = 1, deferred hack
 	[1]  = true, --SO_OPAQUE_FLAG = 1,
@@ -444,8 +311,6 @@ local unitDrawBins = nil -- this also controls wether cusgl4 is on at all!
 
 local objectIDtoDefID = {}
 
-local processedCounter = 0 -- This is incremented on every update, and is used to identify which objects are no longer drawn
-
 local shaders = {}         -- double nested table of {drawflag : {"units":shaderID}}
 
 local modelsVertexVBO = nil
@@ -481,27 +346,12 @@ end
 
 local featuresDefsWithAlpha = {}
 
-local function GetShader(drawPass, objectDefID)
-	if objectDefID == nil then
-		return false
-	end
-	if objectDefID >= 0 then
-		return shaders[drawPass]['unit']
-	else
-		if featuresDefsWithAlpha[objectDefID] then
-			return shaders[drawPass]['tree']
-		else
-			return shaders[drawPass]['feature']
-		end
-	end
-end
-
 local function GetShaderName(drawPass, objectDefID)
 	if objectDefID == nil then
 		return false
 	end
 	if objectDefID >= 0 then
-		return 'unit'
+		return objectDefToUniformBin[objectDefID]
 	else
 		if featuresDefsWithAlpha[objectDefID] then
 			return 'tree'
@@ -511,47 +361,6 @@ local function GetShaderName(drawPass, objectDefID)
 	end
 end
 
-local function SetFixedStatePre(drawPass, shaderID)
-	if HasBit(drawPass, 4) then
-		gl.ClipDistance(2, true)
-	elseif HasBit(drawPass, 8) then
-		gl.ClipDistance(2, true)
-	end
-end
-
-local function SetFixedStatePost(drawPass, shaderID)
-	if HasBit(drawPass, 4) then
-		gl.ClipDistance(2, false)
-	elseif HasBit(drawPass, 8) then
-		gl.ClipDistance(2, false)
-	end
-end
-
-local function SetShaderUniforms(drawPass, shaderID, uniformBinID)
-	--if true then return end
-	gl.UniformInt(gl.GetUniformLocation(shaderID, "drawPass"), drawPass)
-	if drawPass <= 2 then
-		gl.Uniform(gl.GetUniformLocation(shaderID, "clipPlane2"), 0.0, 0.0, 0.0, 1.0)
-	elseif drawPass == 16 then
-		--gl.Uniform(gl.GetUniformLocation(shaderID, "alphaCtrl"), alphaThresholdOpaque, 1.0, 0.0, 0.0)
-		-- set properly by default
-	end
-
-	for uniformLocationName, uniformValue in pairs(uniformBins[uniformBinID]) do
-		--Spring.Echo("Setting uniform",uniformLocationName, uniformValue)
-		if uniformLocationName == 'bitOptions' then
-			gl.UniformInt(gl.GetUniformLocation(shaderID, uniformLocationName), uniformValue)
-		else
-			gl.Uniform(gl.GetUniformLocation(shaderID, uniformLocationName), uniformValue)
-		end
-	end
-
-	if HasBit(drawPass, 4) then
-		gl.Uniform(gl.GetUniformLocation(shaderID, "clipPlane2"), 0.0, 1.0, 0.0, 0.0)
-	elseif HasBit(drawPass, 8) then
-		gl.Uniform(gl.GetUniformLocation(shaderID, "clipPlane2"), 0.0, -1.0, 0.0, 0.0)
-	end
-end
 ------------------------- SHADERS                   ----------------------
 ------------------------- LOADING OLD CUS MATERIALS ----------------------
 local luaShaderDir = "LuaUI/Widgets/Include/"
@@ -684,7 +493,7 @@ local function dumpShaderCodeToInfolog(defs, src, filename) -- no IO in unsynced
 	Spring.Echo(src)
 end
 
-local function CompileLuaShader(shader, definitions, plugIns, addName)
+local function CompileLuaShader(shader, definitions, plugIns, addName, material)
 	--Spring.Echo(" CompileLuaShader",shader, definitions, plugIns, addName)
 	if definitions == nil or definitions == {} then
 		Spring.Echo(addName, "nul definitions", definitions)
@@ -705,6 +514,10 @@ local function CompileLuaShader(shader, definitions, plugIns, addName)
 
 	-- Then the engineUniformBufferDefs (see LuaShader.lua)
 	shader.definitions = shader.definitions .. engineUniformBufferDefs
+		.. "\n#define CUS_MATERIAL_OPTIONS " .. material.bitOptions .. "\n"
+	if material.constantNormal then
+		shader.definitions = shader.definitions .. "#define CUS_CONSTANT_NORMAL\n"
+	end
 
 	--// insert small pieces of code named `plugins`
 	--// this way we can use a basic shader and add some simple vertex animations etc.
@@ -740,24 +553,29 @@ local function CompileLuaShader(shader, definitions, plugIns, addName)
 		return nil
 	end
 
-	return (compilationResult and luaShader) or nil
+	-- LuaShader has already queried the linked program's active uniforms.
+	-- The shadow pass, for example, needs only the alpha texture for trees.
+	local slots = {}
+	for sampler, slot in pairs(shader.uniformInt) do
+		if luaShader.uniforms[sampler] then slots[#slots + 1] = slot end
+	end
+	table.sort(slots)
+	luaShader.textureSlots = slots
+	return luaShader
 end
 
 local function compileMaterialShader(template, name)
-	--Spring.Echo("Compiling", template, name)
+	local material = uniformBins[name == "tree" and "feature" or name]
 	local forwardShader = CompileLuaShader(template.shader, template.shaderDefinitions, template.shaderPlugins,
-		name .. "_forward")
+		name .. "_forward", material)
 	local shadowShader = CompileLuaShader(template.shadow, template.shadowDefinitions, template.shaderPlugins,
-		name .. "_shadow")
+		name .. "_shadow", material)
 	local deferredShader = CompileLuaShader(template.deferred, template.deferredDefinitions, template.shaderPlugins,
-		name .. "_deferred")
-	local reflectionShader = CompileLuaShader(template.reflection, template.reflectionDefinitions, template
-	.shaderPlugins, name .. "_reflection")
+		name .. "_deferred", material)
+	local reflectionShader = CompileLuaShader(template.reflection, template.reflectionDefinitions, template.shaderPlugins,
+		name .. "_reflection", material)
 
-	for k = 1, #drawBinKeys do
-		local flag = drawBinKeys[k]
-		shaders[flag][name] = forwardShader
-	end
+	shaders[1][name] = forwardShader
 	shaders[0][name] = deferredShader
 	shaders[5][name] = reflectionShader
 	shaders[16][name] = shadowShader
@@ -786,7 +604,30 @@ local blankNormalMap = "unittextures/blank_normal.dds"
 
 local fastObjectDefIDtoTextureKey = {} -- positive unitDefID or negative featureDefID to texture key
 
+-- A one-texel map or a repeated BC3 block with identical RGB endpoints
+-- has a single tangent-space normal. Check once per asset, including overrides.
+-- Anything else keeps the full per-fragment normal mapping path.
+local function hasConstantNormal(path)
+	if path:sub(-4):lower() ~= ".dds" then return false end
+	local data = VFS.LoadFile(path)
+	if not data or data:sub(1, 4) ~= "DDS " or #data <= 128 then return false end
+	if data:sub(13, 20) == "\1\0\0\0\1\0\0\0" then return true end
+	if data:sub(85, 88) ~= "DXT5" or #data % 16 ~= 0 then return false end
+	local block = data:sub(129, 144)
+	if block:sub(9, 10) ~= block:sub(11, 12) then return false end
+	-- Bound temporary allocations even for multi-megabyte faction atlases.
+	local chunk = block:rep(4096)
+	local start = 129
+	while start + #chunk - 1 <= #data do
+		if data:sub(start, start + #chunk - 1) ~= chunk then return false end
+		start = start + #chunk
+	end
+	return data:sub(start) == chunk:sub(1, #data - start + 1)
+end
+
 local function initBinsAndTextures()
+	local unitMaterials, constantNormals = {}, {}
+	objectDefToUniformBin, fastObjectDefIDtoTextureKey = {}, {}
 	-- All factions reuse textures across many definitions. Cache missing optional
 	-- textures too, but only for this initialization so reloads see new files.
 	local exists = {}
@@ -861,16 +702,18 @@ local function initBinsAndTextures()
 	for unitDefID, unitDef in pairs(UnitDefs) do
 		-- Recoil allocates fresh model and customParams tables on every read.
 		local model = unitDef.model
-		if model then
-			local textures, params = model.textures, unitDef.customParams
+		local textures = model and model.textures
+		if textures and textures.tex1 and textures.tex2 then
+			local params = unitDef.customParams
 			local normal = getNormal(params)
 			local wreck1 = getWreckTexture("unittextures/" .. textures.tex1, params.wrecktex1, normal)
 			local wreck2 = getWreckTexture("unittextures/" .. textures.tex2, params.wrecktex2, normal)
 			local wreckNormal = getWreckTexture(normal, nil, normal)
 			local hasWreck = wreck1 ~= normal and wreck2 ~= normal and wreckNormal ~= normal
-			local suffix = hasWreck and "_unit_health" or "_unit"
-			local bin = (params.faction or "arm"):lower() .. suffix
-			objectDefToUniformBin[unitDefID] = uniformBins[bin] and bin or "arm" .. suffix
+			if constantNormals[normal] == nil then constantNormals[normal] = hasConstantNormal(normal) end
+			local material = hasWreck and "unit_health" or (constantNormals[normal] and "unit" or "unit_detail")
+			objectDefToUniformBin[unitDefID] = material
+			unitMaterials[material] = true
 			registerTextures(unitDefID, textures, normal, wreck1, wreck2, wreckNormal)
 		end
 	end
@@ -878,14 +721,16 @@ local function initBinsAndTextures()
 	Spring.Echo("[CUS GL4] Init Feature bins")
 	for featureDefID, featureDef in pairs(FeatureDefs) do
 		local model = featureDef.model
-		if model then
-			local normal = getNormal(featureDef.customParams, model.textures)
+		local textures = model and model.textures
+		if textures then
+			local normal = getNormal(featureDef.customParams, textures)
 			local id = -featureDefID
 			objectDefToUniformBin[id] = "feature"
 			featuresDefsWithAlpha[id] = true
-			registerTextures(id, model.textures, normal, false, false, false)
+			registerTextures(id, textures, normal, false, false, false)
 		end
 	end
+	return unitMaterials
 end
 
 local firstOpaqueDraw = true
@@ -912,7 +757,6 @@ end
 
 local badassigns = {} -- a table of unitDefs so that we only warn once
 
-local asssigncalls = 0
 --- Assigns a unit to a material bin
 -- This function gets called from AddUnit every time a unit enters drawrange (or gets its flags changed)
 -- @param objectID The unitID of the unit, or negative for featureID's
@@ -922,7 +766,6 @@ local asssigncalls = 0
 -- @param textures A table of {bindPosition:texturename} for this unit
 -- @param texKey A unique key hashed from the textures names, bindpositions
 local function AsssignObjectToBin(objectID, objectDefID, flag, shader, textures, texKey, uniformBinID, calledfrom)
-	asssigncalls = (asssigncalls + 1) % (2 ^ 20)
 	shader = shader or GetShaderName(flag, objectDefID)
 	texKey = texKey or fastObjectDefIDtoTextureKey[objectDefID]
 
@@ -955,7 +798,7 @@ local function AsssignObjectToBin(objectID, objectDefID, flag, shader, textures,
 	local unitDrawBinsFlagShaderUniforms = unitDrawBinsFlagShader[uniformBinID]
 
 	if unitDrawBinsFlagShaderUniforms[texKey] == nil then
-		local t0 = Spring.GetTimerMicros()
+		local t0 = debugmode and Spring.GetTimerMicros()
 		local mybinVAO = gl.GetVAO()
 		local mybinIBO = gl.GetVBO(GL.ARRAY_BUFFER, true)
 
@@ -1115,12 +958,13 @@ local function AddObject(objectID, drawFlag, reason)
 	local objectDefID
 	if objectID >= 0 then
 		objectDefID = Spring.GetUnitDefID(objectID)
-		objectIDtoDefID[objectID] = objectDefID
 	else
-		objectDefID = -1 * Spring.GetFeatureDefID(-1 * objectID)
-		objectIDtoDefID[objectID] = objectDefID
+		local featureDefID = Spring.GetFeatureDefID(-objectID)
+		if featureDefID then objectDefID = -featureDefID end
 	end
-	if objectDefID == nil then return end -- This bail is needed so that we dont add/update units that dont actually exist any more, when cached from the catchup phase
+	-- Keep the engine's draw mask if the object vanished or has no CUS material.
+	if not objectDefID or not fastObjectDefIDtoTextureKey[objectDefID] then return end
+	objectIDtoDefID[objectID] = objectDefID
 
 	for k = 1, #drawBinKeys do
 		local flag = drawBinKeys[k]
@@ -1306,179 +1150,97 @@ local function RemoveObject(objectID, reason) -- we get pos/neg objectID here
 	--Spring.Debug.TableEcho(unitDrawBins)
 end
 
-local spGetUnitHealth = Spring.GetUnitHealth
+local spGetUnitIsBeingBuilt = Spring.GetUnitIsBeingBuilt
 local spGetUnitIsCloaked = Spring.GetUnitIsCloaked
 
 local function ProcessUnits(units, drawFlags, reason)
-	--processedCounter = (processedCounter + 1) % (2 ^ 16
 	for i = 1, #units do
-		local unitID = units[i]
-		local drawFlag = drawFlags[i]
-		if debugmode then Spring.Echo("ProcessUnit", unitID, drawFlag) end
-		local _, _, _, _, buildpercent = spGetUnitHealth(unitID)
-
-		if drawFlag % 4 > 1 then -- check if its at least in opaque or alpha pass
-			if unitsInViewport[unitID] == nil then
-				-- CALL the UnitViewportAPI
-				numUnitsInViewport = numUnitsInViewport + 1
+		local unitID, flag = units[i], drawFlags[i]
+		local previous = overriddenUnits[unitID]
+		if flag == 0 or flag >= 32 then
+			if previous then RemoveObject(unitID, reason) end
+		elseif flag ~= previous then
+			-- Only query construction and cloak state for changes that can draw.
+			local _, progress = spGetUnitIsBeingBuilt(unitID)
+			if (not progress or progress >= 1) and not spGetUnitIsCloaked(unitID) then
+				if previous then
+					UpdateObject(unitID, flag, reason)
+				else
+					AddObject(unitID, flag, reason)
+				end
 			end
-			unitsInViewport[unitID] = true
-		else
-			if unitsInViewport[unitID] then
-				-- CALL the UnitViewportAPI
-				numUnitsInViewport = numUnitsInViewport - 1
-			end
-			unitsInViewport[unitID] = nil
-		end
-
-		if (drawFlag == 0) or (drawFlag >= 32) then
-			RemoveObject(unitID, reason)
-		elseif (buildpercent and buildpercent < 1) or spGetUnitIsCloaked(unitID) then
-			--under construction
-			--using processedUnits here actually good, as it will dynamically handle unitfinished and cloak on-off
-		else
-			--Spring.Echo("ProcessUnit", unitID, drawFlag)
-			if overriddenUnits[unitID] == nil then --object was not seen
-				AddObject(unitID, drawFlag, reason)
-			else                          --if overriddenUnits[unitID] ~= drawFlag then --flags have changed
-				UpdateObject(unitID, drawFlag, reason)
-			end
-			-- processedUnits[unitID] = processedCounter
 		end
 	end
-
-	-- for unitID, _ in pairs(overriddenUnits) do
-	-- 	if processedUnits[unitID] ~= processedCounter then --object was not updated thus was removed
-	-- 		RemoveObject(unitID)
-	-- 	end
-	-- end
 end
-
 
 local function ProcessFeatures(features, drawFlags, reason)
-	-- processedCounter = (processedCounter + 1) % (2 ^ 16)
-
 	for i = 1, #features do
-		local featureID = features[i]
-		local drawFlag = drawFlags[i]
-
-		if drawFlag % 4 > 1 then
-			if featuresInViewport[featureID] == nil then
-				-- CALL the UnitViewportAPI
-				numFeaturesInViewport = numFeaturesInViewport + 1
+		local featureID, flag = features[i], drawFlags[i]
+		local previous = overriddenFeatures[featureID]
+		-- Negative IDs distinguish features from units. Leave zero to the engine.
+		if featureID > 0 and flag ~= previous then
+			if flag == 0 or flag >= 32 then
+				if previous then RemoveObject(-featureID, reason) end
+			elseif previous then
+				UpdateObject(-featureID, flag, reason)
+			else
+				AddObject(-featureID, flag, reason)
 			end
-			featuresInViewport[featureID] = true
-		else
-			if featuresInViewport[featureID] then
-				-- CALL the UnitViewportAPI
-				numFeaturesInViewport = numFeaturesInViewport - 1
-			end
-			featuresInViewport[featureID] = nil
 		end
-		-- TODO: this is the nastiest hack in the world, because zero is positive, and we can get features that have a featureID of 0.
-		-- we will solve this by simply not CUS-ing a feature that has an ID of 0
-		-- I leave this wonderful bug to any future soul who has to maintain this
-		if featureID > 0 then
-			--Spring.Echo("ProcessFeature", featureID	, drawFlag)
-			if (drawFlag == 0) or (drawFlag >= 32) then
-				RemoveObject(-1 * featureID, reason)
-			elseif overriddenFeatures[featureID] == nil then --object was not seen
-				AddObject(-1 * featureID, drawFlag, reason)
-			else                                    --if overriddenFeatures[featureID] ~= drawFlag then --flags have changed
-				UpdateObject(-1 * featureID, drawFlag, reason)
-			end
-			-- processedFeatures[featureID] = processedCounter
-		end
-		-- processedFeatures[featureID] = processedCounter
 	end
-
-	-- for featureID, _ in pairs(overriddenFeatures) do
-	-- 	if processedFeatures[featureID] ~= processedCounter then --object was not updated thus was removed
-	-- 		RemoveObject(-1 * featureID)
-	-- 	end
-	-- end
 end
 
-local shaderactivations = 0
-
-local shaderOrder = { 'tree', 'feature', 'unit', } -- this forces ordering, no real reason to do so, just for testing
-
-local drawpassstats = {}                       -- a table of drawpass number and the actual number of units and batches performed by that pass
-for drawpass, _ in pairs(overrideDrawFlagsCombined) do drawpassstats[drawpass] = { shaders = 0, batches = 0, units = 0 } end
-
-local function printDrawPassStats()
-	res = ""
-	for drawpass, stats in pairs(drawpassstats) do
-		res = res .. string.format("Pass_%d: %d/%d/%d  ", drawpass, stats.shaders, stats.batches, stats.units)
-	end
-	return res
-end
+local shaderOrder = { "tree", "feature", "unit", "unit_detail", "unit_health" }
+local boundTextures = {}
 
 local function ExecuteDrawPass(drawPass)
-	--defersubmissionupdate = (defersubmissionupdate + 1) % 10;
-	local batches = 0
-	local units = 0
-	local shaderswaps = 0
+	local batches, units, shaderswaps = 0, 0, 0
+	local bins = unitDrawBins[drawPass]
+	local clip = HasBit(drawPass, 4) or HasBit(drawPass, 8)
+	-- Many models have open surfaces (rotors, barrels, fins). Keep both sides.
 	gl.Culling(false)
-	--for shaderName, data in pairs(unitDrawBins[drawPass]) do
+	if clip then gl.ClipDistance(2, true) end
 	for _, shaderName in ipairs(shaderOrder) do
-		if unitDrawBins[drawPass][shaderName] then
-			local data = unitDrawBins[drawPass][shaderName]
-			local unitscountforthisshader = 0
-			--Spring.Echo("uniformBinID", uniformBinID)
-
-			for _, uniformBin in pairs(data) do
-				for _, texAndObj in pairs(uniformBin) do
-					unitscountforthisshader = unitscountforthisshader + texAndObj.numobjects
-				end
-			end
-
-			local shaderTable = shaders[drawPass][shaderName]
-
-			if unitscountforthisshader > 0 then
-				gl.UseShader(shaderTable.shaderObj)
-				shaderswaps = shaderswaps + 1
-				for uniformBinID, uniformBin in pairs(data) do
-					--Spring.Echo("Shadername", shaderId.shaderName,"uniformBinID", uniformBinID)
-					--local uniforms = uniformBins[uniformBinID]
-
-					-- TODO: only activate shader if we actually have units in its bins?
-					SetShaderUniforms(drawPass, shaderTable.shaderObj, uniformBinID)
-
-					for _, texAndObj in pairs(uniformBin) do
-						if texAndObj.numobjects > 0 then
-							batches = batches + 1
-							units = units + texAndObj.numobjects
-							local mybinVAO = texAndObj.VAO
-							for bindPosition, tex in pairs(texAndObj.textures) do
-								-- if Spring.GetGameFrame() % 60 == 0 then
-								--Spring.Echo(bindPosition, tex)
-								-- end
-								gl.Texture(bindPosition, tex)
-							end
-
-							SetFixedStatePre(drawPass, shaderTable)
-							shaderactivations = shaderactivations + 1
-
-							mybinVAO:Submit()
-
-							SetFixedStatePost(drawPass, shaderTable)
-
-							for bindPosition, tex in pairs(texAndObj.textures) do
-								gl.Texture(bindPosition, false)
+		local data = bins[shaderName]
+		if data then
+			local shader = shaders[drawPass][shaderName]
+			local slots = shader.textureSlots
+			local active = false
+			for uniformBinID, materials in pairs(data) do
+				for _, batch in pairs(materials) do
+					if batch.numobjects > 0 then
+						if not active then
+							gl.UseShader(shader.shaderObj)
+							active = true
+							shaderswaps = shaderswaps + 1
+							local uniforms = shader.uniforms
+							if uniforms.drawPass then gl.UniformInt(uniforms.drawPass.location, drawPass) end
+							if uniforms.brightnessFactor then
+								gl.Uniform(uniforms.brightnessFactor.location, uniformBins[uniformBinID].brightnessFactor)
 							end
 						end
+						for i = 1, #slots do
+							local slot = slots[i]
+							local texture = batch.textures[slot]
+							if boundTextures[slot] ~= texture then
+								gl.Texture(slot, texture or false)
+								boundTextures[slot] = texture
+							end
+						end
+						batch.VAO:Submit()
+						batches = batches + 1
+						units = units + batch.numobjects
 					end
 				end
-
-				gl.UseShader(0)
 			end
 		end
 	end
-
-	--drawpassstats[drawPass].batches = batches
-	--drawpassstats[drawPass].units = units
-	--drawpassstats[drawPass].shaders = shaderswaps
+	if shaderswaps > 0 then gl.UseShader(0) end
+	for slot in pairs(boundTextures) do
+		gl.Texture(slot, false)
+		boundTextures[slot] = nil
+	end
+	if clip then gl.ClipDistance(2, false) end
 	return batches, units, shaderswaps
 end
 
@@ -1504,10 +1266,10 @@ local function initGL4()
 	Spring.Echo("[CUS GL4] Initializing materials")
 	initMaterials()
 
+	Spring.Echo("[CUS GL4] Initializing bins")
+	local unitMaterials = initBinsAndTextures()
 	Spring.Echo("[CUS GL4] Compiling Shaders")
-	-- Initialize shaders types like so::
-	-- shaders[0]['unit_deferred'] = LuaShaderObject
-	compileMaterialShader(unitsNormalMapTemplate, "unit")
+	for material in pairs(unitMaterials) do compileMaterialShader(unitsNormalMapTemplate, material) end
 	compileMaterialShader(featuresNormalMapTemplate, "feature")
 	compileMaterialShader(treesNormalMapTemplate, "tree")
 
@@ -1522,10 +1284,6 @@ local function initGL4()
 
 	modelsVertexVBO:ModelsVBO()
 	modelsIndexVBO:ModelsVBO()
-
-	Spring.Echo("[CUS GL4] Initializing bins")
-
-	initBinsAndTextures()
 
 	Spring.Echo("[CUS GL4] Collecting units")
 	Spring.ClearUnitsPreviousDrawFlag()
@@ -1725,13 +1483,11 @@ function gadget:Shutdown()
 	for featureID, _ in pairs(overriddenFeatures) do
 		RemoveObject(-1 * featureID, "shutdown")
 	end
-	if unitDrawBins then
-		for drawFlag, bins in pairs(unitDrawBins) do
-			for shaderName, _ in pairs(bins) do
-				shaders[drawFlag][shaderName]:Finalize()
-			end
-		end
+	-- Release even programs that never received any units.
+	for _, programs in pairs(shaders) do
+		for _, shader in pairs(programs) do shader:Finalize() end
 	end
+	shaders = {}
 	modelsVertexVBO = nil
 	modelsIndexVBO = nil
 
@@ -1742,37 +1498,7 @@ function gadget:Shutdown()
 	--gadgetHandler:RemoveChatAction("cusgl4updaterate")
 end
 
-local totalbatches = 0
-local totalunits = 0
-
 local updateframe = 0
-
-local updatecount = 0
-
-local prevobjectcount = 0
-
-
-local function countbintypes(flagarray)
-	local fwcnt = 0
-	local defcnt = 0
-	local reflcnt = 0
-	local shadcnt = 0
-
-	for i = 1, #flagarray do
-		local flag = flagarray[i]
-		if HasBit(flag, 1) then
-			fwcnt = fwcnt + 1
-			defcnt = defcnt + 1
-		end
-		if HasBit(flag, 4) then
-			reflcnt = reflcnt + 1
-		end
-		if HasBit(flag, 16) then
-			shadcnt = shadcnt + 1
-		end
-	end
-	return fwcnt, defcnt, reflcnt, shadcnt
-end
 
 local destroyedUnitIDs = {} -- maps unitID to drawflag
 local destroyedUnitDrawFlags = {}
@@ -1822,25 +1548,13 @@ function gadget:FeatureDestroyed(featureID)
 	destroyedFeatureDrawFlags[numdestroyedFeatures] = 0
 end
 
-local firstDraw = false
 function gadget:DrawWorldPreUnit()
-	--function gadget:DrawGenesis() -- nope, shadow flags still a frame late https://github.com/beyond-all-reason/spring/issues/264
 	if unitDrawBins == nil then return end
 
 	updateframe = (updateframe + 1) % updaterate
-
 	if updateframe == 0 then
-		local t0 = Spring.GetTimerMicros()
-		-- local units, drawFlagsUnits = Spring.GetRenderUnits(overrideDrawFlag, true)
-		-- local features, drawFlagsFeatures = Spring.GetRenderFeatures(overrideDrawFlag, true)
 		local units, drawFlagsUnits = Spring.GetRenderUnitsDrawFlagChanged(true)
 		local features, drawFlagsFeatures = Spring.GetRenderFeaturesDrawFlagChanged(true)
-		--if (Spring.GetGameFrame() % 31)  == 0 then
-		--	Spring.Echo("Updatenums", #units, #features, # drawFlagsUnits, #drawFlagsFeatures, numdestroyedUnits, numdestroyedFeatures)
-		--	Spring.Echo(printDrawPassStats())
-		--end
-		local totalobjects = #units + #features + numdestroyedUnits + numdestroyedFeatures
-
 		if debugmode and (#destroyedUnitIDs > 0 or #units > 0) then Spring.Echo("Processing", #units, #destroyedUnitIDs) end
 		if numdestroyedUnits > 0 then
 			ProcessUnits(destroyedUnitIDs, destroyedUnitDrawFlags, "destroyed")
@@ -1859,59 +1573,12 @@ function gadget:DrawWorldPreUnit()
 			end
 			numdestroyedFeatures = 0
 		end
-		if firstDraw then
-			local firstfeatures = Spring.GetVisibleFeatures()
-			local firstdrawFlagsFeatures = {}
-			local validFirstFeatures = {}
-			local numfirstfeatures = 0
-			for i, featureID in ipairs(firstfeatures) do
-				local flag = Spring.GetFeatureDrawFlag(featureID)
-				if flag and flag > 0 then
-					numfirstfeatures = numfirstfeatures + 1
-					validFirstFeatures[numfirstfeatures] = featureID
-					firstdrawFlagsFeatures[numfirstfeatures] = flag
-				end
-			end
-			ProcessFeatures(validFirstFeatures, firstdrawFlagsFeatures, "firstDraw")
 
-			local firstunits = Spring.GetVisibleUnits()
-			local firstdrawFlagsUnits = {}
-			for i, unitID in ipairs(firstunits) do firstdrawFlagsUnits[i] = 1 + 4 + 16 end
-			ProcessUnits(firstunits, firstdrawFlagsUnits, "firstDraw")
-
-			firstDraw = false
-		end
-
-
-		ProcessUnits(units, drawFlagsUnits, "changed")
-		ProcessFeatures(features, drawFlagsFeatures, "changed")
-
-		local deltat = Spring.DiffTimers(Spring.GetTimerMicros(), t0, nil) -- in ms
-		--Spring.Echo(deltat)
-		if (deltat > 2) and perfdebug then
-			local usecperobjectchange = (1000 * deltat) / (totalobjects)
-			Spring.Echo("[CUS GL4] [", Spring.GetDrawFrame(), "]", totalobjects, " Update time 2 < ", deltat,
-				string.format("ms, per object change: %.2fus ", usecperobjectchange), totalobjects, 'objs')
-			-- PERF CONCULUSION:
-			-- Additions of units are about 30 uS
-			-- Removals of units is about 50 uS
-			-- After faster texture key lookups, this has dropped significantly:
-			-- Additions of units are about 7 uS
-			-- Removals of units is about 10 uS
-			-- Using shared deferred and forward bin perf is now even closer:
-			-- Addition 6 us
-			-- Removal 7 us
-			-- Further optimizations:
-			-- addition is 2.2us per unit
-			-- removal is 3.2us per unit
-			-- After only handling fw, refl and shadow:
-			-- Addition is 1.98us per unit
-			-- removal is 2.40 us per unit
-		end
+		if #units > 0 then ProcessUnits(units, drawFlagsUnits, "changed") end
+		if #features > 0 then ProcessFeatures(features, drawFlagsFeatures, "changed") end
 	end
 end
 
-local nightFactorBins = { tree = 1.3, feature = 1.3, featurepbr = 1.3, treepbr = 1.3 }
 local lastSunChanged = -1
 function gadget:SunChanged()
   local df = Spring.GetDrawFrame()
@@ -1924,12 +1591,7 @@ function gadget:SunChanged()
     nightFactor = (nf.red + nf.green + nf.blue) * (1.0 / 3.0)
   end
 
-  for uniformBinName, defaultBrightnessFactor in pairs(nightFactorBins) do
-    local ub = uniformBins[uniformBinName]
-    if ub then
-      ub.brightnessFactor = defaultBrightnessFactor * nightFactor
-    end
-  end
+  uniformBins.feature.brightnessFactor = 1.3 * nightFactor
 end
 
 local function drawPassBitsToNumber(opaquePass, deferredPass, drawReflection, drawRefraction)

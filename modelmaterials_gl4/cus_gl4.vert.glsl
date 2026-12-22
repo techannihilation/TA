@@ -102,7 +102,10 @@ const float vertexDisplacement = 6.0; // Strength of vertex displacement on heal
 const float treadsvelocity = 0.5;
 #line 10200
 
-uniform int bitOptions;
+const int bitOptions = CUS_MATERIAL_OPTIONS;
+#ifdef CUS_CONSTANT_NORMAL
+	uniform sampler2D normalTex;
+#endif
 //int bitOptions = 1 +  2 + 8 + 16 + 128 + 256 + 512;
 
 //uniform vec4 clipPlane2 = vec4(0.0, 0.0, 0.0, 1.0); //water clip plane
@@ -122,6 +125,9 @@ out Data {
 	vec3 worldTangent;
 	vec3 worldBitangent;
 	vec3 worldNormal;
+	#ifdef CUS_CONSTANT_NORMAL
+		vec3 lightingNormal;
+	#endif
 
 	vec2 uvCoords;
 	flat vec4 teamCol; // .a contains selectedness
@@ -435,6 +441,12 @@ void main(void)
 	worldTangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceTangent);
 	worldBitangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceBitangent);
 	worldNormal = RotateByQuaternion(modelToWorldTX.quat, modelVertexNormal);
+	#ifdef CUS_CONSTANT_NORMAL
+		// With constant coefficients, the TBN product commutes with interpolation.
+		// Keep the geometric normal separate for the selection highlight.
+		vec3 mappedNormal = texelFetch(normalTex, ivec2(0), 0).rgb * 2.0 - 1.0;
+		lightingNormal = mat3(worldTangent, worldBitangent, worldNormal) * mappedNormal;
+	#endif
 
 	pieceVertexPosOrig.w = modelPos.y / (max(1.0, UNITUNIFORMS.userDefined[2].w)); //11 is unit height
 
