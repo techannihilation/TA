@@ -172,7 +172,11 @@ local function ExplosionProfile(def, custom, visuals)
 	}
 end
 
+-- Several light sliders can change in one preset. Rebuild once before the
+-- first collection or weapon event that needs the new values.
+local profilesDirty = true
 local function LoadWeaponDefs()
+	profilesDirty = false
 	lastCollectionFrame = nil
 	-- Recoil builds a table for each read of customParams, visuals and damages.
 	for id = 1, #WeaponDefs do
@@ -354,6 +358,7 @@ local function GetProjectileLights(beams, beamCount, points, pointCount)
 	if not enableDeferred then return beams, beamCount, points, pointCount, false end
 	-- Visibility changes between draws even when paused. Only reuse synced
 	-- state for IDs still visible in the same frame. Terrain is unsynced.
+	if profilesDirty then LoadWeaponDefs() end
 	local frame = Spring.GetGameFrame()
 	local sameFrame = lastCollectionFrame == frame
 	lastCollectionFrame = frame
@@ -470,6 +475,7 @@ end
 -- Weapon effects
 
 local function GadgetWeaponExplosion(px, py, pz, weaponID)
+	if profilesDirty then LoadWeaponDefs() end
 	local conf = weaponConf[weaponID]
 	if not conf then return end
 	local lups = WG.Lups
@@ -520,6 +526,7 @@ local function GadgetWeaponExplosion(px, py, pz, weaponID)
 end
 
 local function GadgetWeaponBarrelfire(px, py, pz, weaponID)
+	if profilesDirty then LoadWeaponDefs() end
 	local conf = weaponConf[weaponID]
 	if not enableDeferred or not conf then return end
 	explosionLightsCount = explosionLightsCount + 1
@@ -552,27 +559,27 @@ local lights = {
 	setGlobalBrightness = function(value)
 		if globalLightMult == value then return end
 		globalLightMult = value
-		LoadWeaponDefs()
+		profilesDirty = true
 	end,
 	setGlobalRadius = function(value)
 		if globalRadiusMult == value then return end
 		globalRadiusMult = value
-		LoadWeaponDefs()
+		profilesDirty = true
 	end,
 	setLaserBrightness = function(value)
 		if globalLightMultLaser == value then return end
 		globalLightMultLaser = value
-		LoadWeaponDefs()
+		profilesDirty = true
 	end,
 	setLaserRadius = function(value)
 		if globalRadiusMultLaser == value then return end
 		globalRadiusMultLaser = value
-		LoadWeaponDefs()
+		profilesDirty = true
 	end,
 	setLife = function(value)
 		if globalLifeMult == value then return end
 		globalLifeMult = value
-		LoadWeaponDefs()
+		profilesDirty = true
 	end,
 	setHeatDistortion = function(value) enableHeatDistortion = value end,
 	setNanolaser = function(value) enableNanolaser = value end,
@@ -590,7 +597,6 @@ function widget:Initialize()
 	if not WG.DeferredLighting_RegisterFunction then
 		widgetHandler:EnableWidget("Deferred rendering")
 	end
-	LoadWeaponDefs()
 	WG.lighteffects = lights
 
 	-- handler=true gives us the raw widget handler, which requires an owner.
@@ -632,5 +638,5 @@ function widget:SetConfigData(data)
 	if data.enableHeatDistortion ~= nil then enableHeatDistortion = data.enableHeatDistortion end
 	if data.enableDeferred ~= nil then lights.setDeferred(data.enableDeferred) end
 	if data.enableNanolaser ~= nil then enableNanolaser = data.enableNanolaser end
-	if WG.lighteffects == lights then LoadWeaponDefs() end
+	profilesDirty = true
 end

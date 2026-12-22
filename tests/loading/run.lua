@@ -3,6 +3,14 @@ local function loadIn(path, env)
     return setfenv(assert(loadfile(path)), setmetatable(env, {__index = _G}))()
 end
 
+-- The loading screen must leave saved graphics settings alone.
+local graphics = {GroundDetail=90, GrassDetail=5, GroundDecals=1, MSAALevel=4}
+loadIn("luaintro/springconfig.lua", {Spring = {
+    GetConfigInt = function(key, default) return graphics[key] or default end,
+    SetConfigInt = function(key) assert(graphics[key] == nil, "startup overwrote " .. key) end,
+    SetConfigFloat = function() end,
+}})
+
 -- Reject unsupported engines before parsing any game definitions.
 local function checkRelease(version, supported)
     local major, minor, patch = version:match("^(%d+)%.(%d+)%.(%d+)")

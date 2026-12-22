@@ -19,6 +19,15 @@ local defs = {
     weapon("DGun", {expl_light_color = "1 0.45 0.45", expl_light_life = "10"}),
     weapon("MissileLauncher", {light_skip = "1", expl_light_skip = "1"}),
 }
+-- Reading a weapon's customParams materializes a table in Recoil.
+local firstParams, profileReads = defs[1].customParams, 0
+defs[1].customParams = nil
+setmetatable(defs[1], {__index = function(_, key)
+    if key == "customParams" then
+        profileReads = profileReads + 1
+        return firstParams
+    end
+end})
 local projectiles = {
     [1] = {weapon = 1}, [2] = {weapon = 1, horizontal = true},
     [3] = {weapon = 2, height = 50}, [4] = {weapon = 3},
@@ -143,12 +152,14 @@ assert(not collect(0, 3))
 assert(points[3].py == 40 and calls.position == 1)
 assert(collect(0, 3))
 
+local beforePreset = profileReads
 lights.setGlobalBrightness(2)
 lights.setGlobalRadius(1)
 lights.setLaserBrightness(1)
 lights.setLaserRadius(1.5)
 visible = {1, 2, 7, 4, 5}
 assert(not collect(1, 4))
+assert(profileReads == beforePreset + 1, "a preset should rebuild all weapon profiles just once")
 assert(calls.def == 5 and calls.heat == 1 and calls.camera == 1 and calls.sphere == 1)
 assert(particles[1].class == "JitterParticles2" and particles[1].options.size == 30)
 assert(points[1].param.radius == 300 and points[2].param.radius == 180)

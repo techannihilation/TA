@@ -33,9 +33,6 @@ Spring.SetConfigInt("MaxDynamicModelLights", 0)
 Spring.SetConfigInt("AllowDeferredMapRendering", 1)
 Spring.SetConfigInt("AllowDeferredModelRendering", 1)
 
--- Enables the DrawGroundDeferred event, which is needed for deferred map edge rendering
-Spring.SetConfigInt("AllowDrawMapDeferredEvents", 1)
-
 -- experimental option to load the game in separate thread.
 Spring.SetConfigInt("LoadingMT", 0) -- defaults to 0
 
@@ -45,15 +42,8 @@ Spring.SetConfigFloat("LuaGarbageCollectionMemLoadMult", 1.10) -- defaults to 1.
 --how many milliseconds the garbage collected can run for in each gc cycle
 Spring.SetConfigFloat("LuaGarbageCollectionRunTimeMult", 1.5) -- defaults to 5.0
 
--- ground mesh detail
+-- Keep the terrain renderer, but respect the player's detail, grass and decal settings.
 Spring.SetConfigInt("ROAM", 1)
-if tonumber(Spring.GetConfigInt("GroundDetail", 1) or 1) < 100 then
-	Spring.SetConfigInt("GroundDetail", 100)
-end
-
-Spring.SetConfigInt("GrassDetail", 0)
-
-Spring.SetConfigInt("GroundDecals", 0)
 
 -- this makes between-simframe interpolation smoother in mid-late game situations
 -- frametimeoffset smoothing, 0 = off (old version), -1 = forced 0.5,  1-20 smooth, recommended = 2-3");
