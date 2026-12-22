@@ -64,7 +64,7 @@ modoptionsDefault['pathfinder'] = 'normal'
 modoptionsDefault['startmetal'] = '1000'
 modoptionsDefault['startenergy'] = '1000'
 modoptionsDefault['fixedallies'] = '1'
-modoptionsDefault['maxunits'] = '1000'
+modoptionsDefault['maxunits'] = '10000'
 modoptionsDefault['disablemapdamage'] = '0'
 
 local modoptions = Spring.GetModOptions()

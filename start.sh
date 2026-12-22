@@ -198,6 +198,7 @@ numallies=0;
 [modoptions]
 {
 minimalsetup=1;
+maxunits=10000;
 }
 gametype=__GAME__;
 ishost=1;
