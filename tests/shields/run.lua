@@ -1,15 +1,55 @@
 -- Run with lua5.1 tests/shields/run.lua from the game root.
 local frame, strength, count, uploads = 0, nil, nil, 0
-local enabled = true
+local enabled, multiple, quality, cameraHeight = true, false, 1, 400
+local calls, mode, cull, lastUpload = {}, nil, nil, nil
 local function noop() end
 local function identity(v) return v end
+local function newBuffer(_, dynamic)
+    local capacity
+    return {
+        Define = function(_, n, layout)
+            capacity = n
+            assert(#layout == (dynamic and 6 or 1))
+        end,
+        Upload = function(_, data, attr, offset, first, last)
+            if not dynamic then
+                assert(capacity == 20 * 7 * 7 * 3 and #data == capacity * 4)
+                return
+            end
+            assert(attr == -1 and offset == 0 and first == 1)
+            assert(last % 24 == 0 and last <= capacity * 24)
+            for i = 1, last do assert(type(data[i]) == "number") end
+            lastUpload = {unpack(data, 1, last)}
+            count = 0
+            for i = 12, 24, 4 do
+                if data[i] < 0 then break end
+                count = count + 1
+            end
+            uploads = uploads + 1
+        end,
+        Delete = noop,
+    }
+end
+
+local function newArray()
+    return {
+        AttachVertexBuffer = noop, AttachInstanceBuffer = noop, Delete = noop,
+        DrawArrays = function(_, primitive, n, first, instances, base)
+            assert(primitive == "triangles" and n == 2940 and first == 0 and instances > 0)
+            calls[#calls+1] = {cull, instances, base or 0}
+        end,
+    }
+end
+
 local env = setmetatable({
+    GG = {Lups = {GetQuality = function() return quality end}},
     gadget = {}, gadgetHandler = {IsSyncedCode = function() return true end},
     SendToUnsynced = function(_, _, _, _, _, _, value) strength = value end,
     Spring = {
         GetGameFrame = function() return frame end,
         GetFrameTimeOffset = function() return 0 end,
-        GetCameraPosition = function() return 0, 400, 0 end,
+        GetCameraPosition = function() return 0, cameraHeight, 0 end,
+        GetGroundExtremes = function() return -5, 400, -5, 400 end,
         GetUnitShieldState = function() return enabled, 2500 end,
         IsUnitSelected = function() error("Shield rendering must ignore selection") end,
         GetProjectileDamages = function(id, armor) assert(armor == 0) return id end,
@@ -19,15 +59,20 @@ local env = setmetatable({
         end,
     },
     Game = {mapSizeX = 4096, mapSizeZ = 4096},
-    GL = {COLOR_BUFFER_BIT = 1, DEPTH_BUFFER_BIT = 2, POLYGON_BIT = 4},
+    GL = {COLOR_BUFFER_BIT = 1, DEPTH_BUFFER_BIT = 2, POLYGON_BIT = 4,
+        TRIANGLES = "triangles", BACK = "back", FRONT = "front"},
     gl = setmetatable({
-        CreateShader = identity,
-        GetNumber = function() error("A single shield should not need an overlap buffer") end,
+        CreateShader = identity, GetVBO = newBuffer, GetVAO = newArray,
+        CreateFBO = identity, CreateTexture = identity, CreateRBO = identity, IsValidFBO = identity,
+        GetNumber = function()
+            assert(multiple, "A single shield should not need an overlap buffer")
+            return 0, 0, 1920, 1012
+        end,
         GetUniformLocation = function(_, name) return name end,
-        Uniform = function(name, _, n) if name == "pulseState" then count = n end end,
-        UniformMatrix = function(name, ...)
-            assert(name == "impacts" and select("#", ...) == 16)
-            uploads = uploads + 1
+        Culling = function(side) cull = side end,
+        UniformInt = function(name, value)
+            assert(name == "surfaceMode")
+            mode = value
         end,
     }, {__index = function() return noop end}),
 }, {__index = _G})
@@ -47,11 +92,12 @@ dome.Initialize()
 local fx = dome.Create({unit = 2, x = 0, y = 0, z = 0, size = 250,
     shieldCapacity = 2500, colormap1 = {{0,1,0}, {1,0,0}}})
 local function draw(t, expected)
-    frame, count, uploads = t, nil, 0
+    frame, count, uploads, calls = t, nil, 0, {}
     dome.BeginDraw()
     fx:Draw()
     dome.EndDraw()
-    assert(count == expected and uploads == (expected == 0 and 0 or 1))
+    assert(count == expected and uploads == 1 and #lastUpload == 24)
+    assert(#calls == 1 and calls[1][1] == "back" and calls[1][2] == 1 and mode == 0)
 end
 enabled = false
 dome.BeginDraw()
@@ -63,6 +109,8 @@ draw(0, 0)
 fx:AddImpact(1, 250, 0, 0, 1)
 fx:AddImpact(2, 250, 1, 0, 1)
 draw(2, 1) -- Consecutive repulsion ticks share one wave.
+assert(lastUpload[9] == 1 and lastUpload[10] == 0 and lastUpload[11] == 0)
+assert(math.abs(lastUpload[12] - 1/15) < 1e-6)
 fx:AddImpact(3, -250, 0, 0, 1)
 fx:AddImpact(4, 0, 250, 0, 1)
 fx:AddImpact(5, 0, 0, 250, 1)
@@ -80,4 +128,35 @@ end
 assert(#fx.hits == 4)
 for i = 1, 4 do assert(fx.hits[i] == slots[i]) end
 draw(335, 0)
-print("Shield impact tests passed")
+-- The camera is inside one dome and outside the rest. Reuse an instance
+-- slot with four hits for a different unit without carrying its waves over.
+multiple = true
+local group = {visible = true}
+for i = 1, 40 do
+    group[i] = dome.Create({unit = i, x = i * 100, y = 0, z = 0, size = 250,
+        shieldCapacity = 5000, colormap1 = {{0,1,0}, {1,0,0}}, visible = true})
+end
+group[1].y, group[40].visible = cameraHeight, false
+group[2]:AddImpact(frame, 200, 200, 0, 0.5)
+local function batch()
+    uploads, calls = 0, {}
+    local remaining = dome.DrawBatch({[-1] = group})
+    assert(next(remaining) == nil and uploads == 1)
+    assert(#lastUpload == 39 * 24)
+end
+batch()
+assert(mode == 1 and #calls == 2)
+assert(calls[1][1] == "back" and calls[1][2] == 38)
+assert(calls[2][1] == "front" and calls[2][2] == 1 and calls[2][3] == 38)
+assert(lastUpload[1] == 200 and lastUpload[38 * 24 + 1] == 100)
+assert(lastUpload[5] == 0.5 and lastUpload[6] == 0.5 and lastUpload[7] == 0)
+assert(count == 1 and lastUpload[10] == 0.5 and lastUpload[24+12] == -1)
+cameraHeight = 6000
+batch()
+assert(mode == 2 and #calls == 1 and calls[1][2] == 39 and count == 0)
+quality = 3
+batch()
+assert(mode == 1)
+dome.ViewResize()
+dome.Finalize()
+print("Shield impact and instancing tests passed")

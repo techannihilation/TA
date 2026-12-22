@@ -108,7 +108,7 @@ uniform float baseVertexDisplacement = 0.0; // this is for the scavengers,
 uniform int drawPass = 1;
 /***********************************************************************/
 // Options
-uniform int bitOptions;
+const int bitOptions = CUS_MATERIAL_OPTIONS;
 
 uniform float brightnessFactor = 1.5;
 //int bitOptions = 1 +  2 + 8 + 16 + 128 + 256;
@@ -160,6 +160,9 @@ in Data {
 	vec3 worldTangent;
 	vec3 worldBitangent;
 	vec3 worldNormal;
+	#ifdef CUS_CONSTANT_NORMAL
+		vec3 lightingNormal;
+	#endif
 
 	vec2 uvCoords;
 	flat vec4 teamCol; //.a contains selectedness
@@ -877,7 +880,11 @@ void main(void){
 	}
 
 
-	N = normalize(worldTBN * tbnNormal);
+	#ifdef CUS_CONSTANT_NORMAL
+		N = normalize(lightingNormal);
+	#else
+		N = normalize(worldTBN * tbnNormal);
+	#endif
 
 	float emissiveness = texColor2.r;
 
