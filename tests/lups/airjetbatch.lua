@@ -98,6 +98,47 @@ assert(objects == 0)
 release()
 assert(shaders == 0)
 
+-- ThundAirJet shares the mesh and only copies the scene for refraction.
+setfenv(assert(loadfile("lups/headers/general.lua")), env)()
+local thund = setfenv(assert(loadfile("lups/particleclasses/thundairjet.lua")), env)()
+local high, copies, textures = false, 0, 0
+env.widget = {}
+env.Spring.GetGameFrame = function() return frame end
+env.Spring.GetUnitRadius = function() return 20 end
+env.Spring.IsUnitVisible = function(_, radius) return radius == 60 end
+env.LupsDistortionsEnabled = function() return high end
+env.VFS.Include = function(path)
+    if path == "lups/headers/airjetbatch.lua" then return build end
+    return {GetQuaternionDefs = function() return "" end}
+end
+gl.CreateTexture = function() textures = textures + 1 return textures end
+gl.DeleteTexture = function() textures = textures - 1 end
+gl.CopyToTexture = function() copies = copies + 1 end
+thund.Initialize()
+local opts = {piecenum = 4, noIconDraw = true, priority = 3, length = 40, width = 5, emitVector = {0,0,1}}
+local jets = {}
+for id = 1, 24 do
+    local group = {thund.Create(opts)}
+    group.visible = thund:GroupVisibility(id, group, false, 3, noop)
+    jets[id] = group
+end
+assert(not next(thund.DrawBatch(jets, "", 32)))
+assert(copies == 0 and textures == 0 and count == 24)
+high, frame = true, frame + 1
+thund.DrawBatch(jets, "", 32)
+assert(copies == 1 and textures == 1 and count == 24)
+thund.ReleaseDistortionTargets()
+assert(textures == 0)
+for id, group in pairs(jets) do
+    group.visible = thund:GroupVisibility(id, group, true, 4, noop)
+    assert(not group.visible and not group[1].visible)
+    group[1]:Destroy()
+end
+thund.DrawBatch(jets, "", 32)
+assert(copies == 1 and objects == 0)
+thund.Finalize()
+assert(shaders == 0)
+
 -- Software renderers may expose a VAO function but refuse the allocation.
 gl.GetVAO = noop
 draw, release = build(jet, geometry, "", "")

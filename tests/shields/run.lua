@@ -4,16 +4,25 @@ local enabled, multiple, quality, cameraHeight = true, false, 1, 400
 local calls, mode, cull, lastUpload = {}, nil, nil, nil
 local function noop() end
 local function identity(v) return v end
-local function newBuffer(_, dynamic)
+local function newBuffer(target, dynamic)
     local capacity
     return {
         Define = function(_, n, layout)
             capacity = n
-            assert(#layout == (dynamic and 6 or 1))
+            if target == "indices" then
+                assert(layout == "uint")
+            else
+                assert(#layout == (dynamic and 6 or 1))
+            end
         end,
         Upload = function(_, data, attr, offset, first, last)
-            if not dynamic then
-                assert(capacity == 20 * 7 * 7 * 3 and #data == capacity * 4)
+            if target == "indices" then
+                assert(capacity == 20 * 7 * 7 * 3 and #data == capacity)
+                for _, index in ipairs(data) do assert(index >= 0 and index < 720) end
+                return
+            elseif not dynamic then
+                -- Each face shares (steps + 1) * (steps + 2) / 2 vertices.
+                assert(capacity == 20 * 8 * 9 / 2 and #data == capacity * 4)
                 return
             end
             assert(attr == -1 and offset == 0 and first == 1)
@@ -33,8 +42,8 @@ end
 
 local function newArray()
     return {
-        AttachVertexBuffer = noop, AttachInstanceBuffer = noop, Delete = noop,
-        DrawArrays = function(_, primitive, n, first, instances, base)
+        AttachVertexBuffer = noop, AttachIndexBuffer = noop, AttachInstanceBuffer = noop, Delete = noop,
+        DrawElements = function(_, primitive, n, first, instances, vertex, base)
             assert(primitive == "triangles" and n == 2940 and first == 0 and instances > 0)
             calls[#calls+1] = {cull, instances, base or 0}
         end,
@@ -60,10 +69,14 @@ local env = setmetatable({
     },
     Game = {mapSizeX = 4096, mapSizeZ = 4096},
     GL = {COLOR_BUFFER_BIT = 1, DEPTH_BUFFER_BIT = 2, POLYGON_BIT = 4,
-        TRIANGLES = "triangles", BACK = "back", FRONT = "front"},
+        ELEMENT_ARRAY_BUFFER = "indices", UNSIGNED_INT = "uint", TRIANGLES = "triangles", BACK = "back", FRONT = "front"},
     gl = setmetatable({
         CreateShader = identity, GetVBO = newBuffer, GetVAO = newArray,
         CreateFBO = identity, CreateTexture = identity, CreateRBO = identity, IsValidFBO = identity,
+        GetMatrixData = function(name)
+            assert(name == "viewprojection")
+            return 1/4096,0,0,0, 0,1/4096,0,0, 0,0,1,0, 0,0,0,1
+        end,
         GetNumber = function()
             assert(multiple, "A single shield should not need an overlap buffer")
             return 0, 0, 1920, 1012
@@ -105,7 +118,7 @@ fx:Draw()
 dome.EndDraw()
 assert(count == nil, "Disabled shields should be invisible")
 enabled = true
-draw(0, 0)
+draw(1, 0) -- Shield charge is cached for one simulation frame.
 fx:AddImpact(1, 250, 0, 0, 1)
 fx:AddImpact(2, 250, 1, 0, 1)
 draw(2, 1) -- Consecutive repulsion ticks share one wave.

@@ -160,9 +160,6 @@ end
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-function ShieldJitter:Update()
-end
-
 -- used if repeatEffect=true;
 function ShieldJitter:ReInitialize()
   self.dieGameFrame = self.dieGameFrame + self.life
