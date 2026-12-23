@@ -110,7 +110,9 @@ uniform int drawPass = 1;
 // Options
 const int bitOptions = CUS_MATERIAL_OPTIONS;
 
-uniform float brightnessFactor = 1.5;
+#ifndef CUS_UNIT
+	uniform float brightnessFactor = 1.5;
+#endif
 //int bitOptions = 1 +  2 + 8 + 16 + 128 + 256;
 
 float simFrame = (timeInfo.z * 30.0);
@@ -157,17 +159,17 @@ in Data {
 	vec4 pieceVertexPosOrig; // .w contains model maxY
 	vec4 worldVertexPos; //.w contains cloakTime
 	// TBN matrix components
-	vec3 worldTangent;
-	vec3 worldBitangent;
 	vec3 worldNormal;
 	#ifdef CUS_CONSTANT_NORMAL
 		vec3 lightingNormal;
+	#else
+		vec3 worldTangent;
+		vec3 worldBitangent;
 	#endif
 
 	vec2 uvCoords;
-	flat vec4 teamCol; //.a contains selectedness
-	// main light vector(s)
-	vec3 worldCameraDir;
+	flat uint paletteAndSelection;
+	float selectionFacing;
 
 	// shadowPosition
 	vec4 shadowVertexPos;
@@ -527,7 +529,15 @@ vec3 ACESRec2020(const vec3 x) {
 }
 
 vec3 CustomTM(const vec3 x) {
-	return LINEARtoSRGB((x * (pbrParams[0] * x + pbrParams[1])) / (x * (pbrParams[2] * x + pbrParams[3]) + pbrParams[4]));
+	#ifdef CUS_UNIT
+		// A steeper midrange separates adjacent plates. The shoulder
+		// approaches white smoothly even on sunlit, pale armor.
+		vec3 x2 = x * x;
+		vec3 response = x + x2 * (3.1 + 146.0 * x2);
+		return LINEARtoSRGB(response / (response + 1.0));
+	#else
+		return LINEARtoSRGB((x * (pbrParams[0] * x + pbrParams[1])) / (x * (pbrParams[2] * x + pbrParams[3]) + pbrParams[4]));
+	#endif
 }
 
 #ifndef TONEMAP
@@ -771,8 +781,6 @@ void main(void){
 
 	vec2 myUV = uvCoords;
 
-	mat3 worldTBN = mat3(worldTangent, worldBitangent, worldNormal);
-
 	// N - worldFragNormal
 	vec3 N;
 
@@ -864,8 +872,9 @@ void main(void){
 		texColor1.rgb = YCBCR2RGB * yCbCr;
 	}
 	#endif
-	vec4 teamColor = teamCol;
-	vec3 albedoColor = SRGBtoLINEAR(mix(texColor1.rgb, teamColor.rgb, texColor1.a));
+	vec2 palette = unpackHalf2x16(paletteAndSelection);
+	vec4 teamCol = vec4(teamColor[int(palette.x)].rgb, palette.y);
+	vec3 albedoColor = SRGBtoLINEAR(mix(texColor1.rgb, teamCol.rgb, texColor1.a));
 
 	if (BITMASK_FIELD(bitOptions, OPTION_HEALTH_TEXRAPTORS)) {
 		float texHeight = normalTexVal.a;
@@ -883,6 +892,7 @@ void main(void){
 	#ifdef CUS_CONSTANT_NORMAL
 		N = normalize(lightingNormal);
 	#else
+		mat3 worldTBN = mat3(worldTangent, worldBitangent, worldNormal);
 		N = normalize(worldTBN * tbnNormal);
 	#endif
 
@@ -921,6 +931,15 @@ void main(void){
 		roughness = mix(roughness, AdjustRoughnessByNormalMap(roughness, tbnNormal), ROUGHNESS_AA);
 	#endif
 
+	#ifdef CUS_UNIT
+		// Legacy faction atlases have a single material texel. Use bright,
+		// unpainted areas as a proxy for exposed metal and leave team paint matte.
+		if (textureSize(texture2, 0) == ivec2(1)) {
+			float panel = dot(albedoColor, LUMA) * (1.0 - texColor1.a);
+			roughness *= 0.99 - 0.16 * panel;
+			metalness = min(1.0, metalness + 0.08 * panel);
+		}
+	#endif
 	roughness = clamp(roughness, MIN_ROUGHNESS, 1.0);
 
 	float roughness2 = roughness * roughness;
@@ -930,8 +949,18 @@ void main(void){
 	/// Sun light is considered infinitely far, so it stays same no matter worldVertexPos.xyz
 	vec3 L = normalize(sunDir.xyz); //from fragment to light, world space
 
-	// V - worldCameraDir
-	vec3 V = normalize(worldCameraDir);
+	#if defined(CUS_CONSTANT_NORMAL) && RENDERING_MODE == 0 && !defined(REFLECT_DISCARD)
+		// In the main perspective pass each pixel defines a view ray. Its
+		// eye-space Z is -1, so dividing by reciprocal clip W recovers height.
+		// This lets the linker drop the full world position for ordinary units.
+		vec2 ndc = 2.0 * (gl_FragCoord.xy - viewGeometry.zw) / viewGeometry.xy - 1.0;
+		vec3 ray = mat3(cameraViewInv) * (cameraProjInv * vec4(ndc, 0.0, 1.0)).xyz;
+		vec3 V = normalize(-ray);
+		float selectionHeight = cameraViewInv[3].y + ray.y / gl_FragCoord.w;
+	#else
+		vec3 V = normalize(cameraViewInv[3].xyz - worldVertexPos.xyz);
+		float selectionHeight = worldVertexPos.y;
+	#endif
 
 	// H - worldHalfVec
 	vec3 H = normalize(L + V); //half vector
@@ -997,6 +1026,10 @@ void main(void){
 		outSpecularColor = F * Vis * D /* * PI */;
 
 		vec3 maxSun = mix(sunSpecularModel.rgb, sunDiffuseModel.rgb, step(dot(sunSpecularModel.rgb, LUMA), dot(sunDiffuseModel.rgb, LUMA)));
+		#ifdef CUS_UNIT
+			// Preserve the sun direction and limit the tint from extreme map lighting.
+			maxSun = vec3(1.57, 1.55, 1.41) + 0.12 * clamp(maxSun - 1.0, -0.5, 0.5);
+		#endif
 		#ifdef SUNMULT
 			maxSun *= SUNMULT;
 		#endif
@@ -1052,7 +1085,9 @@ void main(void){
 		#endif
 		///
 
-		#if (USE_ENVIRONMENT_DIFFUSE == 1)
+		#ifdef CUS_UNIT
+			iblDiffuse = vec3(0.88, 0.945, 0.97) + 0.10 * clamp(sunAmbientModel.rgb - 0.7, -0.4, 0.4);
+		#elif (USE_ENVIRONMENT_DIFFUSE == 1)
 		{
 			#if 0
 				vec3 iblDiffuseYCbCr = RGB2YCBCR * iblDiffuse;
@@ -1102,6 +1137,25 @@ void main(void){
 		ambientContrib = (kD * diffuse + specular);
 
 		outColor = ambientContrib + dirContrib;
+		#ifdef CUS_UNIT
+			// Carry the model's vertex occlusion into direct light as well.
+			// Leave emissive parts independent of the lighting contrast.
+			float relief = 0.49 + 0.79 * aoTerm;
+			outColor *= relief;
+			outSpecularColor *= relief;
+
+			// Fill dark panels facing away from the sun, keeping recessed joints dark.
+			float darkPaint = clamp(1.4 - 2.2 * dot(albedoColor, LUMA), 0.0, 1.0);
+			float backlight = clamp(0.33 - 1.3 * NdotLu, 0.0, 1.0);
+			outColor += darkPaint * backlight * NdotV * (0.48 + 0.62 * aoTerm) * albedoColor;
+
+			// Restrict the sky reflection to grazing angles.
+			float edge = 1.0 - abs(dot(N, V));
+			edge *= edge;
+			vec3 rim = vec3(0.18, 0.22, 0.28) * edge * edge * (0.65 + 0.35 * N.y) * aoTerm;
+			outColor += rim;
+			outSpecularColor += rim;
+		#endif
 	}
 
 	// final color
@@ -1128,6 +1182,10 @@ void main(void){
 
 
 	outColor = TONEMAP(outColor);
+	#ifdef CUS_UNIT
+		// Restore paint saturation lost in the highlight roll-off.
+		outColor = clamp(mix(vec3(dot(outColor, LUMA)), outColor, 1.10), 0.0, 1.0);
+	#endif
 
 	if (BITMASK_FIELD(bitOptions, OPTION_MODELSFOG)) {
 		outColor = mix(fogColor.rgb, outColor, fogFactor);
@@ -1139,7 +1197,9 @@ void main(void){
 		//}
 	#endif
 
-	outColor.rgb *= brightnessFactor; // this is to correct for lack of env mapping, the nastiest hack there has ever been...
+	#ifndef CUS_UNIT
+		outColor.rgb *= brightnessFactor;
+	#endif
 
 	//iblDiffuse, iblSpecular
 	//outColor.rgb = iblSpecular;
@@ -1265,7 +1325,7 @@ void main(void){
 			float mouseovered = (selectedness > 1.5 ) ? 1.0 : 0.0;
 			float allyselected = step(abs(fract(selectedness) - 0.5), 0.25);
 			
-			float mouseOverAnimation = fract(worldVertexPos.y * (1.0/30.0) + (simFrame)  * (2.0/40.0));
+			float mouseOverAnimation = fract(selectionHeight * (1.0/30.0) + (simFrame)  * (2.0/40.0));
 
 			// Base highlight amount, rgb contains the color of the highlight
 			// Alpha contains the strength of the highlight
@@ -1273,9 +1333,7 @@ void main(void){
 			selectionHighlight.rgb = clamp(teamCol.rgb, 0.65, 1.0);
 
 
-			float dotcamera = dot(worldNormal, V);
-
-			float highLightOpacity = clamp(1.0 - dotcamera, 0, 1);
+			float highLightOpacity = clamp(1.0 - selectionFacing, 0, 1);
 			highLightOpacity = highLightOpacity * highLightOpacity;
 
 			vec4 mouseOverHighlight = selectionHighlight;

@@ -912,14 +912,14 @@ if (gadgetHandler:IsSyncedCode()) then
 
 
 	function gadget:AllowCommand(u,ud,team,cmd,param,opt,synced)
-				if ignoredunits[ud] and cmd == 38521 then
-					return true
-                elseif param and cmd<0 and #param==4 then
-                    return CheckCmd(cmd,team,param[1],param[2],param[3])
-                else
-                    return CheckCmd(cmd,team,Spring.GetUnitPosition(u))
-                end
-        end
+		if not AccessionTable[cmd] or (ignoredunits[ud] and cmd == 38521) then
+			return true
+		end
+		if param and cmd < 0 and #param == 4 then
+			return CheckCmd(cmd,team,param[1],param[2],param[3])
+		end
+		return CheckCmd(cmd,team,Spring.GetUnitPosition(u))
+	end
 
 
 	function gadget:AllowUnitCreation(ud,builder,team,x,y,z)
@@ -1011,7 +1011,11 @@ if (gadgetHandler:IsSyncedCode()) then
 					unit.z=nz
 				end
 			end
-			_G.Tech={TechTable=TechTable,ProviderTable=ProviderTable,AccessionTable=AccessionTable,ProviderIDs=ProviderIDs,AccessionIDs=AccessionIDs,ProviderRangeByIDs=ProviderRangeByIDs}
+			_G.Tech = {
+				TechTable = TechTable, ProviderTable = ProviderTable, AccessionTable = AccessionTable,
+				ProviderIDs = ProviderIDs, AccessionIDs = AccessionIDs, ProviderRangeByIDs = ProviderRangeByIDs,
+				hasRanges = next(ProviderRangeByIDs) ~= nil,
+			}
 	  	end
 	end
 
@@ -1023,13 +1027,16 @@ else--unsynced
 
 	function gadget:GameFrame(frame)
 		if frame%64==17 then
-			Tech = SYNCED.Tech
+			-- Dependencies can be registered mid-game. Skip the entire selection
+			-- scan until there is at least one range to display.
+			local tech = SYNCED.Tech
+			Tech = tech and tech.hasRanges and tech
 		end
 	end
 
 	function gadget:DrawWorld()
 
-		if Spring.IsGUIHidden() or not Tech then
+		if not Tech or Spring.IsGUIHidden() then
 			return
 		end
 
