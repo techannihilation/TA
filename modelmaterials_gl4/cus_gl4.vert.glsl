@@ -89,10 +89,6 @@ uniform int drawPass = 1;
 //5: shadows
 
 /***********************************************************************/
-vec3 cameraPos	 = cameraViewInv[3].xyz;
-vec3 cameraDir = -1.0 * vec3(cameraView[0].z,cameraView[1].z,cameraView[2].z);
-
-
 //[0]-healthMix, 0.0 for full health, ~0.8 for max damage
 //[1]-healthMod, customparams.healthlookmod, 0.4 for scavengers
 //[2]-vertDisplacement, for scavs, its min(10.0, 5.5 + (footprintx+footprintz) /12 )
@@ -122,18 +118,17 @@ out Data {
 	vec4 pieceVertexPosOrig; // .w contains model maxY
 	vec4 worldVertexPos; //.w contains cloakTime
 	// TBN matrix components
-	vec3 worldTangent;
-	vec3 worldBitangent;
 	vec3 worldNormal;
 	#ifdef CUS_CONSTANT_NORMAL
 		vec3 lightingNormal;
+	#else
+		vec3 worldTangent;
+		vec3 worldBitangent;
 	#endif
 
 	vec2 uvCoords;
-	flat vec4 teamCol; // .a contains selectedness
-
-	// main light vector(s)
-	vec3 worldCameraDir;
+	flat uint paletteAndSelection;
+	float selectionFacing;
 
 	// shadowPosition
 	vec4 shadowVertexPos;
@@ -434,28 +429,25 @@ void main(void)
 
 	vec3 modelSpaceTangent;
 	vec3 modelSpaceBitangent;
+	#ifdef CUS_CONSTANT_NORMAL
+		// Rotation and skinning are linear. Transform the mapped normal in
+		// place of the tangent so the bitangent rotation can be eliminated.
+		vec3 mappedNormal = texelFetch(normalTex, ivec2(0), 0).rgb * 2.0 - 1.0;
+		safeT = mat3(safeT, safeB, normal) * mappedNormal;
+	#endif
 	GetModelSpaceVertex(piecePos.xyz, modelPos, modelVertexNormal, safeT, modelSpaceTangent, safeB, modelSpaceBitangent);
 
 	Transform modelToWorldTX = GetModelWorldTransform(instData.x);
 	vec4 worldPos = ApplyTransform(modelToWorldTX, modelPos);
-	worldTangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceTangent);
-	worldBitangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceBitangent);
 	worldNormal = RotateByQuaternion(modelToWorldTX.quat, modelVertexNormal);
 	#ifdef CUS_CONSTANT_NORMAL
-		// With constant coefficients, the TBN product commutes with interpolation.
-		// Keep the geometric normal separate for the selection highlight.
-		vec3 mappedNormal = texelFetch(normalTex, ivec2(0), 0).rgb * 2.0 - 1.0;
-		lightingNormal = mat3(worldTangent, worldBitangent, worldNormal) * mappedNormal;
+		lightingNormal = RotateByQuaternion(modelToWorldTX.quat, modelSpaceTangent);
+	#else
+		worldTangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceTangent);
+		worldBitangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceBitangent);
 	#endif
 
 	pieceVertexPosOrig.w = modelPos.y / (max(1.0, UNITUNIFORMS.userDefined[2].w)); //11 is unit height
-
-	//gl_TexCoord[0] = gl_MultiTexCoord0;
-	// Palette indices 0..254 are team colors, 255 is reserved, 256..2047 are custom.
-	teamCol = teamColor[instData.z & 0x07FFu];
-
-	// Pack selectedness into teamCol.a
-	teamCol.a = UNITUNIFORMS.userDefined[1].z;
 
 	#if (RENDERING_MODE != 2) //non-shadow pass
 
@@ -534,10 +526,10 @@ void main(void)
 		#endif
 
 		worldVertexPos = worldPos;
-		/***********************************************************************/
-		// Main vectors for lighting
-		// V
-		worldCameraDir = normalize(cameraPos - worldVertexPos.xyz); //from fragment to camera, world space
+		// Half floats exactly represent all 11-bit palette indices and the
+		// half-step selection flags. Look up the full color in the fragment.
+		paletteAndSelection = packHalf2x16(vec2(float(instData.z & 0x07FFu), UNITUNIFORMS.userDefined[1].z));
+		selectionFacing = dot(worldNormal, normalize(cameraViewInv[3].xyz - worldPos.xyz));
 
 		//if (BITMASK_FIELD(bitOptions, OPTION_SHADOWMAPPING)) {
 			shadowVertexPos = shadowView * worldPos;

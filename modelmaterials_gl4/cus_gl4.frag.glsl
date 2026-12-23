@@ -157,17 +157,17 @@ in Data {
 	vec4 pieceVertexPosOrig; // .w contains model maxY
 	vec4 worldVertexPos; //.w contains cloakTime
 	// TBN matrix components
-	vec3 worldTangent;
-	vec3 worldBitangent;
 	vec3 worldNormal;
 	#ifdef CUS_CONSTANT_NORMAL
 		vec3 lightingNormal;
+	#else
+		vec3 worldTangent;
+		vec3 worldBitangent;
 	#endif
 
 	vec2 uvCoords;
-	flat vec4 teamCol; //.a contains selectedness
-	// main light vector(s)
-	vec3 worldCameraDir;
+	flat uint paletteAndSelection;
+	float selectionFacing;
 
 	// shadowPosition
 	vec4 shadowVertexPos;
@@ -771,8 +771,6 @@ void main(void){
 
 	vec2 myUV = uvCoords;
 
-	mat3 worldTBN = mat3(worldTangent, worldBitangent, worldNormal);
-
 	// N - worldFragNormal
 	vec3 N;
 
@@ -864,8 +862,9 @@ void main(void){
 		texColor1.rgb = YCBCR2RGB * yCbCr;
 	}
 	#endif
-	vec4 teamColor = teamCol;
-	vec3 albedoColor = SRGBtoLINEAR(mix(texColor1.rgb, teamColor.rgb, texColor1.a));
+	vec2 palette = unpackHalf2x16(paletteAndSelection);
+	vec4 teamCol = vec4(teamColor[int(palette.x)].rgb, palette.y);
+	vec3 albedoColor = SRGBtoLINEAR(mix(texColor1.rgb, teamCol.rgb, texColor1.a));
 
 	if (BITMASK_FIELD(bitOptions, OPTION_HEALTH_TEXRAPTORS)) {
 		float texHeight = normalTexVal.a;
@@ -883,6 +882,7 @@ void main(void){
 	#ifdef CUS_CONSTANT_NORMAL
 		N = normalize(lightingNormal);
 	#else
+		mat3 worldTBN = mat3(worldTangent, worldBitangent, worldNormal);
 		N = normalize(worldTBN * tbnNormal);
 	#endif
 
@@ -930,8 +930,18 @@ void main(void){
 	/// Sun light is considered infinitely far, so it stays same no matter worldVertexPos.xyz
 	vec3 L = normalize(sunDir.xyz); //from fragment to light, world space
 
-	// V - worldCameraDir
-	vec3 V = normalize(worldCameraDir);
+	#if defined(CUS_CONSTANT_NORMAL) && RENDERING_MODE == 0 && !defined(REFLECT_DISCARD)
+		// In the main perspective pass each pixel defines a view ray. Its
+		// eye-space Z is -1, so dividing by reciprocal clip W recovers height.
+		// This lets the linker drop the full world position for ordinary units.
+		vec2 ndc = 2.0 * (gl_FragCoord.xy - viewGeometry.zw) / viewGeometry.xy - 1.0;
+		vec3 ray = mat3(cameraViewInv) * (cameraProjInv * vec4(ndc, 0.0, 1.0)).xyz;
+		vec3 V = normalize(-ray);
+		float selectionHeight = cameraViewInv[3].y + ray.y / gl_FragCoord.w;
+	#else
+		vec3 V = normalize(cameraViewInv[3].xyz - worldVertexPos.xyz);
+		float selectionHeight = worldVertexPos.y;
+	#endif
 
 	// H - worldHalfVec
 	vec3 H = normalize(L + V); //half vector
@@ -1265,7 +1275,7 @@ void main(void){
 			float mouseovered = (selectedness > 1.5 ) ? 1.0 : 0.0;
 			float allyselected = step(abs(fract(selectedness) - 0.5), 0.25);
 			
-			float mouseOverAnimation = fract(worldVertexPos.y * (1.0/30.0) + (simFrame)  * (2.0/40.0));
+			float mouseOverAnimation = fract(selectionHeight * (1.0/30.0) + (simFrame)  * (2.0/40.0));
 
 			// Base highlight amount, rgb contains the color of the highlight
 			// Alpha contains the strength of the highlight
@@ -1273,9 +1283,7 @@ void main(void){
 			selectionHighlight.rgb = clamp(teamCol.rgb, 0.65, 1.0);
 
 
-			float dotcamera = dot(worldNormal, V);
-
-			float highLightOpacity = clamp(1.0 - dotcamera, 0, 1);
+			float highLightOpacity = clamp(1.0 - selectionFacing, 0, 1);
 			highLightOpacity = highLightOpacity * highLightOpacity;
 
 			vec4 mouseOverHighlight = selectionHighlight;

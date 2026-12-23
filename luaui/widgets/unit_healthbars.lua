@@ -108,20 +108,54 @@ local paraUnits   = {}
 -- Only submit visible units with a single health bar. Health and colors
 -- still come from the normal visibility-checked Lua queries.
 local batchShader, barVBO, barVAO
-local labelFont, percentageX, percentageY, titleX
+
+-- Cache all integer percentages with the engine font once. The red
+-- channel stores coverage, including the separate title and text opacities.
+local labelAtlas -- nil before first draw, false if the normal text path is needed
 local function initLabels()
-  labelFont = gl.LoadFont(Spring.GetConfigString("FontFile", "fonts/FreeSansBold.otf"),
+  labelAtlas = false
+  local font = gl.LoadFont(Spring.GetConfigString("FontFile", "fonts/FreeSansBold.otf"),
     Spring.GetConfigInt("FontSize", 23), Spring.GetConfigInt("FontOutlineWidth", 2),
     Spring.GetConfigFloat("FontOutlineWeight", 25))
-  if not labelFont then return end
-  -- Match the original gl.Text rounding in billboard coordinates, before
-  -- transforming to world space. Rounding world positions would cause jitter.
-  percentageX = {}
-  for i = 0, 100 do
-    percentageX[i] = -math.floor(barWidth + 1 + 4 * labelFont:GetTextWidth(healthLabels[i]))
+  if not font then return end
+  -- The geometry shader addresses 8 by 13 cells, each covering a
+  -- 40 by 8 area in billboard coordinates. Leave padding around each
+  -- label for filtering and align its baseline to the original text.
+  local scale = 8
+  local w, h = 8*40*scale, 13*8*scale
+  local texture = gl.CreateTexture(w, h, {
+    fbo = true, format = 0x8229, -- GL_R8
+    min_filter = GL.LINEAR, mag_filter = GL.LINEAR,
+  })
+  if texture then
+    gl.RenderToTexture(texture, function()
+      gl.Clear(GL.COLOR_BUFFER_BIT, 0, 0, 0, 0)
+      gl.Translate(-1, -1, 0)
+      gl.Scale(2*scale/w, 2*scale/h, 1)
+      local percentageY = math.ceil(4 * font.descender)
+      local titleX = -math.floor(1.25 * font:GetTextWidth("health"))
+      font:Begin()
+      for hp = 0, 100 do
+        local x, y = hp%8 * 40 + 32, math.floor(hp/8) * 8 + 3.25
+        local offset = math.floor(barWidth + 1 + 4 * font:GetTextWidth(healthLabels[hp]))
+        font:SetTextColor(1, 1, 1, barAlpha)
+        font:Print(healthLabels[hp], x-offset, y+percentageY, 4, "dn")
+        if drawBarTitles then
+          font:SetTextColor(1, 1, 1, titlesAlpha)
+          font:Print("health", x+titleX, y, 2.5, "dn")
+        end
+      end
+      font:End()
+      labelAtlas = texture
+    end)
+    if not labelAtlas then gl.DeleteTexture(texture) end
   end
-  percentageY = math.ceil(4 * labelFont.descender)
-  titleX = -math.floor(1.25 * labelFont:GetTextWidth("health"))
+  gl.DeleteFont(font)
+  if labelAtlas then
+    gl.UseShader(batchShader)
+    gl.Uniform(gl.GetUniformLocation(batchShader, "labelDistanceSq"), infoDistance)
+    gl.UseShader(0)
+  end
 end
 
 local batchCapacity = 0
@@ -139,7 +173,7 @@ local function ensureBatch(count)
   barVBO:Define(size, {
     {id=0, name="instanceData", type=GL.UNSIGNED_INT, size=4},
     {id=1, name="bar", size=2},
-    {id=2, name="color", size=4},
+    {id=2, name="colorAndPercent", size=4},
   })
   barVAO = gl.GetVAO()
   barVAO:AttachVertexBuffer(barVBO)
@@ -157,15 +191,19 @@ local function createBatchShader()
       layout(std140, binding=1) readonly buffer Models { Model models[]; };
       layout(location=0) in uvec4 instanceData;
       layout(location=1) in vec2 bar;
-      layout(location=2) in vec4 color;
-      uniform float maxDistanceSq;
+      layout(location=2) in vec4 colorAndPercent;
+      uniform float maxDistanceSq, labelDistanceSq;
+      uniform vec4 backgroundTop;
+      flat out int label;
       out vec4 fill;
       out float progress;
       void main() {
         vec3 pos = models[instanceData.y].drawPos.xyz;
         vec3 delta = pos - gl_ModelViewMatrixInverse[3].xyz;
-        progress = dot(delta, delta) <= maxDistanceSq ? bar.y : -1.0;
-        fill = color;
+        float dist = dot(delta, delta);
+        progress = dist <= maxDistanceSq ? bar.y : -1.0;
+        label = dist <= labelDistanceSq ? int(colorAndPercent.w) : -1;
+        fill = vec4(colorAndPercent.rgb, backgroundTop.a);
         pos.y += bar.x;
         gl_Position = gl_ModelViewMatrix * vec4(pos, 1.0);
       }
@@ -173,23 +211,26 @@ local function createBatchShader()
     geometry = [[
       #version 430 compatibility
       layout(points) in;
-      layout(triangle_strip, max_vertices = 8) out;
+      layout(triangle_strip, max_vertices = 12) out;
       in vec4 fill[];
+      flat in int label[];
+      out vec2 labelUV;
       in float progress[];
       uniform vec2 size;
       uniform vec4 backgroundTop, backgroundBottom;
       out vec4 tint;
 
-      void corner(float x, float y, vec4 color) {
+      void corner(float x, float y, vec4 color, vec2 uv) {
+        labelUV = uv;
         tint = color;
         gl_Position = gl_ProjectionMatrix * (gl_in[0].gl_Position + vec4(x, y, 0.0, 0.0));
         EmitVertex();
       }
       void strip(float left, float right, vec4 bottom, vec4 top) {
-        corner(left, 0.0, bottom);
-        corner(right, 0.0, bottom);
-        corner(left, size.y, top);
-        corner(right, size.y, top);
+        corner(left, 0.0, bottom, vec2(-1.0));
+        corner(right, 0.0, bottom, vec2(-1.0));
+        corner(left, size.y, top, vec2(-1.0));
+        corner(right, size.y, top, vec2(-1.0));
         EndPrimitive();
       }
       void main() {
@@ -197,14 +238,32 @@ local function createBatchShader()
         float split = mix(-size.x, size.x, progress[0]);
         strip(-size.x, split, fill[0], vec4(fill[0].rgb * 1.5, fill[0].a));
         strip(split, size.x, backgroundBottom, backgroundTop);
+        if (label[0] >= 0) {
+          vec2 cell = vec2(label[0] % 8, label[0] / 8);
+          vec2 grid = vec2(8.0,13.0);
+          corner(-32.0, -3.0, vec4(1.0), cell / grid);
+          corner(  8.0, -3.0, vec4(1.0), (cell+vec2(1,0)) / grid);
+          corner(-32.0,  5.0, vec4(1.0), (cell+vec2(0,1)) / grid);
+          corner(  8.0,  5.0, vec4(1.0), (cell+vec2(1,1)) / grid);
+          EndPrimitive();
+        }
       }
     ]],
     fragment = [[
       #version 430 compatibility
       in vec4 tint;
-      void main() { gl_FragColor = tint; }
+      in vec2 labelUV;
+      uniform sampler2D labels;
+      void main() {
+        gl_FragColor = tint;
+        if (labelUV.x >= 0.0) {
+          gl_FragColor.a = texture(labels, labelUV).r;
+          if (gl_FragColor.a == 0.0) discard;
+        }
+      }
     ]],
-    uniformFloat = {maxDistanceSq = maxUnitDistance, size = {barWidth, barHeight}, backgroundTop = bkTop, backgroundBottom = bkBottom},
+    uniformInt = {labels = 0},
+    uniformFloat = {labelDistanceSq = -1, maxDistanceSq = maxUnitDistance, size = {barWidth, barHeight}, backgroundTop = bkTop, backgroundBottom = bkBottom},
   })
 end
 
@@ -310,7 +369,6 @@ function widget:Initialize()
   --// create bar shader
   if (gl.CreateShader) then
     batchShader = createBatchShader()
-    if batchShader then initLabels() end
     if not batchShader then Spring.Echo('[HealthBars] Batch shader failed', gl.GetShaderLog()) end
     barShader = gl.CreateShader({
       vertex = [[
@@ -410,7 +468,7 @@ function widget:Shutdown()
     gl.DeleteShader(barShader)
   end
   releaseBatch()
-  if labelFont then gl.DeleteFont(labelFont) end
+  if labelAtlas then gl.DeleteTexture(labelAtlas) end
   if batchShader then gl.DeleteShader(batchShader) end
   if (barDList) then
     gl.DeleteList(barDList)
@@ -593,23 +651,29 @@ local DrawUnitInfos
 -- Simulation data is stable between ticks. Skip only units that have
 -- actually been checked and had nothing to draw, never distance-only skips.
 local visibleFeatures, visibleUnits = {}, {}
-local emptyFrame = {}
+local emptyFrame, unitInfo = {}, {}
 local candidates, candidateCount, candidateFrame = {}, 0, nil
+local idsDirty = false
 -- Keep units near the label boundary on the live path during interpolation.
 local cameraMargin = 32
 local labelDistance = (math.sqrt(infoDistance) + 2 * cameraMargin)^2
 
--- Drop GPU references if a unit disappears before the next simulation tick.
-function widget:UnitLeftLos()
-  candidateFrame = nil
+-- Unit IDs can be reused. Refresh the engine's buffer references even if
+-- the next visible list happens to contain the same IDs in the same order.
+local function invalidateUnit(self, unitID)
+  if unitInfo[unitID] then
+    unitInfo[unitID], emptyFrame[unitID] = nil, nil
+    candidateFrame, idsDirty = nil, true
+  end
 end
 
-function widget:UnitDestroyed(unitID)
-  emptyFrame[unitID], candidateFrame = nil, nil
-end
+widget.UnitCreated = invalidateUnit
+widget.UnitDestroyed = invalidateUnit
+widget.UnitLeftLos = invalidateUnit
 
 function widget:PlayerChanged()
-  emptyFrame, candidateFrame = {}, nil
+  unitInfo, emptyFrame = {}, {}
+  candidateFrame, idsDirty = nil, true
   for i = 1, #visibleFeatures do visibleFeatures[i].emptyFrame = nil end
 end
 
@@ -629,24 +693,36 @@ do
 
   local customInfo = {}
 
-  function DrawUnitInfos(unitID,unitDefID, ud)
-    local hp100
-    local reload, reloaded, reloadFrame
-    local numStockpiled, numStockpileQued
-    if (not customInfo[unitDefID]) then
-      customInfo[unitDefID] = {
-        height        = ud.height+14,
-	      canJump       = (ud.customParams.canjump=="1")or(GetUnitRulesParam(unitID,"jumpReload")),
+  local GetUnitDefID = Spring.GetUnitDefID
+
+  local function getUnitInfo(unitID)
+    local unitDefID = GetUnitDefID(unitID)
+    if not unitDefID then return end
+    local ci = customInfo[unitDefID]
+    if not ci then
+      local ud = UnitDefs[unitDefID]
+      ci = {
+        height        = ud.height + 14,
+        canJump       = ud.customParams.canjump == "1" or GetUnitRulesParam(unitID, "jumpReload"),
         maxShield     = ud.shieldPower,
         canStockpile  = ud.canStockpile,
         reloadTime    = ud.reloadTime,
         primaryWeapon = ud.primaryWeapon,
       }
-      local def = customInfo[unitDefID]
-      def.simple = not drawFullHealthBars and def.maxShield <= 0 and not def.canStockpile
-        and def.reloadTime < minReloadTime and not (drawJumpJet and def.canJump)
+      ci.simple = not drawFullHealthBars and ci.maxShield <= 0 and not ci.canStockpile
+        and ci.reloadTime < minReloadTime and not (drawJumpJet and ci.canJump)
+      customInfo[unitDefID] = ci
     end
-    local ci = customInfo[unitDefID]
+    unitInfo[unitID] = ci
+    return ci
+  end
+
+  function DrawUnitInfos(unitID)
+    local ci = unitInfo[unitID] or getUnitInfo(unitID)
+    if not ci then return end
+    local hp100
+    local reload, reloaded, reloadFrame
+    local numStockpiled, numStockpileQued
     local health,maxHealth,paralyzeDamage,capture,build = GetUnitHealth(unitID)
     -- Most units need neither an interpolated position nor a distance test.
     local simple = ci.simple and health and maxHealth and build == 1
@@ -656,6 +732,11 @@ do
       return
     end
 
+    -- The GPU tests both bar and label distance using interpolated positions.
+    if batchShader and labelAtlas and simple and health > 0 then
+      return ci.height, health / maxHealth
+    end
+
     local ux, uy, uz = GetUnitViewPosition(unitID)
     if ux == nil then
         return
@@ -663,10 +744,6 @@ do
 
     local dx, dy, dz = ux-cx, uy-cy, uz-cz
     local dist = dx*dx + dy*dy + dz*dz
-    if batchShader and simple and (labelFont or dist > labelDistance) and health > 0 then
-      local progress = health / maxHealth
-      return ci.height, progress, bfcolormap[floor(progress*100)], dist
-    end
     if dist > maxUnitDistance then return end
     local fullText = dist <= infoDistance
 
@@ -773,9 +850,9 @@ do
         end
       end
 
-    if batchShader and (labelFont or dist > labelDistance) and not numStockpiled and barsN == 1 and bars[1].title == "health" then
+    if batchShader and (labelAtlas or dist > labelDistance) and not numStockpiled and barsN == 1 and bars[1].title == "health" then
       barsN = 0
-      return ci.height, bars[1].progress, bars[1].color, dist
+      return ci.height, bars[1].progress
     end
     if (barsN>0)or(numStockpiled) then
       glPushMatrix()
@@ -960,60 +1037,33 @@ end --//end do
 do
   local GetCameraPosition    = Spring.GetCameraPosition
   local GetSmoothMeshHeight    = Spring.GetSmoothMeshHeight
-  local GetUnitDefID         = Spring.GetUnitDefID
   local IsGUIHidden         = Spring.IsGUIHidden
   local glDepthMask          = gl.DepthMask
 
   local ids, params, colors = {}, {}, {}
-  local batchCount = 0
-  local near, nearCount = {}, 0
-  local GetUnitViewPosition = Spring.GetUnitViewPosition
-
-  -- A single world-space font submission keeps the original billboard
-  -- depth and scale without flushing the font once per damaged unit.
-  local function drawHealthLabels()
-    local rx, ry, rz, _, ux, uy, uz = gl.GetMatrixData("billboard")
-    for i = 1, nearCount do
-      local index = near[i]
-      local x, y, z = GetUnitViewPosition(ids[index])
-      if x then
-        local dx, dy, dz = x - cx, y - cy, z - cz
-        if dx*dx + dy*dy + dz*dz <= infoDistance then
-          local hp = floor(params[2*index] * 100)
-          local offset = percentageX[hp]
-          y = y + params[2*index-1]
-          labelFont:SetTextColor(1, 1, 1, barAlpha)
-          labelFont:PrintWorld(healthLabels[hp], x+rx*offset+ux*percentageY,
-            y+ry*offset+uy*percentageY, z+rz*offset+uz*percentageY, 4, "dnB")
-          if drawBarTitles then
-            labelFont:SetTextColor(1, 1, 1, titlesAlpha)
-            labelFont:PrintWorld("health", x+rx*titleX, y+ry*titleX, z+rz*titleX, 2.5, "dnB")
-          end
-        end
-      end
-    end
-    labelFont:SubmitBuffered(false)
-  end
-
+  local batchCount, uploadedCount = 0, 0
+  local barsDirty = false
   local scanX, scanY, scanZ = 0, 0, 0
 
   local function checkUnit(id)
     if emptyFrame[id] == gameFrame then return end
-    local defID = GetUnitDefID(id)
-    local def = UnitDefs[defID or -1]
-    if not def then return end
-    local height, progress, color, dist = DrawUnitInfos(id, defID, def)
+    local height, progress = DrawUnitInfos(id)
     if height then
       local j, k = batchCount * 2, batchCount * 4
-      params[j+1], params[j+2] = height, progress
-      colors[k+1], colors[k+2], colors[k+3], colors[k+4] = color[1], color[2], color[3], color[4]
       batchCount = batchCount + 1
-      ids[batchCount] = id
-      if dist <= labelDistance then
-        nearCount = nearCount + 1
-        near[nearCount] = batchCount
+      if ids[batchCount] ~= id then
+        ids[batchCount], idsDirty = id, true
       end
-    elseif emptyFrame[id] ~= gameFrame then
+      -- Bar color is a fixed function of progress. Positions come directly
+      -- from the engine's model buffer and do not require a Lua upload.
+      if params[j+1] ~= height or params[j+2] ~= progress then
+        local hp = math.min(100, math.max(0, floor(progress*100)))
+        local color = bfcolormap[hp]
+        params[j+1], params[j+2] = height, progress
+        colors[k+1], colors[k+2], colors[k+3], colors[k+4] = color[1], color[2], color[3], hp
+        barsDirty = true
+      end
+    elseif unitInfo[id] and emptyFrame[id] ~= gameFrame then
       candidateCount = candidateCount + 1
       candidates[candidateCount] = id
     end
@@ -1028,26 +1078,30 @@ do
     local count = rebuild and #visibleUnits or candidateCount
     if rebuild then
       scanX, scanY, scanZ = cx, cy, cz
-      candidateFrame, batchCount, nearCount = gameFrame, 0, 0
+      candidateFrame, batchCount = gameFrame, 0
     end
-    local previous = batchCount
     candidateCount = 0
     for i = 1, count do checkUnit(pending[i]) end
 
     if batchCount > 0 then
-      if batchCount ~= previous then
+      if batchCount ~= uploadedCount then
         for i = #ids, batchCount+1, -1 do ids[i] = nil end
         ensureBatch(batchCount)
+        uploadedCount, idsDirty, barsDirty = batchCount, true, true
+      end
+      if idsDirty then
         barVBO:InstanceDataFromUnitIDs(ids, 0)
+        idsDirty = false
+      end
+      if barsDirty then
         barVBO:Upload(params, 1, 0, 1, 2*batchCount)
         barVBO:Upload(colors, 2, 0, 1, 4*batchCount)
+        barsDirty = false
       end
+      if labelAtlas then gl.Texture(0, labelAtlas) end
       gl.UseShader(batchShader)
       barVAO:DrawArrays(GL.POINTS, batchCount)
-      if nearCount > 0 then
-        gl.UseShader(0)
-        drawHealthLabels()
-      end
+      if labelAtlas then gl.Texture(0, false) end
       gl.UseShader(barShader or 0)
     end
   end
@@ -1069,6 +1123,7 @@ do
     local altitude = cy - GetSmoothMeshHeight(cx, cz)
     if altitude*altitude >= maxUnitDistance then return end
 
+    if batchShader and labelAtlas == nil and #visibleUnits > 0 then initLabels() end
     glDepthMask(true)
     if barShader then gl.UseShader(barShader); glMyText(0) end
     drawUnits()

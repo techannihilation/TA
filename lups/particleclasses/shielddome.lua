@@ -6,7 +6,7 @@ local ShieldDome = {}
 ShieldDome.__index = ShieldDome
 
 local mesh, shader, resolveMode, inverseSize
-local vao, instances, vertexCount
+local vao, instances, indexBuffer, indexCount
 local capacity, instanceData = 0, {}
 local instanceLayout = {
     {id = 1, name = "sphere", size = 4},
@@ -24,7 +24,7 @@ local drawFramebuffer = 0x8CA9 -- GL_DRAW_FRAMEBUFFER
 local viewport = 0x0BA2 -- GL_VIEWPORT
 local rgba8 = 0x8058 -- GL_RGBA8
 local depth24 = 0x81A6 -- GL_DEPTH_COMPONENT24
-local cameraX, cameraY, cameraZ, drawFrame
+local cameraX, cameraY, cameraZ, gameFrame, drawFrame
 local rippleFrames, maxImpacts = 15, 4
 
 function ShieldDome.GetInfo()
@@ -46,10 +46,13 @@ local function buildMesh()
         {5,10,6}, {3,5,12}, {7,3,11}, {9,7,8}, {10,9,2},
     }
     local steps = 7
-    local vertices = {}
+    local vertices, indices = {}, {}
     for _, face in ipairs(faces) do
         local a, b, c = points[face[1]], points[face[2]], points[face[3]]
+        local faceVertices = {}
         local function vertex(i, j)
+            local key = i * (steps + 1) + j
+            if faceVertices[key] then return faceVertices[key] end
             local u, v = i / steps, j / steps
             local w = 1 - u - v
             local x = w*a[1] + u*b[1] + v*c[1]
@@ -60,14 +63,17 @@ local function buildMesh()
             -- A mesh vertex is a hex center. Quantize before hashing so
             -- shared centers get the same pulse across icosahedron faces.
             local seed = (math.floor(x*1024+0.5)*73 + math.floor(y*1024+0.5)*151
-                + math.floor(z*1024+0.5)*307) % 997 / 997
+                + math.floor(z*1024+0.5)*307) % 997
+            -- Every triangle has all three (i-j) residues. Store the barycentric
+            -- channel with the seed so adjacent triangles can share vertices.
             local k = #vertices
-            vertices[k+1], vertices[k+2], vertices[k+3], vertices[k+4] = x, y, z, seed
+            vertices[k+1], vertices[k+2], vertices[k+3], vertices[k+4] = x, y, z, seed * 3 + (i-j) % 3
+            faceVertices[key] = k / 4
+            return k / 4
         end
         local function triangle(i0, j0, i1, j1, i2, j2)
-            vertex(i0, j0)
-            vertex(i1, j1)
-            vertex(i2, j2)
+            local k = #indices
+            indices[k+1], indices[k+2], indices[k+3] = vertex(i0, j0), vertex(i1, j1), vertex(i2, j2)
         end
         for i = 0, steps - 1 do
             for j = 0, steps - i - 1 do
@@ -78,10 +84,13 @@ local function buildMesh()
             end
         end
     end
-    vertexCount = #vertices / 4
     mesh = assert(gl.GetVBO(GL.ARRAY_BUFFER, false))
-    mesh:Define(vertexCount, {{id = 0, name = "normalSeed", size = 4}})
+    mesh:Define(#vertices / 4, {{id = 0, name = "normalSeed", size = 4}})
     mesh:Upload(vertices)
+    indexCount = #indices
+    indexBuffer = assert(gl.GetVBO(GL.ELEMENT_ARRAY_BUFFER, false))
+    indexBuffer:Define(indexCount, GL.UNSIGNED_INT)
+    indexBuffer:Upload(indices)
 end
 
 function ShieldDome.Initialize()
@@ -120,12 +129,13 @@ function ShieldDome.Initialize()
                 clearance = (world.y - ground) / sphere.w;
 
                 // Keep idle flicker subtle and reserve bright cells for impacts.
-                float seed = normalSeed.w;
+                int seedChannel = int(normalSeed.w);
+                float seed = float(seedChannel / 3) / 997.0;
                 float phase = tintPhase.w;
                 float beat = fract(phase * (5.0 + floor(seed * 6.0)) + seed);
                 float pulse = 1.0 - smoothstep(0.04, 0.23, abs(beat - 0.5));
                 bary = vec3(0.0);
-                bary[gl_VertexID % 3] = 1.0;
+                bary[seedChannel % 3] = 1.0;
                 cellLight = bary * (0.025 * pulse);
 
                 // Interpolate signed chord distances, so a narrow crest can
@@ -255,7 +265,8 @@ function ShieldDome.Finalize()
     if vao then vao:Delete() end
     if instances then instances:Delete() end
     if mesh then mesh:Delete() end
-    vao, instances, mesh, capacity = nil, nil, nil, 0
+    if indexBuffer then indexBuffer:Delete() end
+    vao, instances, mesh, indexBuffer, capacity = nil, nil, nil, nil, 0
     if shader then gl.DeleteShader(shader) end
 end
 
@@ -288,7 +299,8 @@ end
 
 function ShieldDome.BeginDraw()
     cameraX, cameraY, cameraZ = Spring.GetCameraPosition()
-    drawFrame = Spring.GetGameFrame() + Spring.GetFrameTimeOffset()
+    gameFrame = Spring.GetGameFrame()
+    drawFrame = gameFrame + Spring.GetFrameTimeOffset()
 end
 
 function ShieldDome:AddImpact(frame, x, y, z, strength)
@@ -317,9 +329,11 @@ function ShieldDome:AddImpact(frame, x, y, z, strength)
     hits[slot], self.lastHitSlot = hit, slot
 end
 
-function ShieldDome:Draw()
+local function updateCharge(self)
+    self.chargeFrame = gameFrame
     local enabled, power = Spring.GetUnitShieldState(self.unit, self.shieldWeaponNum)
-    if not enabled or enabled == 0 then return end
+    self.active = enabled and enabled ~= 0
+    if not self.active then return end
 
     local charge = 1
     if self.shieldCapacity > 0 then
@@ -329,7 +343,11 @@ function ShieldDome:Draw()
     self.red = empty[1] + charge * (full[1] - empty[1])
     self.green = empty[2] + charge * (full[2] - empty[2])
     self.blue = empty[3] + charge * (full[3] - empty[3])
-    bodies[#bodies + 1] = self
+end
+
+function ShieldDome:Draw()
+    if self.chargeFrame ~= gameFrame then updateCharge(self) end
+    if self.active then bodies[#bodies + 1] = self end
 end
 
 local function reserveInstances(count)
@@ -341,6 +359,7 @@ local function reserveInstances(count)
     instances:Define(capacity, instanceLayout)
     vao = assert(gl.GetVAO())
     vao:AttachVertexBuffer(mesh)
+    vao:AttachIndexBuffer(indexBuffer)
     vao:AttachInstanceBuffer(instances)
     -- Keep a dense upload array, even when only a few shields have waves.
     for i = #instanceData + 1, capacity * stride do instanceData[i] = 0 end
@@ -392,18 +411,47 @@ local function drawBodies(mode, sx, sy)
     gl.Texture(1, "$heightmap")
     if outside > 0 then
         gl.Culling(GL.BACK)
-        vao:DrawArrays(GL.TRIANGLES, vertexCount, 0, outside)
+        vao:DrawElements(GL.TRIANGLES, indexCount, 0, outside)
     end
     if inside > 0 then
         gl.Culling(GL.FRONT)
-        vao:DrawArrays(GL.TRIANGLES, vertexCount, 0, inside, outside)
+        vao:DrawElements(GL.TRIANGLES, indexCount, 0, inside, 0, outside)
     end
     gl.Texture(1, false)
     gl.UseShader(0)
     gl.Culling(false)
 end
 
+-- Only copy depth and composite pixels covered by the domes. Bound the
+-- projected spheres including the skirt, and allow for bilinear filtering.
+local function shieldBounds(w, h)
+    local ax, ay, _, aw, bx, by, _, bw, cx, cy, _, cw, dx, dy, _, dw = gl.GetMatrixData("viewprojection")
+    local sx = math.sqrt(ax*ax + bx*bx + cx*cx)
+    local sy = math.sqrt(ay*ay + by*by + cy*cy)
+    local sw = math.sqrt(aw*aw + bw*bw + cw*cw)
+    local left, bottom, right, top = 1, 1, -1, -1
+    for i = 1, #bodies do
+        local fx = bodies[i]
+        local x, y, z, r = fx.x, fx.y, fx.z, fx.size * 1.055
+        local depth = aw*x + bw*y + cw*z + dw
+        local nearest = depth - sw*r
+        if nearest <= 0 then return 0, 0, w, h end
+        local u = (ax*x + bx*y + cx*z + dx) / depth
+        local v = (ay*x + by*y + cy*z + dy) / depth
+        local du = r * (sx + math.abs(u)*sw) / nearest
+        local dv = r * (sy + math.abs(v)*sw) / nearest
+        left, right = math.min(left, u-du), math.max(right, u+du)
+        bottom, top = math.min(bottom, v-dv), math.max(top, v+dv)
+        if left <= -1 and bottom <= -1 and right >= 1 and top >= 1 then return 0, 0, w, h end
+    end
+    return math.max(0, math.floor((left+1)*w*0.5)-3), math.max(0, math.floor((bottom+1)*h*0.5)-3),
+        math.min(w, math.ceil((right+1)*w*0.5)+3), math.min(h, math.ceil((top+1)*h*0.5)+3)
+end
+
 local function drawMergedBodies(x, y, w, h)
+    local l, b, r, t = shieldBounds(w, h)
+    gl.CopyToTexture(sceneDepth, l, b, x+l, y+b, r-l, t-b)
+    gl.Texture(0, false)
     -- Only reduce the private colour pass for crowded, distant fields on
     -- Basic. Keep the scene depth at native resolution for terrain and units.
     local reduced = false
@@ -441,7 +489,8 @@ local function drawMergedBodies(x, y, w, h)
     gl.MatrixMode(GL.MODELVIEW)
     gl.PushMatrix()
     gl.LoadIdentity()
-    gl.TexRect(-1, -1, 1, 1, 0, 0, sw/targetWidth, sh/targetHeight)
+    local u, v = sw/(w*targetWidth), sh/(h*targetHeight)
+    gl.TexRect(2*l/w-1, 2*b/h-1, 2*r/w-1, 2*t/h-1, l*u, b*v, r*u, t*v)
     gl.PopMatrix()
     gl.MatrixMode(GL.PROJECTION)
     gl.PopMatrix()
@@ -458,8 +507,6 @@ function ShieldDome.EndDraw()
     if #bodies > 1 then
         local x, y, w, h = gl.GetNumber(viewport, 4)
         if prepareBuffer(w, h) then
-            gl.CopyToTexture(sceneDepth, 0, 0, x, y, w, h)
-            gl.Texture(0, false)
             drawMergedBodies(x, y, w, h)
         else
             drawBodies(0)
