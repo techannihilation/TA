@@ -238,11 +238,10 @@ local OPTION_HEALTH_DISPLACE  = 256
 local OPTION_PBROVERRIDE      = 4096
 local defaultOptions = OPTION_NORMALMAPPING + OPTION_VERTEX_AO
 local uniformBins = {
-	unit = {bitOptions = OPTION_VERTEX_AO, constantNormal = true, brightnessFactor = 1.3},
-	unit_detail = {bitOptions = defaultOptions, brightnessFactor = 1.3},
+	unit = {bitOptions = OPTION_VERTEX_AO, constantNormal = true},
+	unit_detail = {bitOptions = defaultOptions},
 	unit_health = {
 		bitOptions = defaultOptions + OPTION_HEALTH_TEXTURING + OPTION_HEALTH_DISPLACE,
-		brightnessFactor = 1.3,
 	},
 	feature = {bitOptions = defaultOptions + OPTION_PBROVERRIDE, brightnessFactor = 1.0},
 }
@@ -515,6 +514,9 @@ local function CompileLuaShader(shader, definitions, plugIns, addName, material)
 	-- Then the engineUniformBufferDefs (see LuaShader.lua)
 	shader.definitions = shader.definitions .. engineUniformBufferDefs
 		.. "\n#define CUS_MATERIAL_OPTIONS " .. material.bitOptions .. "\n"
+	if material ~= uniformBins.feature then
+		shader.definitions = shader.definitions .. "#define CUS_UNIT\n"
+	end
 	if material.constantNormal then
 		shader.definitions = shader.definitions .. "#define CUS_CONSTANT_NORMAL\n"
 	end
