@@ -28,11 +28,10 @@ local readouts, menuCache = {}, {}
 local blades
 local metal = {key = "metal", name = "Metal", tint = {0.86, 0.91, 0.94, 1}}
 local energy = {key = "energy", name = "Energy", tint = {1, 0.89, 0.31, 1}}
-local wind, commanders, menu, rejoin, quitBox, buttons
+local wind, commanders, menu, rejoin, buttons
 local windSpeed, windAngle = 0, 0
 local allies, enemies, countDirty = 0, "?", true
-local drag, tooltipTarget, quitOpen, pinsDirty
-local quitPosition = ui.WindowDrag()
+local drag, tooltipTarget, pinsDirty
 local shader, checkTimer = nil, 1
 local serverFrame, startTime, stampTotal, stampCount = 0, nil, 0, 0
 local haveProgress, catchingUp = false, false
@@ -345,12 +344,6 @@ local function layout()
 	rejoin = {x - 110*s, height - 31*s, x - 3*s, height, tip = "Catching up to the server"}
 	menuChanged()
 	setupMenu()
-	local cx, cy = width/2, height/2
-	quitBox = {cx - 160*s, cy - 54*s, cx + 160*s, cy + 54*s,
-		cancel = {cx - 148*s, cy - 40*s, cx - 56*s, cy - 6*s},
-		resign = {cx - 46*s, cy - 40*s, cx + 46*s, cy - 6*s},
-		quit = {cx + 56*s, cy - 40*s, cx + 148*s, cy - 6*s}}
-	quitPosition:SetBounds(width, height, quitBox[1], quitBox[2], quitBox[3], quitBox[4])
 	drag = nil
 	readouts.dirty, menuCache.dirty = true, true
 	if blades then gl.DeleteList(blades) end
@@ -363,32 +356,6 @@ local function layout()
 	blur("wind", wind)
 	blur("buttons", menu)
 	blur("rejoin", catchingUp and rejoin)
-	blur("screenblur", quitOpen and {0, 0, width, height})
-end
-
-local function setQuit(open)
-	quitOpen = open
-	quitPosition:Stop()
-	blur("screenblur", open and {0, 0, width, height})
-end
-
-local function quitButton(box, title, tint, x, y)
-	ui.Button(box[1], box[2], box[3], box[4], false, contains(box, x, y))
-	text(title, (box[1]+box[3])/2, (box[2]+box[4])/2, 14*scale, "cv", tint)
-end
-
-local function drawQuit(x, y)
-	color(0.01, 0.02, 0.035, 0.45)
-	rect(0, 0, width, height)
-	gl.PushMatrix()
-	gl.Translate(quitPosition.x, quitPosition.y, 0)
-	x, y = x-quitPosition.x, y-quitPosition.y
-	panel(quitBox)
-	text(spec and "Leave this match?" or "Resign or quit to desktop?", width/2, height/2 + 23*scale, 16*scale, "cv", ui.text)
-	quitButton(quitBox.cancel, "Cancel", ui.text, x, y)
-	if not spec then quitButton(quitBox.resign, "Resign", ui.accent, x, y) end
-	quitButton(quitBox.quit, "Quit", ui.red, x, y)
-	gl.PopMatrix()
 end
 
 local function applyMenu(key)
@@ -398,10 +365,10 @@ local function applyMenu(key)
 		local item = WG[b.key]
 		if item and b.key ~= key then item.toggle(false) end
 	end
-	if key == "quit" then
-		setQuit(true)
-	elseif api then
+	if api then
 		api.toggle()
+	elseif key == "quit" then
+		Spring.SendCommands("quitmenu")
 	end
 end
 
@@ -541,9 +508,7 @@ function widget:DrawScreen()
 	-- Only register the active tooltip. The tooltip widget tests every
 	-- registered area on every draw, even when the mouse is on the map.
 	local target, box
-	if quitOpen then
-		drawQuit(x, y)
-	elseif isMenuAt(x, y) then
+	if isMenuAt(x, y) then
 		local b = buttonAt(x, y)
 		if b then
 			color(1, 1, 1, down and 0.21 or 0.12)
@@ -570,35 +535,15 @@ end
 
 function widget:IsAbove(x, y)
 	if Spring.IsGUIHidden() then return false end
-	if quitOpen then return true end
 	if y < menu[2] then return false end
 	return isMenuAt(x, y) or contains(metal.box, x, y) or contains(energy.box, x, y)
 		or contains(wind, x, y) or contains(commanders, x, y) or (catchingUp and contains(rejoin, x, y))
 end
 
-function widget:KeyPress(key)
-	if quitOpen and key == 27 then
-		setQuit(false)
-		return true
-	end
-end
-
 function widget:MousePress(x, y, button)
 	if not self:IsAbove(x, y) then return false end
-	if quitOpen and button == 2 then quitPosition:Start(x, y) end
-	if button ~= 1 or quitPosition.grabX then return true end
-	if quitOpen then
-		x, y = x-quitPosition.x, y-quitPosition.y
-		if contains(quitBox.quit, x, y) then
-			setQuit(false)
-			Spring.SendCommands("QuitForce")
-		elseif not spec and contains(quitBox.resign, x, y) then
-			setQuit(false)
-			Spring.SendCommands("spectator")
-		elseif contains(quitBox.cancel, x, y) then
-			setQuit(false)
-		end
-	elseif isMenuAt(x, y) then
+	if button ~= 1 then return true end
+	if isMenuAt(x, y) then
 		local b = buttonAt(x, y)
 		if b then applyMenu(b.key) end
 	elseif contains(commanders, x, y) then
@@ -630,11 +575,10 @@ local function adjustSlider(x)
 end
 
 function widget:MouseMove(x, y)
-	if quitOpen then quitPosition:Move(x, y) else adjustSlider(x) end
+	adjustSlider(x)
 end
 
 function widget:MouseRelease(x, y, button)
-	if button == 2 then quitPosition:Stop() end
 	if button == 1 and drag then
 		adjustSlider(x)
 		drag = nil
@@ -677,7 +621,7 @@ function widget:Shutdown()
 	ui.Release(readouts)
 	ui.Release(menuCache)
 	if blades then gl.DeleteList(blades) end
-	for _, key in ipairs({"metal", "energy", "wind", "coms", "buttons", "rejoin", "screenblur"}) do
+	for _, key in ipairs({"metal", "energy", "wind", "coms", "buttons", "rejoin"}) do
 		blur(key, nil)
 	end
 end
