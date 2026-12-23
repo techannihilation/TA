@@ -34,7 +34,8 @@ local vsx, vsy   = widgetHandler:GetViewSizes()
 local bgcorner				= ":n:LuaUI/Images/bgcorner.png"
 
 local widgetScale = 1
-local glText         = gl.Text
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local glText         = ui.Print
 local glGetTextWidth = gl.GetTextWidth
 local glBlending     = gl.Blending
 local glScale        = gl.Scale
@@ -189,7 +190,7 @@ local function createList()
 		glColor(0,0,0,0.18)
 		RectRound(right-textWidth+borderPadding, bottom+borderPadding, right-borderPadding, top-borderPadding, 4.4*widgetScale)
 
-		glText('\255\255\222\222'..text, right-(textWidth/2), bottom+(8*widgetScale), fontSize, 'oc')
+		glText('\255\255\222\222'..text, right-(textWidth/2), bottom+(8*widgetScale), fontSize, 'c')
 
 		if lockPlayerID ~= nil then
 			local name,_,_,teamID,_,_,_,_,_ = Spring.GetPlayerInfo(lockPlayerID)
@@ -199,13 +200,9 @@ local function createList()
 			local nameColourR,nameColourG,nameColourB,_ = Spring.GetTeamColor(teamID)
 			--glText('\255\222\222\222viewing   ', right-textWidth-nameWidth, bottom+(7.5*widgetScale), fontSize*0.7, 'or')
 			if (nameColourR + nameColourG*1.2 + nameColourB*0.4) < 0.8 then
-				glText(colourNames(teamID)..name, right-textWidth, bottom+(8*widgetScale), fontSize, 'or')
+				glText(colourNames(teamID)..name, right-textWidth, bottom+(8*widgetScale), fontSize, 'r')
 			else
-				glColor(0,0,0,0.6)
-				glText(name, right-textWidth-(0.7*widgetScale), bottom+(7*widgetScale), fontSize, 'rn')
-				glText(name, right-textWidth+(0.7*widgetScale), bottom+(7*widgetScale), fontSize, 'rn')
-				glColor(nameColourR,nameColourG,nameColourB,1)
-				glText(name, right-textWidth, bottom+(8*widgetScale), fontSize, 'rn')
+				glText(name, right-textWidth, bottom+(8*widgetScale), fontSize, 'rn', nameColourR,nameColourG,nameColourB,1)
 			end
 		end
 	end)
@@ -220,7 +217,7 @@ local function createList()
 		local text = '   cancel   '
 		local fontSize = (widgetHeight*widgetScale) * 0.5
 		local textWidth = gl.GetTextWidth(text) * fontSize
-		glText('\255\255\222\222'..text, cancelButton[3]-(textWidth/2), cancelButton[2]+(8*widgetScale), fontSize, 'oc')
+		glText('\255\255\222\222'..text, cancelButton[3]-(textWidth/2), cancelButton[2]+(8*widgetScale), fontSize, 'c')
 	end)
 end
 

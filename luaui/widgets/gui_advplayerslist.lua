@@ -135,7 +135,6 @@ local pics = {
 	drawPic         = imageDirectory.."draw.dds",
 	allyPic         = imageDirectory.."ally.dds",
 	specPic         = imageDirectory.."spec.png",
-	chatPic         = imageDirectory.."chat.dds",
 	
 	rank0      = imageDirectory.."ranks/rank0.dds",
 	rank1      = imageDirectory.."ranks/rank1.dds",
@@ -251,7 +250,7 @@ local shareDrag, unitClickTeam, unitClickTime
 local sliderTravel = 39
 
 local dblclickPeriod = 0.4
-local backgroundMargin = 7
+local backgroundMargin = ui.rosterMargin
 local widgetRelRight = 0
 
 --------------------------------------------------------------------------------
@@ -292,7 +291,7 @@ local specListShow = true
 --------------------------------------------------
 
 
-local m_indent, m_rank, m_side, m_ID, m_name, m_share, m_chat, m_cpuping
+local m_indent, m_rank, m_side, m_ID, m_name, m_share, m_cpuping
 local position = 1
 m_indent = {
 	name	  = "indent",
@@ -379,7 +378,7 @@ m_cpuping = {
 	spec      = true,
 	play      = true,
 	active    = true,
-	width     = 31,
+	width     = 33,
 	position  = position,
 	posX      = 0,
 }
@@ -390,7 +389,7 @@ m_resources = {
 	spec      = true,
 	play      = true,
 	active    = true,
-	width     = 24,
+	width     = 20,
 	position  = position,
 	posX      = 0,
 }
@@ -402,17 +401,6 @@ m_share = {
 	play      = true,
 	active    = true,
 	width     = 50,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_chat = {
-	name	  = "chat",
-	spec      = false,
-	play      = true,
-    active    = false,
-	width     = 18,
 	position  = position,
 	posX      = 0,
 }
@@ -445,7 +433,6 @@ local modules = {
 	m_cpuping,
 	m_alliance,
 	m_share,
-	m_chat,
 }
 
 local m_point = {
@@ -473,7 +460,7 @@ local teamsizeVersusText = ""
 
 -- Reserve space for the unit counter on the local team's rows only.
 -- Measure visible players (including AIs) when the roster changes, never per frame.
-local countWidth, statSize = 42, 12
+local countWidth, statSize = 0, ui.rosterTextSize
 local function showUnitCount(data)
 	return gameStarted and not mySpecStatus and data.team == myTeamID
 end
@@ -482,19 +469,24 @@ table.sort(modules, function(a, b) return a.position < b.position end)
 
 local function SetModulesPositionX()
 	local nameWidth = 56
+	-- Keep the columns fixed while the unit count gains digits.
+	if gameStarted and not mySpecStatus then
+		local limit = Spring.GetTeamMaxUnits(myTeamID)
+		countWidth = ui.Width(limit .. "/" .. limit, statSize)
+	end
 	local hasCountry, hasRank, hasSkill = false, false, false
 	for _, id in ipairs(drawList) do
 		local data = player[id]
 		if data then
 			if data.spec then
-				nameWidth = math.max(nameWidth, ui.Width(data.name, 11) + 8)
+				nameWidth = math.max(nameWidth, ui.Width(data.name, statSize) + 4)
 			else
 				hasCountry = hasCountry or (data.country and data.country ~= "" and data.country ~= "??")
 				hasRank = hasRank or (data.rank and data.rank >= 0 and data.rank <= 7)
 				hasSkill = hasSkill or (data.skill and data.skill ~= "")
-				local extra = showUnitCount(data) and countWidth + 4 or 0
+				local extra = showUnitCount(data) and countWidth + 3 or 0
 				if not gameStarted and not m_side.active then extra = extra + 16 end
-				nameWidth = math.max(nameWidth, ui.Width(data.name, 15) + 8 + extra)
+				nameWidth = math.max(nameWidth, ui.Width(data.name, statSize) + 4 + extra)
 			end
 		end
 	end
@@ -1166,12 +1158,9 @@ function SortList()
 	-- calls the (cascade) sorting for players
 	vOffset = SortAllyTeams(vOffset) 
 	
-	-- calls the sortings for specs if see spec is on
-	--if m_chat.active == true then
-		vOffset = SortSpecs(vOffset) 
-	--end
-	
-	widgetHeight = vOffset + 3
+	vOffset = SortSpecs(vOffset)
+
+	widgetHeight = vOffset
 	if expandDown then widgetPosY = widgetTop - widgetHeight * widgetScale end
 	SetModulesPositionX()
 	ClampWidgetToView()
@@ -1191,15 +1180,14 @@ function SortAllyTeams(vOffset)
 	allyTeamsCount = table.maxn(allyTeamList)-1
     
 	--find own ally team
-	vOffset = 12/2.66
 	for allyTeamID = 0, allyTeamsCount - 1 do
 		if allyTeamID == myAllyTeamID  then
-			vOffset = vOffset + labelOffset - 3
 			if drawAlliesLabel then
+				vOffset = vOffset + labelOffset
 				AddDrawEntry(vOffset, -2)  -- "Allies" label
-			  vOffset = SortTeams(allyTeamID, vOffset)+2	-- Add the teams from the allyTeam
+				vOffset = SortTeams(allyTeamID, vOffset) + 2
 			else
-			  vOffset = SortTeams(allyTeamID, vOffset-labelOffset)
+				vOffset = SortTeams(allyTeamID, vOffset)
 			end	
 			break
 		end
@@ -1597,6 +1585,7 @@ function CreateMainList()
 		gl_DeleteList(MainList)
 	end
 	MainList = gl_CreateList(function()
+		ui.BeginText()
 		for i, drawObject in ipairs(drawList) do
 			if drawObject == -5 then
 				specsLabelOffset = drawListOffset[i]
@@ -1628,23 +1617,22 @@ function CreateMainList()
 				leader = false
 			end
 		end
+		ui.EndText()
 	end)
 end
 
 function DrawLabel(text, vOffset, drawSeparator)
 	local y = widgetPosY + widgetHeight - vOffset + 11
-	gl_Color(ui.muted)
-	gl_Text(text, widgetPosX + 1, y, 12, "v")
+	gl_Text(text, widgetPosX + 1, ui.TextBaseline(y, statSize), statSize, "xn", ui.muted)
 	if drawSeparator and gameStarted then
 		gl_Color(1, 1, 1, 0.13)
-		gl_Rect(widgetPosX + ui.Width(text, 12) + 7, y, widgetPosX + widgetWidth - 1, y + 1 / widgetScale)
+		gl_Rect(widgetPosX + ui.Width(text, statSize) + 7, y, widgetPosX + widgetWidth - 1, y + 1 / widgetScale)
 	end
 end
 
 function DrawLabelTip(text, vOffset)
 	local y = widgetPosY + widgetHeight - vOffset + 11
-	gl_Color(0.9, 0.9, 0.9, 0.55)
-	gl_Text(text, widgetPosX + widgetWidth - 1, y, 10, "rv")
+	gl_Text(text, widgetPosX + widgetWidth - 1, y, 10, "rv", 0.9, 0.9, 0.9, 0.55)
 end
 
 function DrawSeparator(vOffset)
@@ -1658,8 +1646,7 @@ end
 
 function DrawLabelRightside(text, vOffset)
 	local textLength = (gl_GetTextWidth(text)*12)*widgetScale
-	gl_Color(1,1,1,0.13)
-	gl_Text(text, widgetRight - textLength, widgetPosY + widgetHeight -vOffset+7.5, 12, "n")
+	gl_Text(text, widgetRight - textLength, widgetPosY + widgetHeight -vOffset+7.5, 12, "n", 1,1,1,0.13)
 end
 
 
@@ -1748,7 +1735,7 @@ function DrawPlayer(playerID, leader, vOffset)
 				DrawID(team, posY, dark, dead)
 			end
 			if m_skill.visible and skill and skill ~= "" then
-				DrawSkill(skill, posY, dark, name)
+				DrawSkill(skill, posY, red, green, blue)
 			end
 		end
 		gl_Color(red,green,blue,1)
@@ -1806,12 +1793,6 @@ function DrawPlayer(playerID, leader, vOffset)
 	gl_Color(1,1,1,1)
 	if playerID < 64 then
 	
-		if m_chat.active == true and mySpecStatus == false and spec == false then
-			if playerID ~= myPlayerID then
-				DrawChatButton(posY)
-			end
-		end
-		
 		if m_point.active then
 			if player[playerID].pointTime ~= nil then
 				if player[playerID].allyteam == myAllyTeamID or mySpecStatus == true then
@@ -1867,31 +1848,26 @@ function DrawShareButtons(posY, needm, neede)
 end
 
 
-function DrawChatButton(posY)
-	gl_Texture(pics["chatPic"])
-	DrawRect(m_chat.posX + widgetPosX + 1, posY, m_chat.posX + widgetPosX + 17, posY + 16)	
-end
-
 function DrawResources(energy, energyStorage, metal, metalStorage, posY, dead)
 	local x = m_resources.posX + widgetPosX + 2
 	local width = m_resources.width - 4
 	local metalWidth = metalStorage and metalStorage > 0 and width * math.min(1, metal / metalStorage) or 0
 	local energyWidth = energyStorage and energyStorage > 0 and width * math.min(1, energy / energyStorage) or 0
 	local thickness = dead and 1.5 or 2.5
+	local lower, upper = posY + 8 - 1.25, posY + 8 + 1.25
 	gl_Texture(false)
 	gl_Color(1, 1, 1, 0.17)
-	gl_Rect(x, posY + 4, x + width, posY + 4 + thickness)
-	gl_Rect(x, posY + 9, x + width, posY + 9 + thickness)
+	gl_Rect(x, lower - thickness, x + width, lower)
+	gl_Rect(x, upper, x + width, upper + thickness)
 	gl_Color(0.88, 0.91, 0.92, 1)
-	gl_Rect(x, posY + 4, x + metalWidth, posY + 4 + thickness)
+	gl_Rect(x, lower - thickness, x + metalWidth, lower)
 	gl_Color(1, 0.87, 0.32, 1)
-	gl_Rect(x, posY + 9, x + energyWidth, posY + 9 + thickness)
+	gl_Rect(x, upper, x + energyWidth, upper + thickness)
 end
 
 function DrawChips(playerID, posY)
 	local xPos = m_name.posX + widgetPosX - 6
-	gl_Color(0.75,0.75,0.75,0.8)
-	gl_Text(playerScores[playerID].score, xPos-5, posY+4, 9.5, "r")
+	gl_Text(playerScores[playerID].score, xPos-5, posY+4, 9.5, "r", 0.75,0.75,0.75,0.8)
 	gl_Color(1,1,1,1)
 	gl_Texture(pics["chipPic"])
 	DrawRect(xPos+4, posY+3.5, xPos-2.5, posY + 10)
@@ -1978,7 +1954,7 @@ end
 function DrawDot(posY)
 	gl_Color(1,1,1,0.70)
 	gl_Texture(pics["currentPic"])
-	DrawRect(m_indent.posX + widgetPosX-1 , posY+3, m_indent.posX + widgetPosX + 7, posY + 11)
+	DrawRect(m_indent.posX + widgetPosX-1 , posY+4, m_indent.posX + widgetPosX + 7, posY + 12)
 end
 
 function DrawCamera(posY,active)
@@ -2026,7 +2002,7 @@ function DrawState(playerID, posX, posY)
 		end
 	end
 	gl_Texture(pics["readyTexture"])
-	DrawRect(posX, posY - 1 , posX + 16, posY + 16)
+	DrawRect(posX, posY, posX + 16, posY + 16)
 	gl_Color(1,1,1,1)
 end
 
@@ -2048,7 +2024,7 @@ end
 function DrawName(name, team, posY, dark, playerID)
 	local data = player[playerID]
 	local x = m_name.posX + widgetPosX
-	local edge = x + m_name.width - 4
+	local edge = x + m_name.width - 2
 	if not gameStarted then
 		local id = playerID >= 64 and playerID - 64 or playerID
 		if Spring.GetGameRulesParam("Player" .. id .. "willSub") == 1 then name = name .. " (sub)" end
@@ -2062,51 +2038,50 @@ function DrawName(name, team, posY, dark, playerID)
 	if showUnitCount(data) and data.unitCount and data.unitLimit then
 		local units = data.unitCount .. "/" .. data.unitLimit
 		local size = math.min(statSize, countWidth / math.max(ui.Width(units, 1), 1))
-		gl_Color(data.unitCount >= data.unitLimit * 0.95 and ui.red or ui.muted)
-		gl_Text(units, edge, posY + 8, size, "rv")
-		edge = edge - countWidth - 4
+		gl_Text(units, edge - countWidth / 2, ui.TextBaseline(posY + 8, size), size, "cxn", data.unitCount >= data.unitLimit * 0.95 and ui.red or ui.muted)
+		edge = edge - countWidth - 3
 	end
 	local r, g, b = Spring_GetTeamColor(team)
 	local mix = math.max(0.18, 0.52 - 0.4 * (r * 0.3 + g * 0.59 + b * 0.11))
-	gl_Color(r + (1 - r) * mix, g + (1 - g) * mix, b + (1 - b) * mix, 1)
-	local size = math.min(15, (edge - x - 4) / math.max(ui.Width(name, 1), 1))
-	gl_Text(name, x + 4, posY + 8, size, "v")
+	local size = math.min(statSize, (edge - x - 2) / math.max(ui.Width(name, 1), 1))
+	gl_Text(name, x + 2, ui.TextBaseline(posY + 8, size), size, "xn",
+		r + (1 - r) * mix, g + (1 - g) * mix, b + (1 - b) * mix, 1)
 	gl_Color(1,1,1,1)
 end
 
 function DrawSmallName(name, team, posY, dark, playerID, alpha)
 	if team == nil then return end
-	local size = math.min(11, (m_name.width - 8) / math.max(ui.Width(name, 1), 1))
+	local size = math.min(statSize, (m_name.width - 4) / math.max(ui.Width(name, 1), 1))
 	if originalColourNames[playerID] then name = originalColourNames[playerID] .. name end
+	local r, g, b, a = 1, 1, 1, math.min(1, alpha + 0.2)
 	if playerSpecs[playerID] then
-		local r, g, b = Spring_GetTeamColor(team)
-		gl_Color(0.18 + r * 0.82, 0.18 + g * 0.82, 0.18 + b * 0.82, 0.85)
-	else
-		gl_Color(1, 1, 1, math.min(1, alpha + 0.2))
+		r, g, b = Spring_GetTeamColor(team)
+		r, g, b, a = 0.18 + r * 0.82, 0.18 + g * 0.82, 0.18 + b * 0.82, 0.85
 	end
-	gl_Text(name, m_name.posX + widgetPosX + 1, posY + 7, size, "v")
+	gl_Text(name, m_name.posX + widgetPosX + 2, ui.TextBaseline(posY + specOffset / 2, size), size, "xn", r, g, b, a)
 	gl_Color(1, 1, 1, 1)
 end
 
 function DrawID(playerID, posY, dark, dead)
-	gl_Color(1, 1, 1, dead and 0.4 or 0.64)
-	gl_Text(playerID, m_ID.posX + widgetPosX + m_ID.width / 2, posY + 8, dead and 8 or 11, "cv")
+	gl_Text(playerID, m_ID.posX + widgetPosX + m_ID.width / 2, ui.TextBaseline(posY + 8, statSize), statSize, "cxn", 1, 1, 1, dead and 0.4 or 0.64)
 	gl_Color(1, 1, 1, 1)
 end
 
-function DrawSkill(skill, posY)
-	gl_Text(skill, m_skill.posX + widgetPosX + m_skill.width / 2, posY + 8, 9.5, "cv")
+function DrawSkill(skill, posY, r, g, b)
+	local size = math.min(statSize, m_skill.width / math.max(ui.Width(tostring(skill), 1), 1))
+	gl_Text(skill, m_skill.posX + widgetPosX + m_skill.width / 2, ui.TextBaseline(posY + 8, size), size, "cxn", r, g, b, 1)
 	gl_Color(1, 1, 1, 1)
 end
 
 function DrawPingCpu(pingLvl, cpuLvl, posY, spec, cpu, fps)
 	local x = widgetPosX + m_cpuping.posX
 	local split = x + m_cpuping.width - 12
+	local center = posY + (spec and specOffset / 2 or 8)
 	gl_Texture(pics.pingPic)
 	if spec then
 		local gray = 0.3 + pingLvl / 15
 		gl_Color(gray, gray, gray, 0.2 * pingLvl)
-		DrawRect(split, posY + 1, split + 9, posY + 14)
+		DrawRect(split, center - 6, split + 9, center + 6)
 	else
 		local color = pingCpuColors[pingLvl]
 		gl_Color(color.r, color.g, color.b)
@@ -2116,15 +2091,14 @@ function DrawPingCpu(pingLvl, cpuLvl, posY, spec, cpu, fps)
 	if cpuText or fps then
 		gl_Texture(false)
 		local label = tostring(cpuText and math.min(99, cpu) or fps)
-		local size = math.min(spec and 11 or statSize, (split - x - 1) / math.max(ui.Width(label, 1), 1))
-		gl_Color(0.85, 0.85, 0.85, spec and 0.7 or 1)
-		gl_Text(label, split - 1, posY + (spec and 7 or 8), size, "rv")
+		local size = math.min(statSize, (split - x - 1) / math.max(ui.Width(label, 1), 1))
+		gl_Text(label, split - 1, ui.TextBaseline(center, size), size, "rxn", 0.85, 0.85, 0.85, spec and 0.7 or 1)
 	else
 		gl_Texture(pics.cpuPic)
 		if spec then
 			local gray = 0.7 + cpu / 135
 			gl_Color(gray, gray, gray, 0.1 + 0.14 * cpuLvl)
-			DrawRect(x + 2, posY + 1, x + 13, posY + 14)
+			DrawRect(x + 2, center - 6, x + 13, center + 6)
 		else
 			local color = pingCpuColors[cpuLvl]
 			gl_Color(color.r, color.g, color.b)
@@ -2275,9 +2249,8 @@ function DrawTip(mouseX, mouseY)
 		tip.w, tip.h = width + pad * 2, pad * 2 + step * #lines
 		tip.list = gl_CreateList(function()
 			ui.Panel(0, 0, tip.w, tip.h)
-			gl_Color(ui.text)
 			for i, line in ipairs(lines) do
-				gl_Text(line, pad, tip.h - pad - (i - 0.5) * step, size, "v")
+				gl_Text(line, pad, tip.h - pad - (i - 0.5) * step, size, "v", ui.text)
 			end
 			gl_Color(1, 1, 1, 1)
 		end)
@@ -2340,8 +2313,7 @@ function DrawShareSlider()
 	local left = right and x - width or x + 16
 	gl_Color(0.03, 0.04, 0.05, 0.95)
 	gl_Rect(left, y - 1, left + width, y + 17)
-	gl_Color(1, 1, 1, 1)
-	gl_Text(label, left + width / 2, y + 8, 14, "cv")
+	gl_Text(label, left + width / 2, y + 8, 14, "cv", 1, 1, 1, 1)
 end
 
 function GetCpuLvl(cpuUsage)
@@ -2517,13 +2489,6 @@ function widget:MousePress(x,y,button) --super ugly code here
 				else
 					t = false
 					if i > -1 and i < 64 then
-						--chat button
-						if m_chat.active == true then
-							if IsOnRect(x, y, m_chat.posX + widgetPosX +1, posY, m_chat.posX + widgetPosX +17,posY+16) then
-								Spring_SendCommands("chatall","pastetext /w "..clickedPlayer.name..' \1')
-								return true 
-							end
-						end 
 						--ally button
 						if m_alliance.active == true and drawAllyButton and not mySpecStatus and player[i] ~= nil and player[i].dead ~= true and i ~= myPlayerID then    
 							if IsOnRect(x, y, m_alliance.posX + widgetPosX +1, posY, m_alliance.posX + widgetPosX + m_alliance.width,posY+16) then
@@ -2766,7 +2731,7 @@ function widget:SetConfigData(data)      -- load
 		--find module with matching name 
 		for _,module in pairs(modules) do
 			if module.name == name then
-				if name == "ally" then	-- needs to be always active (some aready stored it as false before, this makes sure its corrected)
+				if name == "ally" then
 					module.active = true
 				else
 					module.active = module.default

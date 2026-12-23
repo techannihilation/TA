@@ -431,7 +431,7 @@ function DrawBoxTitle(x,y,alpha, unitDef, selUnit)
 	
 	local text = unitDef.humanName
 	gl.Color(0,1,0,alpha or 1)
-	gl.Text( text, x + boxHeightTitle + titleTextXOff, y - boxHeightTitle/2.0 - titleTextYOff, fontSizeTitle, "nd")
+	gl.Text( text, x + boxHeightTitle + titleTextXOff, y - boxHeightTitle/2.0 - titleTextYOff, fontSizeTitle, "ndo")
 	gl.Color(1,1,1,1)
 end
 
@@ -484,18 +484,18 @@ function DrawBoxGroup( x, y, yOffset, unitDef, selUnit, alpha, groupNo, queue )
 	--Draw group Label
 	text = groupNo
 	gl.Color( 1.0, 0.5, 0,alpha or 1)
-	gl.Text( text, x + groupLabelXOff, y - boxHeight/2.0 - groupLabelYOff, fontSizeGroup, "cdn")
+	gl.Text( text, x + groupLabelXOff, y - boxHeight/2.0 - groupLabelYOff, fontSizeGroup, "cdno")
 	xOff = xOff + groupLabelMargin
 	
 	for k,unitCount in pairs( units ) do
 		if ( ( x + boxHeight + boxIconBorder + xOff + boxHeight + unitIconSpacing) >  x + boxWidth ) then
 			gl.Color(1,1,1,alpha)
-			gl.Text( "...", x + xOff + unitCountXOff, y - boxHeight + unitCountYOff, fontSizeUnitCount, "nd")
+			gl.Text( "...", x + xOff + unitCountXOff, y - boxHeight + unitCountYOff, fontSizeUnitCount, "ndo")
 			break
 		else
 			DrawTexRect( x + boxIconBorder + xOff,y - boxIconBorder,x + boxHeight - boxIconBorder + xOff,y - boxHeight +  boxIconBorder,unitIcon(k), alpha )
 			gl.Color(1,1,1,alpha)
-			gl.Text( unitCount, x + xOff + unitCountXOff, y - boxHeight + unitCountYOff, fontSizeUnitCount, "cnd")
+			gl.Text( unitCount, x + xOff + unitCountXOff, y - boxHeight + unitCountYOff, fontSizeUnitCount, "cndo")
 		end
 		xOff = xOff + boxHeight + unitIconSpacing
 	end
@@ -507,7 +507,7 @@ function DrawBoxGroup( x, y, yOffset, unitDef, selUnit, alpha, groupNo, queue )
 			lText = "Saved"
 		end
 		gl.Color(0.9,0.9,0.9, alpha )
- 		gl.Text( lText, x + (boxWidth + 0.5)/2, y - (boxHeight + 0.5)/2 - fontModifiedYOff, fontSizeModifed, "cnd")
+		gl.Text( lText, x + (boxWidth + 0.5)/2, y - (boxHeight + 0.5)/2 - fontModifiedYOff, fontSizeModifed, "cndo")
 	end
 
 	gl.Color(1,1,1,1)

@@ -166,8 +166,7 @@ local function hit(x, y)
 end
 
 local function label(s, x, y, size, align, tint)
-    color(tint or ui.text)
-    text(s, x, y, size, align or "v")
+    text(s, x, y, size, align or "v", tint or ui.text)
 end
 
 local function optionLabel(field)

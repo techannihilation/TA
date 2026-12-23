@@ -28,45 +28,39 @@ end
 --------------------------------------------------------------------------------
 
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
-local left, right, bottom, top, scale = 0, 0, 0, 0, 1
+local left, right, bottom, top = 0, 0, 0, 0
 local cache, timer, parentScale = {}, 0, 1
 local clock, speed, fps
+local labelGap = 0.4
 
-local function metric(label, value, center, y, size)
-	local gap = 0.4 * size
-	local width = ui.Width(label, size) + gap + ui.Width(value, size)
-	gl.Color(ui.muted)
-	ui.Text(label, center - width / 2, y, size, "v")
-	gl.Color(ui.text)
-	ui.Text(value, center + width / 2, y, size, "rv")
+local function metric(label, value, x, y, size)
+	ui.Text(label, x, y, size, "xn", ui.muted)
+	ui.Text(value, x + ui.Width(label, size) + labelGap * size, y, size, "xn", ui.text)
 end
 
 local function drawStatus()
 	ui.Panel(left, bottom, right, top, "bottom")
 	local width, y = right - left, (bottom + top) * 0.5
-	local a, b = left + 0.32 * width, right - 0.32 * width
 	gl.Color(0.82, 0.87, 0.90, 0.22)
 	gl.Rect(left + 1, bottom, right - 1, bottom + 1)
-	-- Fit even when the roster has fewer columns in spectator mode.
-	local size = math.min(11 * scale, (a - left) / (ui.Width(clock, 1) + 2.4),
-		(b - a) / (ui.Width("Speed" .. speed, 1) + 1.4),
-		(right - b) / (ui.Width("FPS" .. fps, 1) + 1.4))
-	local x = (left + a - ui.Width(clock, size)) / 2 - size * 0.2
-	gl.Color(ui.muted)
-	gl.BeginEnd(GL.LINE_LOOP, function()
-		for i = 0, 15 do
-			local angle = i * math.pi / 8
-			gl.Vertex(x + size * 0.44 * math.cos(angle), y + size * 0.44 * math.sin(angle))
-		end
-	end)
-	gl.Rect(x - 0.5, y, x + 0.5, y + size * 0.33)
-	gl.Rect(x, y - 0.5, x + size * 0.23, y + 0.5)
-	gl.BeginText()
-	gl.Color(ui.text)
-	ui.Text(clock, x + size * 0.81, y, size, "v")
-	metric("Speed", speed, (a + b) / 2, y, size)
-	metric("FPS", fps, (b + right) / 2, y, size)
-	gl.EndText()
+
+	-- Give the three groups equal spacing, including on narrow spectator lists.
+	local clockWidth = ui.Width("Clock" .. clock, 1) + labelGap
+	local speedWidth = ui.Width("Speed" .. speed, 1) + labelGap
+	local fpsWidth = ui.Width("FPS" .. (#fps < 3 and "000" or fps), 1) + labelGap
+	local total = clockWidth + speedWidth + fpsWidth
+	local size = math.min(ui.rosterTextSize * parentScale, width / (total + 2.4))
+	local inset = (ui.rosterMargin + 2) * size / ui.rosterTextSize
+	local gap = (width - 2 * inset - total * size) / 2
+	local x = left + inset
+	local speedX = x + clockWidth * size + gap
+	local fpsX = speedX + speedWidth * size + gap
+	local baseline = ui.TextBaseline(y, size)
+	ui.BeginText()
+	metric("Clock", clock, x, baseline, size)
+	metric("Speed", speed, speedX, baseline, size)
+	metric("FPS", fps, fpsX, baseline, size)
+	ui.EndText()
 	gl.Color(1, 1, 1, 1)
 end
 
@@ -90,8 +84,7 @@ local function refresh()
 		and cache.gameSpeed == gameSpeed and cache.fps == currentFPS then return end
 	bottom, left, right, parentScale = p[1], p[2], p[4], p[5]
 	if moved or not clock or cache.dirty then
-		scale = ui.Scale(gl.GetViewSizes())
-		top = bottom + 18 * scale
+		top = bottom + (16 + 2 * ui.rosterMargin) * parentScale
 		if WG.guishader_api then WG.guishader_api.InsertRect(left, bottom, right, top, "displayinfo") end
 	end
 	clock = string.format("%02d:%02d", math.floor(seconds / 60), seconds % 60)

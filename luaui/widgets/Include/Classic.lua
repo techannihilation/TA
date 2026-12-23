@@ -2,6 +2,8 @@
 -- bottom-left and top-right, in the caller's coordinate system.
 local ui = {
     iconFrame = 0.30, -- fraction of the original portrait border
+    rosterTextSize = 13,
+    rosterMargin = 7,
     text   = {0.98, 0.98, 0.98, 1},
     muted  = {0.77, 0.80, 0.82, 1},
     accent = {0.96, 0.83, 0.60, 1},
@@ -10,8 +12,12 @@ local ui = {
 }
 
 local color, rect, vertex = gl.Color, gl.Rect, gl.Vertex
-local text, width = gl.Text, gl.GetTextWidth
 local fontScale = 0.8
+
+-- Recoil shares the atlas for identical font requests. Keep HUD outlines
+-- independent of the engine font and of inline team/chat colour codes.
+local font = gl.LoadFont and gl.LoadFont("LuaUI/Fonts/FreeSansBold.otf", 27, 3, 8)
+if font then font:SetAutoOutlineColor(false) end
 
 -- Only Classic consumers need a layout pass when the HUD changes. In
 -- particular, leave full-screen rendering targets alone on slider drags.
@@ -74,13 +80,46 @@ function ui.ReferenceScale(vsx, vsy)
     return math.min(base * 0.84, math.max(1, base * 0.70)) * ui.ScaleFactor() * 0.75
 end
 
+function ui.BeginText()
+    -- Keep the separate alpha blend used by the panel cache.
+    if font then font:Begin(true) else gl.BeginText() end
+end
+
+function ui.EndText()
+    if font then font:End() else gl.EndText() end
+end
+
+-- LuaFont uses its own colour, independent of gl.Color. Accept a palette
+-- entry or RGBA components so dynamic labels need no temporary tables.
+function ui.Print(label, x, y, size, options, tint, g, b, a)
+    local flags = options and options .. "o" or "o"
+    if font then
+        font:SetTextColor(tint, g, b, a)
+        font:SetOutlineColor(0, 0, 0, a or 1)
+        font:Print(label, x, y, size, flags)
+    else
+        if g then color(tint, g, b, a or 1) else color(tint or ui.text) end
+        gl.Text(label, x, y, size, flags)
+    end
+end
+
 -- Keep layout, clipping and mouse targets independent of the smaller type.
-function ui.Text(label, x, y, size, options)
-    text(label, x, y, size * fontScale, options or "")
+function ui.Text(label, x, y, size, options, ...)
+    ui.Print(label, x, y, size * fontScale, options, ...)
+end
+
+function ui.TextWidth(label)
+    if font then return font:GetTextWidth(label) end
+    return gl.GetTextWidth(label)
 end
 
 function ui.Width(label, size)
-    return width(label) * size * fontScale
+    return ui.TextWidth(label) * size * fontScale
+end
+
+-- Center capitals and digits on one baseline, independent of descenders.
+function ui.TextBaseline(center, size)
+    return center - size * fontScale * 0.35
 end
 
 local function gradient(x1, y1, x2, y2, bottom, top)
@@ -147,8 +186,7 @@ function ui.Dialog(x1, y1, x2, y2, title)
     frame(x1, y1, x2, y2)
     rect(x1, y2 - 43, x2, y2 - 42)
     rect(x2 - 42, y2 - 42, x2 - 41, y2)
-    color(ui.text)
-    ui.Text(title, x1 + 16, y2 - 21, 17, "v")
+    ui.Text(title, x1 + 16, y2 - 21, 17, "v", ui.text)
     color(ui.accent)
     gl.PushMatrix()
     gl.Translate(x2 - 21, y2 - 21, 0)
@@ -291,6 +329,7 @@ function ui.DrawUnitGrid(ids, counts, left, bottom, right, top, columns, pitch)
     ui.Panel(left, bottom, right, top)
     local pad = math.ceil(pitch * 0.095) * ui.iconFrame
     local size, inset = pitch * 0.31, math.min(3, pitch * 0.08)
+    ui.BeginText()
     for i, id in ipairs(ids) do
         local x = left + (i - 1) % columns * pitch
         local y = bottom + math.floor((i - 1) / columns) * pitch
@@ -300,10 +339,10 @@ function ui.DrawUnitGrid(ids, counts, left, bottom, right, top, columns, pitch)
             local label = tostring(counts[id])
             color(0.035, 0.048, 0.06, 0.95)
             rect(x + pitch - ui.Width(label, size) - 2*inset, y, x + pitch, y + size + inset)
-            color(ui.text)
-            ui.Text(label, x + pitch - inset, y + (size + inset) * 0.5, size, "rv")
+            ui.Text(label, x + pitch - inset, y + (size + inset) * 0.5, size, "rv", ui.text)
         end
     end
+    ui.EndText()
     color(1, 1, 1, 1)
 end
 

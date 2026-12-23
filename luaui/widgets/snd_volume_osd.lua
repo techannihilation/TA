@@ -84,9 +84,8 @@ function widget:DrawScreen()
         if volume >= 50 then rect(25, 11, 26.5, 19) end
         rect(72, 13, 72 + math.min(volume, 100) * 1.04, 17)
     end
-    ui.Text(label, width - 10, 15, 12.5, "rv")
-    color(1, 1, 1, alpha)
-    ui.Text("Volume", 33, 15, 11.5, "v")
+    ui.Text(label, width - 10, 15, 12.5, "rv", tint[1], tint[2], tint[3], alpha)
+    ui.Text("Volume", 33, 15, 11.5, "v", 1, 1, 1, alpha)
     gl.PopMatrix()
     color(1, 1, 1, 1)
 end

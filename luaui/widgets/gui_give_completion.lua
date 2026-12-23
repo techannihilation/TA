@@ -140,12 +140,12 @@ function widget:DrawScreen()
 		local y = top - 4 - p.step / 2
 		for i = 1, p.count do
 			if i == 1 then gl.Color(0.83, 1, 0.56, 1) else gl.Color(1, 1, 1, 1) end
-			gl.Text(p.names[i], x + 10, y, p.font, "v")
+			gl.Text(p.names[i], x + 10, y, p.font, "vo")
 			gl.Color(0.75, 0.8, 0.82, 1)
-			gl.Text(p.labels[i], x + p.column, y, p.font, "v")
+			gl.Text(p.labels[i], x + p.column, y, p.font, "vo")
 			y = y - p.step
 		end
-		if p.more then gl.Text(p.more, x + 10, y, p.font - 2, "v") end
+		if p.more then gl.Text(p.more, x + 10, y, p.font - 2, "vo") end
 	end
 	gl.Color(1, 1, 1, 1)
 end

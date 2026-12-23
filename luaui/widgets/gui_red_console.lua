@@ -37,7 +37,7 @@ local mfloor = math.floor
 local sbyte = string.byte
 local sreverse = string.reverse
 local mmax = math.max
-local glGetTextWidth = gl.GetTextWidth
+local glGetTextWidth = ui.TextWidth
 local sGetPlayerRoster = Spring.GetPlayerRoster
 local sGetTeamColor = Spring.GetTeamColor
 local sGetMyAllyTeamID = Spring.GetMyAllyTeamID
@@ -773,14 +773,14 @@ local function drawConsole()
 	gl.Color(1, 1, 1, 1)
 	if lines.active == false then return end
 	local size, margin = lines.fontsize, lines.margin
-	gl.Text(lines.caption, x + margin + 0.375, y - margin - size - 0.375, size, "d")
+	ui.BeginText()
+	ui.Print(lines.caption, x + margin + 0.375, y - margin - size - 0.375, size, "d")
 	for i, counter in ipairs(console.counters) do
 		if counter.active ~= false then
-			gl.Color(1, 1, 1, 1)
-			gl.Text(counter.caption, x - margin, y - margin - i * size, size, "rd")
+			ui.Print(counter.caption, x - margin, y - margin - i * size, size, "rd")
 		end
 	end
-	gl.Color(1, 1, 1, 1)
+	ui.EndText()
 end
 
 function widget:DrawScreen()

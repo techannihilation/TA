@@ -101,10 +101,11 @@ local function paint()
     gl.PopMatrix()
 
     font:Begin()
+    font:SetOutlineColor(0, 0, 0, 1)
     font:SetTextColor(ui.accent)
-    font:Print("TECH ANNIHILATION", 92, 60, 8, "v")
+    font:Print("TECH ANNIHILATION", 92, 60, 8, "vo")
     font:SetTextColor(ui.text)
-    font:Print("GAME PAUSED", 91, 41, 18.5, "v")
+    font:Print("GAME PAUSED", 91, 41, 18.5, "vo")
     font:End()
 
     local size = 12
@@ -114,13 +115,11 @@ local function paint()
     rect(x, 11, x+keyWidth, 25)
     color(0.16, 0.17, 0.17, 1)
     rect(x+0.6, 12.3, x+keyWidth-0.6, 24.4)
-    gl.BeginText()
-    color(ui.muted)
-    ui.Text("Press", 92, 18, size, "v")
-    ui.Text("to resume", x+keyWidth+5, 18, size, "v")
-    color(ui.accent)
-    ui.Text(key, x+keyWidth/2, 18, min(size, (keyWidth-8) / ui.Width(key, 1)), "cv")
-    gl.EndText()
+    ui.BeginText()
+    ui.Text("Press", 92, 18, size, "v", ui.muted)
+    ui.Text("to resume", x+keyWidth+5, 18, size, "v", ui.muted)
+    ui.Text(key, x+keyWidth/2, 18, min(size, (keyWidth-8) / ui.Width(key, 1)), "cv", ui.accent)
+    ui.EndText()
     gl.PopMatrix()
     color(1, 1, 1, 1)
 end
@@ -183,7 +182,7 @@ function widget:DrawScreen()
     if Spring.IsGUIHidden() then return end
 
     if not cache.list and not cache.ready then
-        font = font or gl.LoadFont("LuaUI/Fonts/microgrammadbold.ttf", 48)
+        font = font or gl.LoadFont("LuaUI/Fonts/microgrammadbold.ttf", 48, 4, 25)
         ui.Cache(cache, paint, 0, 0, width, height)
     end
     if not dial.list and not dial.ready then

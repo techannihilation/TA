@@ -32,11 +32,22 @@ function widget:GetInfo()
   }
 end
 
-function widget:Initialize()
+local function cancel()
+  if not endTime then return end
+  Echo("<autoquit> Autoquit canceled.")
   endTime = false
 end
 
+local function remaining()
+  if endTime then return math.max(0, math.ceil(delay - DiffTimers(GetTimer(), endTime))) end
+end
+
+function widget:Shutdown()
+  WG.autoquit = nil
+end
+
 function widget:GameOver()
+  WG.autoquit = {cancel = cancel, remaining = remaining}
   endTime = GetTimer()
   mx,my = GetMouseState()
   Echo("<autoquit> Automatically exiting in " .. delay .. " seconds. Move mouse to cancel.")
@@ -46,9 +57,7 @@ function widget:Update(dt)
   if endTime then
     local nmx,nmy = GetMouseState()
     if nmx~=mx or nmy~=my then
-      Echo("<autoquit> Autoquit canceled.")
-      endTime = false
-      -- widgetHandler:RemoveWidget(self)
+      cancel()
     elseif DiffTimers(GetTimer(), endTime) > delay then
       Echo("<autoquit> Autoquit sending quit command.")
       SendCommands("quitforce")

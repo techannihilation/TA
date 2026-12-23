@@ -139,7 +139,7 @@ function widget:DrawScreen()
       if(12+y>vsy) then
        y = y - form
       end
-     gl.Text("   M:"..metal.."\255\255\255\128".." E:"..energy,x,y,form)
+     gl.Text("   M:"..metal.."\255\255\255\128".." E:"..energy,x,y,form,"o")
     end
     --Unit resource info when mouse on one
     if (nonground=="Reclaim") and (rangestart ~= nil) and ((energy==0) or (metal==0)) and (b1==false) then
@@ -159,7 +159,7 @@ function widget:DrawScreen()
         if not UnitDefs[Spring.GetUnitDefID(unitID)].reclaimable then
          color = "\255\220\10\10"
         end
-        gl.Text(color.."   M:"..metal,x,y,form)
+        gl.Text(color.."   M:"..metal,x,y,form,"o")
       end
     end
     --

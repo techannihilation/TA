@@ -37,7 +37,7 @@ local shader, checkTimer = nil, 1
 local serverFrame, startTime, stampTotal, stampCount = 0, nil, 0, 0
 local haveProgress, catchingUp = false, false
 local menuItems = {
-	{"teamstats", "Stats"}, {"commands", "Cmd"}, {"keybinds", "Keys"},
+	{"matchResults", "Results"}, {"teamstats", "Stats"}, {"commands", "Cmd"}, {"keybinds", "Keys"},
 	{"changelog", "Changes"}, {"options", "Options"}, {"quit", "Quit"},
 }
 
@@ -56,10 +56,9 @@ local function short(n)
 end
 
 local function label(value, x, y, size, limit, align, tint)
-	color(tint)
 	local w = ui.Width(value, size)
 	if w > limit then size = size * limit / w end
-	text(value, x, y, size, align)
+	text(value, x, y, size, align, tint)
 end
 
 local function panel(box)
@@ -270,6 +269,7 @@ local function setupMenu()
 	local compact = s < 0.9
 	local available = w - ((compact and 4 or 7)*count + 6)*s
 	local fontSize = min((compact and 13 or 11)*s, 11*s * available / sum)
+	menu.baseline = ui.TextBaseline((menu[2] + menu[4]) / 2, fontSize)
 	local pad = (w - 6*s - sum * fontSize / (11*s)) / count
 	local x = menu[1] + 3*s
 	for _, item in ipairs(menuItems) do
@@ -292,7 +292,7 @@ local function drawReadouts()
 	icon(LUAUI_DIRNAME .. "Images/pole.png", wind[1] + 8*s, height - 18*s, 3*s, 10*s)
 	color(ui.green)
 	icon(LUAUI_DIRNAME .. "Images/comicon.png", commanders[1] + 10*s, height - 15.5*s, 12*s, 14*s)
-	gl.BeginText()
+	ui.BeginText()
 	label("Wind", wind[1] + 25*s, height - 22*s, 9.5*s, 22*s, "cv", ui.muted)
 	drawStock(metal)
 	drawRates(metal)
@@ -300,7 +300,7 @@ local function drawReadouts()
 	drawRates(energy)
 	drawCommanders()
 	drawWind()
-	gl.EndText()
+	ui.EndText()
 	if readouts.pins then
 		drawPins(metal, false)
 		drawPins(energy, false)
@@ -309,12 +309,11 @@ end
 
 local function drawMenu()
 	panel(menu)
-	gl.BeginText()
+	ui.BeginText()
 	for _, b in ipairs(buttons) do
-		color(b.key == "options" and ui.accent or ui.text)
-		text(b.title, (b[1] + b[3])/2, height - 15.5*scale, b.size, "cv")
+		text(b.title, (b[1] + b[3])/2, menu.baseline, b.size, "cx", b.key == "options" and ui.accent or ui.text)
 	end
-	gl.EndText()
+	ui.EndText()
 end
 
 local function drawBlades()
@@ -375,8 +374,7 @@ end
 
 local function quitButton(box, title, tint, x, y)
 	ui.Button(box[1], box[2], box[3], box[4], false, contains(box, x, y))
-	color(tint)
-	text(title, (box[1]+box[3])/2, (box[2]+box[4])/2, 14*scale, "cv")
+	text(title, (box[1]+box[3])/2, (box[2]+box[4])/2, 14*scale, "cv", tint)
 end
 
 local function drawQuit(x, y)
@@ -386,8 +384,7 @@ local function drawQuit(x, y)
 	gl.Translate(quitPosition.x, quitPosition.y, 0)
 	x, y = x-quitPosition.x, y-quitPosition.y
 	panel(quitBox)
-	color(ui.text)
-	text(spec and "Leave this match?" or "Resign or quit to desktop?", width/2, height/2 + 23*scale, 16*scale, "cv")
+	text(spec and "Leave this match?" or "Resign or quit to desktop?", width/2, height/2 + 23*scale, 16*scale, "cv", ui.text)
 	quitButton(quitBox.cancel, "Cancel", ui.text, x, y)
 	if not spec then quitButton(quitBox.resign, "Resign", ui.accent, x, y) end
 	quitButton(quitBox.quit, "Quit", ui.red, x, y)
@@ -437,8 +434,7 @@ end
 local function drawRejoin()
 	panel(rejoin)
 	local s, x = scale, rejoin[1] + 6*scale
-	color(ui.text)
-	text("Catching up", (rejoin[1] + rejoin[3])/2, height - 11*s, 12*s, "cv")
+	text("Catching up", (rejoin[1] + rejoin[3])/2, height - 11*s, 12*s, "cv", ui.text)
 	color(0.04, 0.06, 0.075, 1)
 	rect(x, height - 26*s, x + 95*s, height - 22*s)
 	color(ui.green)

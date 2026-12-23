@@ -44,7 +44,6 @@ end
 function widget:DrawScreen()
     if not label or Spring.IsGUIHidden() then return end
     ui.Panel(right - 123 * scale, top - 23 * scale, right, top)
-    gl.Color(ui.red)
-    ui.Text(label, right - 61 * scale, top - 11 * scale, 13 * scale, "cv")
+    ui.Text(label, right - 61 * scale, top - 11 * scale, 13 * scale, "cv", ui.red)
     gl.Color(1, 1, 1, 1)
 end

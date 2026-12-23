@@ -1957,7 +1957,7 @@ end
 local function drawMouseText(y,text)
 
 	local mx,my = Spring.GetMouseState()
-	glText(text, mx+40, my+y, 22,"")
+	glText(text, mx+40, my+y, 22,"o")
 
 end
 

@@ -254,8 +254,7 @@ local function drawBuild(cell, command)
 		local font = min(10.5 * scale, (x2-x1-4*scale) / ui.Width(label, 1))
 		glColor(ui.accent)
 		glRect(x1, y2-10.5*scale, x1+ui.Width(label, font)+4*scale, y2)
-		glColor(0.05, 0.06, 0.07, 1)
-		ui.Text(label, x1+2*scale, y2-5*scale, font, "v")
+		ui.Text(label, x1+2*scale, y2-5*scale, font, "v", 0.05, 0.06, 0.07, 1)
 	end
 end
 
@@ -316,12 +315,12 @@ local function drawOrder(cell, command)
 	local first, second = label:match("^(%S+) (.+)$")
 	local widest = first and max(ui.Width(first, 1), ui.Width(second, 1)) or ui.Width(label, 1)
 	size = min(size, (x2-x1-3.5*scale) / max(0.1, widest))
-	glColor(command.disabled and inactive or tint)
+	tint = command.disabled and inactive or tint
 	if second then
-		ui.Text(first, x, y+size*0.46, size, "cv")
-		ui.Text(second, x, y-size*0.46, size, "cv")
+		ui.Text(first, x, y+size*0.46, size, "cv", tint)
+		ui.Text(second, x, y-size*0.46, size, "cv", tint)
 	else
-		ui.Text(label, x, y, size, "cv")
+		ui.Text(label, x, y, size, "cv", tint)
 	end
 end
 
@@ -333,15 +332,14 @@ local function drawPager(grid)
 	glColor(0.35, 0.39, 0.42, 0.9)
 	glRect(32*scale, y, width/2-pad, y+1)
 	glRect(width/2+pad, y, width-32*scale, y+1)
-	glColor(grid.pages > 1 and ui.accent or inactive)
-	ui.Text("<", ARROW_CENTER*scale, y, 14*scale, "cv")
-	ui.Text(">", width-ARROW_CENTER*scale, y, 14*scale, "cv")
-	glColor(ui.text)
-	ui.Text(caption, width/2, y, size, "cv")
+	ui.Text("<", ARROW_CENTER*scale, y, 14*scale, "cv", grid.pages > 1 and ui.accent or inactive)
+	ui.Text(">", width-ARROW_CENTER*scale, y, 14*scale, "cv", grid.pages > 1 and ui.accent or inactive)
+	ui.Text(caption, width/2, y, size, "cv", ui.text)
 end
 
 local function drawDeck()
 	ui.Panel(0, -height, width, 0)
+	ui.BeginText()
 	if orders.showPager then drawPager(orders) end
 	if builds.showPager then drawPager(builds) end
 	for i = 1, #cells do
@@ -351,6 +349,7 @@ local function drawDeck()
 			if cell.grid == builds then drawBuild(cell, command) else drawOrder(cell, command) end
 		end
 	end
+	ui.EndText()
 end
 
 local function highlight(c, active)

@@ -73,12 +73,12 @@ local function Text(px,py,fontsize,text,options,c,alpha)
 	if (options) then
 		local cachedOptions = textOptionsCache[options]
 		if (cachedOptions == nil) then
-			cachedOptions = options.."d" --fuck you jK
+			cachedOptions = options.."do"
 			textOptionsCache[options] = cachedOptions
 		end
 		options = cachedOptions
 	else
-		options = "d"
+		options = "do"
 	end
 	glScale(1,-1,1) --flip
 	glText(text,0,0,fontsize,options)

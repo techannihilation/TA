@@ -208,7 +208,7 @@ local function drawDeathDPS(damage,ux,uy,uz,textSize,red,alpha)
 
   if drawTextLists[damage] == nil then
     drawTextLists[damage] = gl.CreateList(function()
-      glText(damage, 0, 0, textSize, 'cnO')
+      glText(damage, 0, 0, textSize, 'cno')
     end)
   end
   glCallList(drawTextLists[damage])
@@ -222,12 +222,12 @@ local function DrawUnitFunc(yshift, xshift, damage, textSize, alpha, paralyze)
   gl.MultiTexCoord(1, 0.25 + (0.5 * alpha))
   if paralyze then
     glColor(0, 0, 1)
-    glText(damage, 0, 0, textSize, 'cnO')
+    glText(damage, 0, 0, textSize, 'cno')
   else
     glColor(1, 1, 1)
     if drawTextLists[damage] == nil then
       drawTextLists[damage] = gl.CreateList(function()
-        glText(damage, 0, 0, textSize, 'cnO')
+        glText(damage, 0, 0, textSize, 'cno')
       end)
     end
     glCallList(drawTextLists[damage])

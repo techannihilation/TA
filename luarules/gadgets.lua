@@ -1170,7 +1170,10 @@ end
 --
 
 function gadgetHandler:GameOver(winningAllyTeams)
-  for _, g in ipairs(self.GameOverList) do
+  -- TechAI and Game End remove themselves here. Snapshot the callbacks so
+  -- their removal cannot shift Awards (or the next handler) past the iterator.
+  local handlers = {unpack(self.GameOverList)}
+  for _, g in ipairs(handlers) do
     g:GameOver(winningAllyTeams)
   end
   return

@@ -691,9 +691,8 @@ function gadget:DrawScreen()
     elseif showReady() then
         local hover = overReady(Spring.GetMouseState())
         ui.Button(readyX, readyY, readyX+readyW, readyY+readyH, startPointChosen, hover)
-        gl.Color(startPointChosen and ui.accent or ui.text)
         ui.Text(startPointChosen and "READY" or "Choose start point", readyX+readyW/2,
-            readyY+readyH/2, (startPointChosen and 14 or 11)*scale, "cv")
+            readyY+readyH/2, (startPointChosen and 14 or 11)*scale, "cv", startPointChosen and ui.accent or ui.text)
     end
     gl.Color(1, 1, 1, 1)
 end
