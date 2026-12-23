@@ -37,7 +37,7 @@ local shader, checkTimer = nil, 1
 local serverFrame, startTime, stampTotal, stampCount = 0, nil, 0, 0
 local haveProgress, catchingUp = false, false
 local menuItems = {
-	{"teamstats", "Stats"}, {"commands", "Cmd"}, {"keybinds", "Keys"},
+	{"matchResults", "Results"}, {"teamstats", "Stats"}, {"commands", "Cmd"}, {"keybinds", "Keys"},
 	{"changelog", "Changes"}, {"options", "Options"}, {"quit", "Quit"},
 }
 

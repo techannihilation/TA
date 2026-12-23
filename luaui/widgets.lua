@@ -1765,9 +1765,12 @@ function widgetHandler:GameStart()
   return
 end
 
-function widgetHandler:GameOver()
-  for _,w in ipairs(self.GameOverList) do
-    w:GameOver()
+function widgetHandler:GameOver(winningAllyTeams)
+  -- Range widgets unregister themselves on game over. Keep the remaining
+  -- callbacks in their original order even when the live list shrinks.
+  local handlers = {unpack(self.GameOverList)}
+  for _,w in ipairs(handlers) do
+    w:GameOver(winningAllyTeams)
   end
   return
 end
