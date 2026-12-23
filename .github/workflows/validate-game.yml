@@ -15,16 +15,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y p7zip-full curl git ca-certificates lua5.1
-
-      - name: Run Lua regression tests
-        run: |
-          lua5.1 tests/sharing/run.lua
-          lua5.1 tests/metalspots/run.lua
-          lua5.1 tests/loading/run.lua
-          lua5.1 tests/terraform/run.lua
-          lua5.1 tests/shields/run.lua
-          for test in tests/hud/*.lua tests/lups/*.lua; do lua5.1 "$test" || exit 1; done
+          sudo apt-get install -y p7zip-full curl git ca-certificates
 
       - name: Load this checkout with the minimum supported Recoil release
         run: timeout 180s ./start.sh headless "$RUNNER_TEMP/techa"

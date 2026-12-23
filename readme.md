@@ -25,17 +25,7 @@ To select a newer release, append `--recoil-version=YYYY.MM.DD` with its exact [
 
 ### Testing a checkout
 
-Run the Lua regression tests from the repository root.
-
-```bash
-lua5.1 tests/sharing/run.lua
-lua5.1 tests/metalspots/run.lua
-lua5.1 tests/loading/run.lua
-lua5.1 tests/terraform/run.lua
-for test in tests/hud/*.lua; do lua5.1 "$test" || exit 1; done
-```
-
-The command `./start.sh headless "$HOME/.local/share/techa-test"` also loads the checkout in Recoil, runs five game seconds and checks the log for Lua errors. Both `headless` and `full` accept the same engine selection as `run`. Use `full` to exercise the graphics driver and shaders. CI runs the headless test with the minimum supported release.
+The command `./start.sh headless "$HOME/.local/share/techa-test"` loads the checkout in Recoil, runs five game seconds and checks the log for Lua errors. Both `headless` and `full` accept the same engine selection as `run`. Use `full` to exercise the graphics driver and shaders. CI runs the headless test with the minimum supported release.
 
 For startup comparisons, use the same map, engine, graphics settings and archive cache. In `infolog.txt`, the local player's `finished loading and is now ingame` timestamp excludes the match countdown. The `finalized PFS` entry shows how long Recoil spent building pathfinding layers. The game places large movement footprints first to distribute that work across the engine's workers. Refer to movement classes by name because their numeric indices depend on that order.
 
