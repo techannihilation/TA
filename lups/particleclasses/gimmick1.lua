@@ -128,9 +128,6 @@ end
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-function SantaHat:Update()
-end
-
 -- used if repeatEffect=true;
 function SantaHat:ReInitialize()
   self.dieGameFrame = self.dieGameFrame + self.life

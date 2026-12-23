@@ -247,6 +247,7 @@ particles = {}
 local particles = particles
 local particlesCount = 0
 local timedParticles = {}
+local visibilityDirty = true
 
 local RenderSequence = {}  --// mult-dim table with: [layer][partClass][unitID][fx]
 local effectsInDelay = {}  --// fxs which use the delay tag, and waiting for their spawn
@@ -357,7 +358,8 @@ function AddParticles(Class,Options,__id)
 
   local newParticles,reusedFxID = particleClass.Create(Options)
   if (newParticles) then
-    particlesCount = particlesCount + 1;
+    particlesCount = particlesCount + 1
+    visibilityDirty = true
 
     if (__id) then
       newParticles.id = __id
@@ -375,6 +377,8 @@ function AddParticles(Class,Options,__id)
     local fxTable = CreateSubTables(RenderSequence,{newParticles.layer,particleClass,space})
     newParticles.fxTable = fxTable
     fxTable[#fxTable+1] = newParticles
+    if particleClass.unordered then newParticles.slot = #fxTable end
+    if particleClass.DrawLayer then fxTable.dirty = true end
     if particleClass.DrawBatch then
       fxTable.batchState = nil
       particleClass.batchDirty = true
@@ -412,11 +416,24 @@ function RemoveParticles(particlesID)
   local fx = particles[particlesID]
   if (fx) then
     local group = fx.fxTable
-    if fx.DrawBatch then group.batchState = nil end
-    for i = 1, #group do
-      if group[i] == fx then
-        pop(group, i)
-        break
+    visibilityDirty = true
+    if fx.DrawLayer then group.dirty = true end
+    if fx.DrawBatch then
+      group.batchState = nil
+      getmetatable(fx).batchDirty = true
+    end
+    -- Additive trails can share a large world-space group. Swap-remove them
+    -- in constant time while preserving the order of alpha-blended effects.
+    if fx.unordered then
+      local last = group[#group]
+      group[fx.slot], last.slot = last, fx.slot
+      group[#group] = nil
+    else
+      for i = 1, #group do
+        if group[i] == fx then
+          pop(group, i)
+          break
+        end
       end
     end
     fx:Destroy()
@@ -539,7 +556,9 @@ local function Draw(extension, layer)
 
   for class, groups in pairs(classes) do
     local begin = class["Begin"..pass]
-    if begin then
+    if class.DrawLayer and pass == "Draw" then
+      class.DrawLayer(groups, layer)
+    elseif begin then
       -- A batch renderer returns only groups that still need individual draws.
       if class.DrawBatch then groups = class.DrawBatch(groups, extension, layer) end
       local draw = class[pass]
@@ -814,7 +833,10 @@ local function CreateVisibleFxList()
                 end
               end
             end
-            if groupVisibility and (fx.visible or false) ~= (visible or false) then class.batchDirty = true end
+            if (fx.visible or false) ~= (visible or false) then
+              if class.DrawLayer then group.dirty = true end
+              if class.DrawBatch then class.batchDirty = true end
+            end
             fx.visible = visible
             if visible then visibleGroup = true end
           end
@@ -944,6 +966,23 @@ local function GameFrame(_,n)
   end
 end
 
+-- Only the unit effects widget can reuse a visibility pass between simulation
+-- ticks. Rules effects (including projectiles) can change during interpolation.
+local view = {}
+local function sameView()
+  local x,y,z = Spring.GetCameraPosition()
+  local rx,ry,rz = Spring.GetCameraRotation()
+  local vf,hf = Spring.GetCameraFOV()
+  local icon = Spring.GetConfigInt("UnitIconDist", 0)
+  local same = x == view.x and y == view.y and z == view.z
+      and rx == view.rx and ry == view.ry and rz == view.rz
+      and vf == view.vf and hf == view.hf and icon == view.icon
+      and view.team == LocalAllyTeamID and view.quality == quality
+  view.x,view.y,view.z,view.rx,view.ry,view.rz = x,y,z,rx,ry,rz
+  view.vf,view.hf,view.icon,view.team,view.quality = vf,hf,icon,LocalAllyTeamID,quality
+  return same
+end
+
 local function Update(_,dt)
   --// update frameoffset
   frameOffset = spGetFrameTimeOffset()
@@ -952,6 +991,10 @@ local function Update(_,dt)
   local x = spGetGameFrame()
   UpdateQuality(x)
   UpdateAllyTeamStatus()
+  if widget and Spring.GetCameraPosition and sameView() and x == lastGameFrame and not visibilityDirty then
+    return
+  end
+  visibilityDirty = false
   if ((x-lastGameFrame)>=1) then
     GameFrame(nil,x)
     lastGameFrame = x

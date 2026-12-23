@@ -2,18 +2,8 @@
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-local Ribbon = {}
+local Ribbon = {unordered = true}
 Ribbon.__index = Ribbon
-
-local RibbonShader
-local widthLoc, quadsLoc
-local oldPosUniform = {}
-local lastTexture
-
-local DLists = {}
-
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
 
 function Ribbon.GetInfo()
   return {
@@ -56,181 +46,192 @@ Ribbon.Default = {
 
 local spGetUnitDefID         = Spring.GetUnitDefID
 local spGetUnitIsDead        = Spring.GetUnitIsDead
-local spIsUnitValid          = Spring.IsUnitValid
 local spIsSphereInView       = Spring.IsSphereInView
 local spGetUnitVelocity      = Spring.GetUnitVelocity
-local spGetUnitPiecePosition = Spring.GetUnitPiecePosition
-local spGetUnitViewPosition  = Spring.GetUnitViewPosition
 local spGetUnitPiecePosDir   = Spring.GetUnitPiecePosDir
-local spGetUnitVectors       = Spring.GetUnitVectors
 local spGetProjectilePosition = Spring.GetProjectilePosition
 local spGetProjectileVelocity = Spring.GetProjectileVelocity
-local glUniform    = gl.Uniform
-local glUniformInt = gl.UniformInt
-local glUseShader  = gl.UseShader
-local glColor      = gl.Color
-local glCallList   = gl.CallList
-local glTexture    = gl.Texture
-local glBlending   = gl.Blending
-local GL_ONE = GL.ONE
-local GL_SRC_ALPHA = GL.SRC_ALPHA
-local GL_ONE_MINUS_SRC_ALPHA = GL.ONE_MINUS_SRC_ALPHA
 
-local function GetPiecePos(unit,piece)
-  local x,y,z = spGetUnitViewPosition(unit,false)
-  local front,up,right = spGetUnitVectors(unit)
-  local px,py,pz = spGetUnitPiecePosition(unit,piece)
-  return x + (pz*front[1] + py*up[1] + px*right[1]),
-         y + (pz*front[2] + py*up[2] + px*right[2]),
-         z + (pz*front[3] + py*up[3] + px*right[3])
-end
-
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
-
-function Ribbon:BeginDraw()
-  glUseShader(RibbonShader)
-  glBlending(GL_SRC_ALPHA,GL_ONE)
-end
-
-
-function Ribbon:EndDraw()
-  glUseShader(0)
-  glBlending(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-  glTexture(0,false)
-  lastTexture = nil
-  glColor(1,1,1,1)
-end
-
-
-function Ribbon:Draw()
-  
-  local quads0 = self.quads0
-  if self.texture ~= lastTexture then
-	glTexture(0,":c:"..self.texture)
-	lastTexture = self.texture
-  end
-  glUniform(widthLoc, self.width )
-  glUniformInt(quadsLoc, quads0 )
-
-  --// insert old pos
-  local j = ((self.posIdx==self.size) and 1) or (self.posIdx+1)
-  for i=1,quads0 do
-    local dir = self.oldPos[j]
-    j = ((j==self.size) and 1) or (j+1)
-    glUniform( oldPosUniform[i] , dir[1], dir[2], dir[3] )
-  end
-
-  --// insert interpolated current unit pos
-  if (self.isvalid) then
-    --local x,y,z = GetPiecePos(self.unit,self.piecenum)
-    local x,y,z
-    if self.unit then
-      x,y,z = spGetUnitPiecePosDir(self.unit,self.piecenum)
-    elseif self.projectile then
-      x,y,z = spGetProjectilePosition(self.projectile)
-    end
-    if x and y and z then 
-      glUniform( oldPosUniform[quads0+1] , x,y,z )
-    end
-  else
-    local dir = self.oldPos[j]
-    glUniform( oldPosUniform[quads0+1] , dir[1], dir[2], dir[3] )
-  end
-
-  --// define color and add speed blending (don't show ribbon for slow/landing units!)
-  if (self.blendfactor<1) then
-    local clr = self.color
-    glColor(clr[1],clr[2],clr[3],clr[4]*self.blendfactor)
-  else
-    glColor(self.color)
-  end
-  glCallList(DLists[quads0])
-end
-
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
+local Batch = VFS.Include("lups/headers/instancebatch.lua")
+local layers = {}
+local shader, headLoc, strideLoc, pointsLoc
+local historyLayout = {{id = 0, name = "positions"}}
+local instanceLayout = {
+  {id = 1, name = "width", size = 1},
+  {id = 2, name = "tint", size = 4},
+}
 
 function Ribbon.Initialize()
-  RibbonShader = gl.CreateShader({
-    vertex = [[
-      uniform float width;
-      uniform int   quads;
-      uniform vec3  oldPos[256];
+  shader = gl.CreateShader({
+    vertex = [[#version 430 compatibility
+      layout(location=0) in vec2 corner;
+      layout(location=1) in float width;
+      layout(location=2) in vec4 tint;
+      layout(std430, binding=6) readonly buffer History { vec4 samples[]; };
+      uniform int head;
+      uniform int stride;
+      uniform int points;
+      out vec2 uv;
+      flat out vec4 color;
 
-      varying vec2 texCoord;
+      vec4 sampleAt(int i) {
+        return samples[((head + 1 + i) % points) * stride + gl_InstanceID];
+      }
 
-      void main()
-      {
-         vec3 updir,right;
-         vec3 vertex = oldPos[int(gl_MultiTexCoord0.w)];
-         gl_Position = gl_ModelViewMatrix * vec4(vertex,1.0);
-
-         vec3 vertex2,pos2;
-         if (int(gl_MultiTexCoord0.w) == quads) {
-           vertex2 = oldPos[int(gl_MultiTexCoord0.w)-1];
-           pos2   = (gl_ModelViewMatrix * vec4(vertex2,1.0)).xyz;
-           updir = gl_Position.xyz - pos2.xyz;
-         }else{
-           vertex2 = oldPos[int(gl_MultiTexCoord0.w)+1];
-           pos2   = (gl_ModelViewMatrix * vec4(vertex2,1.0)).xyz;
-           updir = pos2.xyz - gl_Position.xyz;
-         }
-
-         right = normalize( cross(updir,gl_Position.xyz) );
-
-         gl_Position.xyz += right * gl_MultiTexCoord0.x * width;
-         gl_Position    = gl_ProjectionMatrix * gl_Position;
-
-         texCoord      = gl_MultiTexCoord0.pt;
-         gl_FrontColor = gl_Color;
+      void main() {
+        int i = int(corner.y);
+        int delta = i == points-1 ? -1 : 1;
+        vec4 pos = gl_ModelViewMatrix * vec4(sampleAt(i).xyz, 1.0);
+        vec3 tangent = mat3(gl_ModelViewMatrix) * (sampleAt(i+delta).xyz - sampleAt(i).xyz);
+        vec3 right = cross(tangent * float(delta), pos.xyz);
+        pos.xyz += right * inversesqrt(max(dot(right,right), 1e-12)) * corner.x * width;
+        gl_Position = gl_ProjectionMatrix * pos;
+        uv = vec2(0.5 + 0.5*corner.x, corner.y / float(points-1));
+        color = vec4(tint.rgb, tint.a * sampleAt(points-1).w);
       }
     ]],
-    fragment = [[
+    fragment = [[#version 430 compatibility
       uniform sampler2D ribbonTex;
-
-      varying vec2 texCoord;
-
-      void main()
-      {
-         gl_FragColor = texture2D(ribbonTex, texCoord )*gl_Color;
+      in vec2 uv;
+      flat in vec4 color;
+      void main() {
+        gl_FragColor = texture(ribbonTex, uv) * color;
       }
     ]],
-    uniformInt={
-      ribbonTex = 0,
-    },
+    uniformInt = {ribbonTex = 0},
   })
-
-  if (RibbonShader == nil) then
-    print(PRIO_MAJOR,"LUPS->Ribbon: critical shader error: "..gl.GetShaderLog())
+  if not shader then
+    Spring.Echo("LUPS Ribbon shader failed", gl.GetShaderLog())
     return false
   end
+  headLoc = gl.GetUniformLocation(shader, "head")
+  strideLoc = gl.GetUniformLocation(shader, "stride")
+  pointsLoc = gl.GetUniformLocation(shader, "points")
+end
 
-  widthLoc = gl.GetUniformLocation(RibbonShader, 'width')
-  quadsLoc = gl.GetUniformLocation(RibbonShader, 'quads')
+local function createBatch(fx)
+  local vertices, indices = {}, {}
+  for i = 0, fx.size-1 do
+    local v = i*4
+    vertices[v+1], vertices[v+2], vertices[v+3], vertices[v+4] = -1, i, 1, i
+    if i > 0 then
+      local a, n = i*2, #indices
+      indices[n+1], indices[n+2], indices[n+3] = a, a+1, a-1
+      indices[n+4], indices[n+5], indices[n+6] = a, a-1, a-2
+    end
+  end
+  local batch = Batch.new(vertices, indices, instanceLayout)
+  -- The last visible batch must not keep destroyed emitters alive.
+  batch.fx, batch.row = setmetatable({}, {__mode = "v"}), {}
+  batch.texture, batch.points = ":c:"..fx.texture, fx.size
+  return batch
+end
 
-  for i=1,256 do
-    oldPosUniform[i] = gl.GetUniformLocation(RibbonShader,"oldPos["..(i-1).."]")
+-- One ring row contains one position per trail. The CPU mirror keeps hidden
+-- trails current and lets us reseed the GPU when visible slots change.
+local function uploadRow(batch, age)
+  local row, points = batch.row, batch.points
+  for i = 1, batch.count do
+    local fx = batch.fx[i]
+    local pos = fx.oldPos[(fx.posIdx-1-age) % points + 1]
+    local j = (i-1)*4
+    row[j+1], row[j+2], row[j+3] = pos[1], pos[2], pos[3]
+    row[j+4] = math.min(1, fx.blendfactor)
+  end
+  local offset = (batch.head-age) % points * batch.capacity
+  batch.history:Upload(row, -1, offset, 1, batch.count*4)
+end
+
+local function upload(batch)
+  if batch:Reserve(batch.count) then
+    if batch.history then batch.history:Delete() end
+    batch.history = gl.GetVBO(GL.SHADER_STORAGE_BUFFER, true)
+    batch.history:Define(batch.points*batch.capacity, historyLayout)
+    batch.rebuild = true
+  end
+  if batch.rebuild then
+    local data = batch.data
+    for i = 1, batch.count do
+      local fx, j = batch.fx[i], (i-1)*5
+      local c = fx.color
+      data[j+1], data[j+2], data[j+3], data[j+4], data[j+5] = fx.width, c[1], c[2], c[3], c[4]
+    end
+    batch.instances:Upload(data, -1, 0, 1, batch.count*5)
+    batch.head = 0
+    for age = 0, batch.points-1 do uploadRow(batch, age) end
+    batch.rebuild = false
+  elseif batch.frame ~= thisGameFrame then
+    batch.head = (batch.head+1) % batch.points
+    uploadRow(batch, 0)
+  end
+  batch.frame = thisGameFrame
+end
+
+local function collect(batches, group)
+  for _, batch in pairs(batches) do batch.count = 0 end
+  for i = 1, #group do
+    local fx = group[i]
+    if fx.visible then
+      local batch = batches[fx.batchKey]
+      if not batch then
+        batch = createBatch(fx)
+        batches[fx.batchKey] = batch
+      end
+      local slot = batch.count + 1
+      if batch.fx[slot] ~= fx or (batch.frame ~= thisGameFrame and batch.frame ~= fx.previousFrame) then
+        batch.fx[slot], batch.rebuild = fx, true
+      end
+      batch.count = slot
+    end
+  end
+  for _, batch in pairs(batches) do
+    for i = #batch.fx, batch.count+1, -1 do batch.fx[i] = nil end
+    if batch.count > 0 then upload(batch) end
   end
 end
 
+function Ribbon.DrawLayer(groups, layer)
+  local group = groups[-1]
+  if not group or not group.visible then return end
+  local batches = layers[layer]
+  if not batches then
+    batches = {}
+    layers[layer] = batches
+  end
+  if group.dirty or group.uploaded ~= thisGameFrame then
+    collect(batches, group)
+    group.uploaded, group.dirty = thisGameFrame, false
+  end
+  gl.UseShader(shader)
+  gl.Blending(GL.SRC_ALPHA, GL.ONE)
+  for _, batch in pairs(batches) do
+    if batch.count > 0 then
+      gl.Texture(0, batch.texture)
+      gl.UniformInt(headLoc, batch.head)
+      gl.UniformInt(strideLoc, batch.capacity)
+      gl.UniformInt(pointsLoc, batch.points)
+      batch.history:BindBufferRange(6)
+      batch:Draw()
+      batch.history:UnbindBufferRange(6)
+    end
+  end
+  gl.Texture(0, false)
+  gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+  gl.UseShader(0)
+end
 
 function Ribbon.Finalize()
-  if (gl.DeleteShader) then
-    gl.DeleteShader(RibbonShader)
+  for _, batches in pairs(layers) do
+    for _, batch in pairs(batches) do
+      if batch.history then batch.history:Delete() end
+      batch:Delete()
+    end
   end
-
-  while (next(DLists)) do
-    local i,v = next(DLists)
-    DLists[i] = nil
-    gl.DeleteList(v)
-  end
+  if shader then gl.DeleteShader(shader) end
 end
 
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
-
 function Ribbon:Update(n)
+  self.previousFrame, self.tick = self.tick, thisGameFrame
   self.isvalid = (self.unit and spGetUnitIsDead(self.unit) == false) or (self.projectile and Spring.GetProjectileDefID(self.projectile))
   if (self.isvalid) then
     local x,y,z
@@ -267,15 +268,14 @@ end
 
 
 function Ribbon:Visible()
-  self.isvalid = (self.unit and spGetUnitIsDead(self.unit) == false) or (self.projectile and Spring.GetProjectileDefID(self.projectile))
-    
+  if self.blendfactor <= 0 then return false end
   if self.noIconDraw then
-    if not Spring.IsUnitVisible(self.unit, radius, self.noIconDraw) then
+    if not Spring.IsUnitVisible(self.unit, nil, true) then
       return false
     end
   end
   local pos = self.oldPos[self.posIdx]
-  return (self.blendfactor>0) and (spIsSphereInView(pos[1],pos[2],pos[3], self.radius))
+  return spIsSphereInView(pos[1],pos[2],pos[3], self.radius)
 end
 
 
@@ -286,35 +286,17 @@ end
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-local function CreateDList(quads0)
-  for i=0,quads0-1 do
-    local tex_t      = i/quads0
-    local tex_t_next = (i+1)/quads0
-
-    gl.TexCoord(-1,tex_t_next,0,i+1)
-    gl.Vertex(0,0,0)
-    gl.TexCoord(1,tex_t_next,1,i+1)
-    gl.Vertex(0,0,0)
-    gl.TexCoord(1,tex_t,1,i)
-    gl.Vertex(0,0,0)
-    gl.TexCoord(-1,tex_t,0,i)
-    gl.Vertex(0,0,0)
-  end
-end
-
-
--- used if repeatEffect=true;
 function Ribbon:ReInitialize()
   self.dieGameFrame = self.dieGameFrame + self.life
 end
 
 
 function Ribbon:CreateParticle()
-  if (self.size>256) then self.size=256
-  elseif (self.size<2) then self.size=2 end
+  self.size = math.min(256, math.max(2, math.floor(self.size)))
 
   self.posIdx = 1
-  self.quads0 = self.size-1
+  self.batchKey = self.texture .. ":" .. self.size
+  self.tick = thisGameFrame
   self.blendfactor = 1
 
   local x,y,z 
@@ -324,6 +306,7 @@ function Ribbon:CreateParticle()
 	x,y,z = spGetProjectilePosition(self.projectile)
   end
 
+  if not x then return false end
   self.oldPos = {}
   for i=1,self.size do
     self.oldPos[i] = {x,y,z}
@@ -334,12 +317,9 @@ function Ribbon:CreateParticle()
   local speed = self.speed or (UnitDefs[udid] and UnitDefs[udid].speed) or (weapon and WeaponDefs[weapon] and WeaponDefs[weapon].projectilespeed*30) or 100
   self.radius = (speed/30.0)*self.size
 
-  if (not DLists[self.quads0]) then
-    DLists[self.quads0] = gl.CreateList(gl.BeginEnd,GL.QUADS,CreateDList,self.quads0)
-  end
-
   self.startGameFrame = thisGameFrame
   self.dieGameFrame   = self.startGameFrame + self.life
+  return true
 end
 
 -----------------------------------------------------------------------------------------------------------------
@@ -351,8 +331,7 @@ local setmetatable = setmetatable
 function Ribbon.Create(Options)
   local newObject = MergeTable(Options, Ribbon.Default)
   setmetatable(newObject,Ribbon)  -- make handle lookup
-  newObject:CreateParticle()
-  return newObject
+  if newObject:CreateParticle() then return newObject end
 end
 
 function Ribbon:Destroy()

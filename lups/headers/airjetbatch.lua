@@ -10,7 +10,12 @@ layout(location = 5) in uvec4 instanceData;
 
 uniform float timer;
 varying float distortion;
+#ifdef THUND
+varying vec2 dir;
+varying vec3 color;
+#else
 varying vec4 texCoords;
+#endif
 
 Transform emitterTransform() {
     uint base = instanceData.x;
@@ -36,6 +41,10 @@ void main() {
     vec3 axis = normalize(mat3(gl_ModelViewMatrix) * RotateByQuaternion(nozzle.quat, direction));
     vec3 side = normalize(cross(normalize(-center.xyz), axis));
     vec2 offset = corner.xy;
+#ifdef THUND
+    gl_TexCoord[1] = corner.zwzw;
+    color = tintSpeed.rgb;
+#else
     texCoords = corner.zwzw;
 #ifdef DISTORTION
     offset *= jitter.yx;
@@ -46,9 +55,14 @@ void main() {
     texCoords.q += timer * tintSpeed.w;
     gl_FrontColor = vec4(tintSpeed.rgb, 1.0);
 #endif
+#endif
     distortion = jitter.w;
     center.xyz += offset.x * axis + offset.y * side;
     gl_Position = gl_ProjectionMatrix * center;
+#ifdef THUND
+    float depth = gl_Position.z * 0.005;
+    dir = axis.xy / max(depth * depth, jitter.x);
+#endif
 }
 ]]
 
@@ -79,11 +93,11 @@ local function createMesh(mesh, unitID, group)
     local function addCorner(x, y, s, t)
       local n = #vertices
       vertices[n+1], vertices[n+2], vertices[n+3], vertices[n+4] = x, y, s, t
-      vertices[n+5], vertices[n+6] = jet.jitterWidthScale, jet.jitterLengthScale
+      vertices[n+5], vertices[n+6] = jet.jitterWidthScale or jet.distortionMax, jet.jitterLengthScale or 1
       vertices[n+7], vertices[n+8] = w/l, jet.distortion
       -- Match gl.Scale(1, 1, -1) on the original piece matrix.
       vertices[n+9], vertices[n+10], vertices[n+11] = dir[1], dir[2], -dir[3]
-      vertices[n+12], vertices[n+13], vertices[n+14], vertices[n+15] = color[1], color[2], color[3], jet.animSpeed
+      vertices[n+12], vertices[n+13], vertices[n+14], vertices[n+15] = color[1], color[2], color[3], jet.animSpeed or 1
       vertices[n+16], vertices[n+17], vertices[n+18], vertices[n+19] = parents[1], parents[2], parents[3], parents[4]
     end
     addCorner(-l, -w, 1, 0)
@@ -138,7 +152,7 @@ local function matches(mesh, group)
   return true
 end
 
-return function(class, geometry, colorFragment, distortionFragment)
+return function(class, geometry, colorFragment, distortionFragment, setupThund)
   local luaShader = VFS.Include("LuaUI/Widgets/Include/LuaShader.lua")
   local header = "#version 430 compatibility\n"
   local source = gl.GetEngineUniformBufferDef(0) .. "\n" .. gl.GetEngineUniformBufferDef(1)
@@ -154,10 +168,15 @@ return function(class, geometry, colorFragment, distortionFragment)
     end
     return shader, gl.GetUniformLocation(shader, "timer")
   end
-  local color, colorTime = compile("", colorFragment)
+  local color, colorTime = compile(setupThund and "#define THUND\n" or "", colorFragment)
   if not color then return end
-  local warp, warpTime = compile("#define DISTORTION\n", distortionFragment)
-  if not warp then gl.DeleteShader(color) return end
+  local warp, warpTime, beginThund
+  if setupThund then
+    beginThund = setupThund(color)
+  else
+    warp, warpTime = compile("#define DISTORTION\n", distortionFragment)
+    if not warp then gl.DeleteShader(color) return end
+  end
 
   local meshes, individual, active = {}, {}, {}
   local defaults = class.Default
@@ -165,7 +184,7 @@ return function(class, geometry, colorFragment, distortionFragment)
     if not color then return end
     for _, mesh in pairs(meshes) do releaseMesh(mesh) end
     gl.DeleteShader(color)
-    gl.DeleteShader(warp)
+    if warp then gl.DeleteShader(warp) end
     color, warp = nil, nil
     meshes, individual, active = {}, {}, {}
   end
@@ -254,19 +273,27 @@ return function(class, geometry, colorFragment, distortionFragment)
     end
     if #active > 0 then
       local distortion = extension == "Distortion"
-      if not distortion then gl.Blending(GL.ONE, GL.ONE) end
-      gl.UseShader(distortion and warp or color)
-      gl.Uniform(distortion and warpTime or colorTime, Spring.GetGameSeconds())
+      if beginThund then
+        beginThund()
+      else
+        if not distortion then gl.Blending(GL.ONE, GL.ONE) end
+        gl.UseShader(distortion and warp or color)
+        gl.Uniform(distortion and warpTime or colorTime, Spring.GetGameSeconds())
+      end
       gl.Texture(1, defaults.texture1)
       gl.Texture(2, distortion and defaults.texture3 or defaults.texture2)
       for i = 1, #active do
         local mesh = active[i]
         mesh.vao:DrawElements(GL.TRIANGLES, mesh.indexCount, 0, mesh.count)
       end
-      gl.UseShader(0)
-      gl.Texture(1, false)
-      gl.Texture(2, false)
-      if not distortion then gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA) end
+      if beginThund then
+        class.EndDraw()
+      else
+        gl.UseShader(0)
+        gl.Texture(1, false)
+        gl.Texture(2, false)
+        if not distortion then gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA) end
+      end
     end
     return individual
   end

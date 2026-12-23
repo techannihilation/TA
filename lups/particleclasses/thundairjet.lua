@@ -6,8 +6,8 @@ AirJet.__index = AirJet
 
 local jetShader
 local tex --//screencopy
-local timerUniform --, colorUniform, distortionUniform, distortionMaxUniform
-local screenXUniform, screenYUniform, refractUniform
+local uniforms, releaseBatch
+local geometry = {}
 
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
@@ -51,7 +51,16 @@ AirJet.Default = {
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-function AirJet:BeginDraw()
+local function locations(shader)
+  return {
+    timer = gl.GetUniformLocation(shader, "timer"),
+    x = gl.GetUniformLocation(shader, "screenX"),
+    y = gl.GetUniformLocation(shader, "screenY"),
+    refract = gl.GetUniformLocation(shader, "refractScene"),
+  }
+end
+
+local function begin(shader, loc)
   local refract = LupsDistortionsEnabled()
   if refract then
     if not tex then
@@ -65,11 +74,15 @@ function AirJet:BeginDraw()
   else
     gl.Blending(GL.SRC_ALPHA, GL.ONE)
   end
-  gl.UseShader(jetShader)
-  gl.UniformInt(refractUniform, refract and 1 or 0)
-  gl.UniformInt(screenXUniform, vsx)
-  gl.UniformInt(screenYUniform, vsy)
-  gl.Uniform(timerUniform, Spring.GetGameSeconds()*0.1 - 0.5)
+  gl.UseShader(shader)
+  gl.UniformInt(loc.refract, refract and 1 or 0)
+  gl.UniformInt(loc.x, vsx)
+  gl.UniformInt(loc.y, vsy)
+  gl.Uniform(loc.timer, Spring.GetGameSeconds()*0.1 - 0.5)
+end
+
+function AirJet.BeginDraw()
+  begin(jetShader, uniforms)
 end
 
 function AirJet:EndDraw()
@@ -119,38 +132,7 @@ function AirJet:ReInitialize()
   self.dieGameFrame = self.dieGameFrame + self.life
 end
 
-function AirJet.Initialize()
-  jetShader = gl.CreateShader({
-    vertex = [[
-      uniform int  screenX;
-      uniform int  screenY;
-
-      varying vec2 dir;
-      varying vec3 color;
-      varying float distortion;
-
-      void main()
-      {
-        gl_TexCoord[1] = gl_MultiTexCoord0;
-
-        gl_Position     = gl_ModelViewMatrix * vec4(0.0,0.0,0.0,1.0);
-        vec3 dir3  = vec3(gl_ModelViewMatrix * gl_MultiTexCoord1)-gl_Position.xyz;
-        vec3 v = normalize( dir3 );
-        vec3 w = normalize( -vec3(gl_Position) );
-        vec3 u = normalize( cross(w,v) );
-        gl_Position.xyz += gl_Vertex.y*u + gl_Vertex.x*v;
-        gl_Position     = gl_ProjectionMatrix * gl_Position;
-
-        dir  = dir3.xy;
-        dir /= max( pow(gl_Position.z*0.005,2.0) ,gl_MultiTexCoord3.y); //gl_MultiTexCoord3.y := limits distortion (distortionMax)
-
-        color = gl_MultiTexCoord2.rgb;
-
-        distortion = gl_MultiTexCoord3.x;
-      }
-    ]],
-    fragment = [[
-      #version 120
+local fragment = [[
       uniform sampler2D tex0;
       uniform bool refractScene;
       uniform sampler2D noiseMap;
@@ -183,8 +165,39 @@ function AirJet.Initialize()
           gl_FragColor.rgb += pow(opac,fract(timer*70.0)+6.0);           //white flame
           gl_FragColor.a    = opac*1.5;
       }
+]]
 
+function AirJet.Initialize()
+  jetShader = gl.CreateShader({
+    vertex = [[
+      uniform int  screenX;
+      uniform int  screenY;
+
+      varying vec2 dir;
+      varying vec3 color;
+      varying float distortion;
+
+      void main()
+      {
+        gl_TexCoord[1] = gl_MultiTexCoord0;
+
+        gl_Position     = gl_ModelViewMatrix * vec4(0.0,0.0,0.0,1.0);
+        vec3 dir3  = vec3(gl_ModelViewMatrix * gl_MultiTexCoord1)-gl_Position.xyz;
+        vec3 v = normalize( dir3 );
+        vec3 w = normalize( -vec3(gl_Position) );
+        vec3 u = normalize( cross(w,v) );
+        gl_Position.xyz += gl_Vertex.y*u + gl_Vertex.x*v;
+        gl_Position     = gl_ProjectionMatrix * gl_Position;
+
+        dir  = dir3.xy;
+        dir /= max( pow(gl_Position.z*0.005,2.0) ,gl_MultiTexCoord3.y); //gl_MultiTexCoord3.y := limits distortion (distortionMax)
+
+        color = gl_MultiTexCoord2.rgb;
+
+        distortion = gl_MultiTexCoord3.x;
+      }
     ]],
+    fragment = "#version 120\n" .. fragment,
     uniformInt = {
       tex0 = 0,
       noiseMap = 1,
@@ -202,11 +215,44 @@ function AirJet.Initialize()
     return false
   end
 
-  timerUniform = gl.GetUniformLocation(jetShader, 'timer')
-  screenXUniform = gl.GetUniformLocation(jetShader, 'screenX')
-  screenYUniform = gl.GetUniformLocation(jetShader, 'screenY')
+  uniforms = locations(jetShader)
+  if widget then
+    local build = VFS.Include("lups/headers/airjetbatch.lua")
+    AirJet.DrawBatch, releaseBatch = build(AirJet, geometry, fragment, nil, function(shader)
+      local loc = locations(shader)
+      return function() begin(shader, loc) end
+    end)
+  end
+end
 
-  refractUniform = gl.GetUniformLocation(jetShader, 'refractScene')
+-- All matching nozzles use the same unit visibility sphere. Keep partial
+-- groups on the individual path when priorities or activation policies differ.
+function AirJet:GroupVisibility(unit, group, blocked, quality, isActive)
+  if group.batchState == nil then
+    local first = group[1]
+    if not first then return end
+    local state = {priority = first.priority, onActive = first.onActive}
+    for i=1,#group do
+      local fx = group[i]
+      if not fx.noIconDraw or not fx.piecenum or fx.alwaysVisible or fx.radius or fx.onActive ~= state.onActive
+          or fx.texture1 ~= self.Default.texture1 or fx.texture2 ~= self.Default.texture2 then
+        state = false
+        break
+      end
+      state.priority = math.max(state.priority, fx.priority)
+    end
+    group.batchState = state
+  end
+  local state = group.batchState
+  if not state then return end
+  if quality < state.priority then state.visible = nil return end
+  local visible = not blocked and (not state.onActive or isActive(unit))
+      and Spring.IsUnitVisible(unit, (Spring.GetUnitRadius(unit) or 0) + 40, true) or false
+  if visible ~= state.visible then
+    for i=1,#group do group[i].visible = visible end
+    state.visible, self.batchDirty = visible, true
+  end
+  return visible
 end
 
 function AirJet.ViewResize()
@@ -216,6 +262,7 @@ end
 AirJet.ReleaseDistortionTargets = AirJet.ViewResize
 
 function AirJet:Finalize()
+  if releaseBatch then releaseBatch() end
   AirJet.ViewResize()
   gl.DeleteShader(jetShader)
 end
@@ -232,11 +279,15 @@ end
 function AirJet.Create(Options)
   local newObject = MergeTable(Options, AirJet.Default)
   setmetatable(newObject,AirJet)  -- make handle lookup
+  newObject.definition = Options
+  geometry[Options] = (geometry[Options] or 0) + 1
   newObject:CreateParticle()
   return newObject
 end
 
 function AirJet:Destroy()
+  local n = geometry[self.definition] - 1
+  geometry[self.definition] = n > 0 and n or nil
   if (self.dList>0) then
     gl.DeleteList(self.dList)
   end

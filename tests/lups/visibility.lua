@@ -125,8 +125,32 @@ assert(jet.batchDirty and group.batchState == nil)
 check("1111", false, 1)
 assert(group.batchState.visible)
 
+-- Between simulation ticks only an unchanged view can reuse visibility.
+local x, pitch, fov = 1, 0, 45
+env.Spring.GetCameraPosition = function() return x, 20, 30 end
+env.Spring.GetCameraRotation = function() return pitch, 0, 0 end
+env.Spring.GetCameraFOV = function() return fov, 80 end
+check("1111", false, 1)
+check("1111", false, 0)
+x, edge = 2, 65
+check("0001", true)
+pitch, edge = 1, 0
+check("1111", true)
+fov = 35
+check("1111", false, 1)
+frame = frame + 1
+check("1111", false, 1)
+quality = 2
+check("1001", true)
+quality = 4
+check("1111", true)
+add(40, 1)
+check("11111", true)
+api.RemoveParticles(table.remove(ids))
+check("1111", false, 1)
+
 -- Legacy rendering still tests individual jets without setting batch flags.
-jet.DrawBatch, edge = nil, 65
+jet.DrawBatch, edge, x = nil, 65, 3
 check("0001", false)
 env.widget:Shutdown()
 print("LUPS AirJet group visibility passed")
