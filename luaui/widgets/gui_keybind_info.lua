@@ -56,16 +56,13 @@ local function DrawTextTable(rows, x, y)
 	for i, row in ipairs(rows) do
 		local yPos = y - (i-1)*12
 		if row.title then
-			gl.Color(ui.text)
-			ui.Text(row[1], x, yPos+1, 14)
+			ui.Text(row[1], x, yPos+1, 14, nil, ui.text)
 		elseif not row.blankLine then
 			local key = string.upper(row[1])
 			local label = row[2] or ""
 			local size = math.min(12.5, 308 / math.max(1, ui.Width(key, 1) + ui.Width(label, 1)))
-			gl.Color(ui.accent)
-			ui.Text(key, x, yPos, size)
-			gl.Color(ui.muted)
-			ui.Text(label, x + ui.Width(key, size) + 10, yPos, size)
+			ui.Text(key, x, yPos, size, nil, ui.accent)
+			ui.Text(label, x + ui.Width(key, size) + 10, yPos, size, nil, ui.muted)
 		end
 	end
 end
@@ -81,8 +78,7 @@ function DrawWindow()
 	DrawTextTable(General, x+14, y-headerHeight-16)
 	DrawTextTable(Units_I_II, x+360, y-headerHeight-16)
 	DrawTextTable(Units_III, x+706, y-headerHeight-16)
-	gl.Color(ui.muted)
-	ui.Text("These keybinds are set by default. If you remove/replace hotkey widgets, or use your own uikeys, they might stop working!", x+14, y-screenHeight+12, 12.5)
+	ui.Text("These keybinds are set by default. If you remove/replace hotkey widgets, or use your own uikeys, they might stop working!", x+14, y-screenHeight+12, 12.5, nil, ui.muted)
 	gl.Color(1, 1, 1, 1)
 end
 

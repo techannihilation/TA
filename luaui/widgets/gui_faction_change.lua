@@ -83,7 +83,7 @@ local function paint()
     local y = height - band/2
     color(ui.accent)
     rect(0, height-math.max(1, floor(scale)), 34*scale, height)
-    ui.Text("SELECT FACTION", 2*pad, y, 11.5*scale, "v")
+    ui.Text("SELECT FACTION", 2*pad, y, 11.5*scale, "v", ui.accent)
     color(0.78, 0.83, 0.85, 0.24)
     rect(96*scale, floor(y), width-2*pad, floor(y)+1)
     local inset = math.max(1, floor(scale*0.6))
@@ -93,8 +93,7 @@ local function paint()
         local active = selected == side.id
         ui.Button(x+inset, pad, x+pitch-inset, pad+pitch, active, false)
         ui.IconRect(side.icon, cx-pitch*0.31, pad+pitch*0.32, cx+pitch*0.31, pad+pitch*0.94)
-        color(active and ui.accent or ui.text)
-        ui.Text(side.name, cx, pad+pitch*0.19, 9.5*scale, "cv")
+        ui.Text(side.name, cx, pad+pitch*0.19, 9.5*scale, "cv", active and ui.accent or ui.text)
     end
     color(1, 1, 1, 1)
 end

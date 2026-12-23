@@ -96,8 +96,8 @@ local glText	= ui.Text
 local glCreateList = gl.CreateList
 local glCallList = gl.CallList
 local glDeleteList = gl.DeleteList
-local glBeginText = gl.BeginText
-local glEndText = gl.EndText
+local glBeginText = ui.BeginText
+local glEndText = ui.EndText
 
 local GetGaiaTeamID			= Spring.GetGaiaTeamID
 local GetAllyTeamList		= Spring.GetAllyTeamList

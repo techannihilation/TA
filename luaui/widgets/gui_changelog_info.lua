@@ -86,8 +86,7 @@ local function DrawSidebar(x, y, width, height)
 			gl.Color(1, 1, 1, 0.07)
 			gl.Rect(x+2, top-30, x+width, top)
 		end
-		gl.Color(active and ui.accent or ui.muted)
-		ui.Text(versionNumber(changelogLines[line]), x+width/2, top-15, 16, "cv")
+		ui.Text(versionNumber(changelogLines[line]), x+width/2, top-15, 16, "cv", active and ui.accent or ui.muted)
 	end
 end
 
@@ -122,6 +121,7 @@ function DrawTextarea(x,y,width,height,scrollbar)
 	-- draw textarea
 	if totalChangelogLines > 0 then
 		font:Begin()
+		font:SetOutlineColor(0, 0, 0, 1)
 		local lineKey = startLine
 		local j = 1
 		while j < maxLines do	-- maxlines is not exact, just a failsafe
@@ -137,10 +137,10 @@ function DrawTextarea(x,y,width,height,scrollbar)
 				-- date line
 				line = "  " .. line
 				font:SetTextColor(fontColorDate)
-				font:Print(line, x, y-(lineSeparator+fontSizeTitle)*j, fontSizeDate, "n")
+				font:Print(line, x, y-(lineSeparator+fontSizeTitle)*j, fontSizeDate, "no")
 			elseif versionNumber(line) then
 				font:SetTextColor(fontColorTitle)
-				font:Print(line, x-9, y-(lineSeparator+fontSizeTitle)*j, fontSizeTitle * 0.8, "n")
+				font:Print(line, x-9, y-(lineSeparator+fontSizeTitle)*j, fontSizeTitle * 0.8, "no")
 				
 			else
 				font:SetTextColor(fontColorLine)
@@ -156,9 +156,9 @@ function DrawTextarea(x,y,width,height,scrollbar)
 						break;
 					end
 					font:SetTextColor(fontColorLineBullet)
-					font:Print("   - ", x, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "n")
+					font:Print("   - ", x, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "no")
 					font:SetTextColor(fontColorLine)
-					font:Print(line, x+26, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "n")
+					font:Print(line, x+26, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "no")
 				else
 					-- line
 					line = "  " .. line
@@ -166,7 +166,7 @@ function DrawTextarea(x,y,width,height,scrollbar)
 					if (lineSeparator+fontSizeTitle)*(j+numLines-1) > height then
 						break;
 					end
-					font:Print(line, x, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "n")
+					font:Print(line, x, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "no")
 				end
 				j = j + (numLines - 1)
 			end
@@ -205,7 +205,7 @@ local function toggle(state)
 	if show then
 		if not font then
 			loadText()
-			font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 16, 2)
+			font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 3, 25)
 		end
 		widgetHandler:UpdateCallIn("DrawScreen")
 		widgetHandler:UpdateCallIn("IsAbove")

@@ -160,7 +160,7 @@ function widget:DrawScreen()
 							}
 							textX = vsx - edgeMarkerSize
 							textY = edgeDist - fontSize * 0.5
-							textOptions = "rn"
+							textOptions = "rno"
 						else
 							vertices = {
 								{v = {0, edgeDist, 0}},
@@ -169,7 +169,7 @@ function widget:DrawScreen()
 							}
 							textX = edgeMarkerSize
 							textY = edgeDist - fontSize * 0.5
-							textOptions = "n"
+							textOptions = "no"
 						end
 					else
 						edgeDist = (sx - sMidX) * yRatio + sMidX
@@ -181,7 +181,7 @@ function widget:DrawScreen()
 							}
 							textX = edgeDist
 							textY = vsy - edgeMarkerSize - fontSize
-							textOptions = "cn"
+							textOptions = "cno"
 						else
 							vertices = {
 								{v = {edgeDist, 0, 0}},
@@ -190,7 +190,7 @@ function widget:DrawScreen()
 							}
 							textX = edgeDist
 							textY = edgeMarkerSize
-							textOptions = "cn"
+							textOptions = "cno"
 						end
 					end
 					glShape(GL_TRIANGLES, vertices)

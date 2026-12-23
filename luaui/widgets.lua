@@ -292,6 +292,7 @@ function widgetHandler:LoadConfigData()
   end
   self.orderList = config.order or {}
   self.configData = config.data or {}
+  self.knownChanged = true
 end
 
 
@@ -777,6 +778,7 @@ function widgetHandler:RemoveWidget(widget)
     self.configData[name] = widget:GetConfigData()
   end
   self.knownWidgets[name].active = false
+  self.knownChanged = true
   if (widget.Shutdown) then
     widget:Shutdown()
   end
@@ -877,6 +879,7 @@ function widgetHandler:EnableWidget(name)
   end
   if not ki.active then
     Spring.Echo('Loading:  ' .. ki.filename)
+    self.knownChanged = true
     local order = widgetHandler.orderList[name]
     if not order or order <= 0 then
       self.orderList[name] = 1
@@ -923,6 +926,7 @@ function widgetHandler:ToggleWidget(name)
   else
     -- the widget is not active, but enabled; disable it
     self.orderList[name] = 0
+    self.knownChanged = true
     self:SaveConfigData()
   end
   return true
@@ -979,7 +983,7 @@ local function FindHighestIndex(t, i, layer)
       return (x - 1)
     end
   end
-  return (ts + 1)
+  return ts
 end
 
 
@@ -993,8 +997,8 @@ function widgetHandler:LowerWidget(widget)
     if (i == nil) then return end
     local n = FindHighestIndex(t, i, w.whInfo.layer)
     if (n and (n > i)) then
-      table.insert(t, n, w)
       table.remove(t, i)
+      table.insert(t, n, w)
     end
   end
   Lower(self.widgets, true, widget)

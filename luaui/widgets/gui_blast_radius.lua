@@ -204,7 +204,7 @@ function DrawBuildMenuBlastRange()
 	glPushMatrix()
 	glTranslate(centerX - ( blastRadius / 2 ),  height , centerZ  + ( blastRadius / 2) )
 	glBillboard()
-	glText( defaultDamage, 0.0, 0.0, sqrt(blastRadius), "cn")
+	glText( defaultDamage, 0.0, 0.0, sqrt(blastRadius), "cno")
 	glPopMatrix()  
 	
 	--tidy up
@@ -245,7 +245,7 @@ function DrawUnitBlastRadius( unitID )
 			text = blastDamage .. " / " .. deathblastDamage --text = "SELF-D / EXPLODE"
 		end
 
-		glText( text, 0.0, 0.0, sqrt(blastRadius) , "cn")
+		glText( text, 0.0, 0.0, sqrt(blastRadius) , "cno")
 		glPopMatrix()  
 
 		if ( deathblastRadius ~= blastRadius ) then
@@ -255,7 +255,7 @@ function DrawUnitBlastRadius( unitID )
 			glPushMatrix()
 			glTranslate(x - ( deathblastRadius / 2 ), height , z  + ( deathblastRadius / 2) )
 			glBillboard()
-			glText( deathblastDamage , 0.0, 0.0, sqrt(deathblastRadius), "cn")
+			glText( deathblastDamage , 0.0, 0.0, sqrt(deathblastRadius), "cno")
 			--glText("EXPLODE" , 0.0, 0.0, sqrt(deathblastRadius), "cn")
 			glPopMatrix()  
 		end

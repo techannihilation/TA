@@ -168,7 +168,7 @@ local GetUnitStates     = Spring.GetUnitStates
 local DrawUnitCommands  = Spring.DrawUnitCommands
 local GetFullBuildQueue = Spring.GetFullBuildQueue
 local GetUnitIsBuilding = Spring.GetUnitIsBuilding
-local glText      = gl.Text
+local glText      = ui.Print
 local glRect      = gl.Rect
 local glShape     = gl.Shape
 local glColor     = gl.Color
@@ -428,7 +428,7 @@ local function DrawButton(rect, unitDefID, options, iconResize, isFac)
 
   -- amount
   if ((options.amount or 0)>0) then
-      glText( options.amount ,rect[1]+((rect[3]-rect[1])*0.22),rect[4]-((rect[4]-rect[2])*0.22),fontSize,"o")
+      glText( options.amount ,rect[1]+((rect[3]-rect[1])*0.22),rect[4]-((rect[4]-rect[2])*0.22),fontSize)
   end
 
   -- draw border
@@ -586,8 +586,7 @@ function widget:DrawScreen()
 					  local xPad = (iconSizeX*(1-iconImgMult)) / 2
             DrawTexRect({bopt_rec[1]+xPad,bopt_rec[2]-yPad,bopt_rec[3]-xPad,bopt_rec[4]+yPad},unitIcon(unitBuildDefID),{1,1,1,0.5})
             if (count>1) then
-              glColor(1,1,1,0.66)
-              glText( count ,bopt_rec[1]+((bopt_rec[3]-bopt_rec[1])*0.22),bopt_rec[4]-((bopt_rec[4]-bopt_rec[2])*0.22),fontSize,"")
+              glText( count ,bopt_rec[1]+((bopt_rec[3]-bopt_rec[1])*0.22),bopt_rec[4]-((bopt_rec[4]-bopt_rec[2])*0.22),fontSize, nil, 1,1,1,0.66)
             end
 
             OffsetRect(bopt_rec, bopt_inext[1],bopt_inext[2])

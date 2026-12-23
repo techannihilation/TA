@@ -289,7 +289,7 @@ function widget:DrawScreen()
     glColor(r, g, b, 0.3)
     glRect(sx - bx + t, t, sx - t, by - t)
     glColor(r, g, b, 1)
-    glText(currentRating.title, sx - bx / 2, by / 2 + 1, 12, 'cv')
+    glText(currentRating.title, sx - bx / 2, by / 2 + 1, 12, 'cvo')
   end
 
   -- Text
@@ -297,7 +297,7 @@ function widget:DrawScreen()
     glText('Energy Conversion', lrBorder, 58, 12, 'do')
     glText(
       format('%s%.1f m%s / %s%.0f e', mProducedColor, curAvgEffi * curUsage, WhiteStr, eDrainedColor, curUsage),
-      sx - lrBorder, 58, 12, 'dr'
+      sx - lrBorder, 58, 12, 'dro'
     )
 
     glText('Hover:', lrBorder, 40, 12, 'do')
@@ -306,10 +306,10 @@ function widget:DrawScreen()
     if curCapacity > 0 then
       glText(
         format('%i / %i (%s%i%%%s)', curUsage, curCapacity, capacityColor, (curUsage / curCapacity) * 100, WhiteStr),
-        sx - lrBorder, 22, 12, 'dr'
+        sx - lrBorder, 22, 12, 'dro'
       )
     else
-      glText(RedStr .. 'no capacity', sx - lrBorder, 22, 12, 'dr')
+      glText(RedStr .. 'no capacity', sx - lrBorder, 22, 12, 'dro')
     end
 
     glText('Efficiency (Class)', lrBorder, 4, 12, 'do')
@@ -317,7 +317,7 @@ function widget:DrawScreen()
       format('%s  %.2f m%s / 1000 e',
         format('%c%c%c%c', 255, r * 254 + 1, g * 254 + 1, b * 254 + 1),
         curAvgEffi * 1000, WhiteStr),
-      sx - lrBorder - bx, 4, 12, 'dr'
+      sx - lrBorder - bx, 4, 12, 'dro'
     )
   glEndText()
 

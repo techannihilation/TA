@@ -10,7 +10,7 @@ function widget:GetInfo()
 	}
 end
 
-local iconTexture = ":n:LuaUI/Images/mapmarksfx/eraser.dds"
+local iconTexture = "LuaUI/Images/mapmarksfx/eraser.png"
 local iconSize = 22
 
 -- Follow the roster on a live HUD scale change. Resolve the anchor
@@ -28,7 +28,7 @@ end
 
 local function paint()
 	gl.Texture(iconTexture)
-	gl.TexRect(left, bottom, right, top, 0.008, 0.992, 0.992, 0.008)
+	gl.TexRect(left, bottom, right, top)
 	gl.Texture(false)
 end
 
@@ -69,7 +69,11 @@ end
 function widget:DrawScreen()
 	if resized then updatePosition() end
 	if not icon or Spring.IsGUIHidden() then return end
-	if not contains(Spring.GetMouseState()) then gl.Color(0.96, 0.96, 0.96, 0.87) end
+	if contains(Spring.GetMouseState()) then
+		gl.Color(1, 1, 1, 1)
+	else
+		gl.Color(0.91, 0.94, 0.97, 0.91)
+	end
 	gl.CallList(icon)
 	gl.Color(1, 1, 1, 1)
 end

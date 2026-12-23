@@ -357,8 +357,8 @@ function widget:Initialize()
 		--local textWidth = gl.GetTextWidth(text)*fontSize
 		local textHeight = gl.GetTextHeight(text)*fontSize
 		--gl.Text(text, -textWidth/2, -textHeight/2, fontSize, "")
-		gl.Text(text, 0, textHeight/2, fontSize, "c")
-		gl.Text(text2, 0, -textHeight/1.6, fontSize*0.8, "c")
+		gl.Text(text, 0, textHeight/2, fontSize, "co")
+		gl.Text(text2, 0, -textHeight/1.6, fontSize*0.8, "co")
 	end)
 	
 	startOsClock = os.clock()

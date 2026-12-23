@@ -34,10 +34,10 @@ local function rate(n)
     return number(n)
 end
 
-local function fit(label, x, y, size, room, opts)
+local function fit(label, x, y, size, room, opts, ...)
     local w = ui.Width(label, size)
     if w > room then size = size * room / w end
-    text(label, x, y, size, opts or "v")
+    text(label, x, y, size, opts or "v", ...)
 end
 
 local function image(texture, x, y, size)
@@ -78,8 +78,7 @@ local function drawLines(lines, x)
     local step = min(14, 63 / #rows)
     local y = 37 + (#rows - 1) * step * 0.5
     for i, row in ipairs(rows) do
-        color(i <= titleEnd and ui.text or ui.muted)
-        fit(row, x, y, min(step, size), room)
+        fit(row, x, y, min(step, size), room, nil, i <= titleEnd and ui.text or ui.muted)
         y = y - step
     end
 end
@@ -97,7 +96,7 @@ local function panel()
         local pad = 2 * ui.iconFrame
         ui.IconRect(d.icon, 6 + pad, bottom + pad, right - pad, 66 - pad)
     end
-    gl.BeginText()
+    ui.BeginText()
     if d.lines then
         drawLines(d.lines, x)
     else
@@ -108,23 +107,20 @@ local function panel()
         local roleX = role and x + ui.Width(d.name, 14) + 6
         local stacked = role and (d.group or d.status or roleX + ui.Width(role, 11.5) > titleEnd)
         local titleY = stacked and 63 or 59
-        color(ui.text)
-        fit(d.name, x, titleY, 14, titleEnd - x)
+        fit(d.name, x, titleY, 14, titleEnd - x, nil, ui.text)
         if d.owner then
-            color(d.r, d.g, d.b, 1)
-            fit(d.owner, 247, titleY, 12.5, 51, "rv")
+            fit(d.owner, 247, titleY, 12.5, 51, "rv", d.r, d.g, d.b, 1)
         end
-        color(ui.muted)
         if stacked then
             local room = 247 - x
             if d.status then
                 local width = min(100, ui.Width(d.status, 12))
-                fit(d.status, 247, 50, 12, width, "rv")
+                fit(d.status, 247, 50, 12, width, "rv", ui.muted)
                 room = room - width - 5
             end
-            fit(role, x, 50, 12.5, room)
+            fit(role, x, 50, 12.5, room, nil, ui.muted)
         elseif role then
-            fit(role, roleX, titleY, 12.5, titleEnd - roleX)
+            fit(role, roleX, titleY, 12.5, titleEnd - roleX, nil, ui.muted)
         end
         if d.hp then
             local y = stacked and 37 or 42
@@ -133,13 +129,11 @@ local function panel()
             rect(x, y - 2, barEnd, y + 3)
             color(d.fraction > 0.55 and ui.green or d.fraction > 0.25 and ui.accent or ui.red)
             rect(x, y - 2, x + (barEnd - x) * d.fraction, y + 3)
-            color(ui.text)
-            text(d.hp, 247, y, 12, "rv")
+            text(d.hp, 247, y, 12, "rv", ui.text)
         else
-            fit(d.description, x, 43, 12.8, 247 - x)
+            fit(d.description, x, 43, 12.8, 247 - x, nil, ui.muted)
         end
-        color(ui.muted)
-        fit(d.detail, x, stacked and 24 or 27, 12.2, 247 - x)
+        fit(d.detail, x, stacked and 24 or 27, 12.2, 247 - x, nil, ui.muted)
         if d.group then
             resource(metal, 8, 10, d.m, 102)
             resource(energy, 129, 10, d.e, 102)
@@ -149,7 +143,7 @@ local function panel()
             resource(energy, x + 88, y, d.e, 70)
         end
     end
-    gl.EndText()
+    ui.EndText()
     color(1, 1, 1, 1)
     gl.PopMatrix()
 end

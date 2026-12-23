@@ -12,7 +12,7 @@ return {
 end
 
 local loadedFontSize = 32
-local font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 16,2)
+local font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 3, 25)
 
 local titlecolor = "\255\255\205\100"
 local keycolor = ""
@@ -64,7 +64,7 @@ modoptionsDefault['pathfinder'] = 'normal'
 modoptionsDefault['startmetal'] = '1000'
 modoptionsDefault['startenergy'] = '1000'
 modoptionsDefault['fixedallies'] = '1'
-modoptionsDefault['maxunits'] = '10000'
+modoptionsDefault['maxunits'] = '16000'
 modoptionsDefault['disablemapdamage'] = '0'
 
 local modoptions = Spring.GetModOptions()
@@ -296,6 +296,7 @@ function DrawTextarea(x,y,width,height,scrollbar)
 	-- draw textarea
 	if changelogFile then
 		font:Begin()
+		font:SetOutlineColor(0, 0, 0, 1)
 		local lineKey = startLine
 		local j = 1
 		while j < maxLines do	-- maxlines is not exact, just a failsafe
@@ -316,10 +317,10 @@ function DrawTextarea(x,y,width,height,scrollbar)
 				end
 				
 				font:SetTextColor(fontColorCommand)
-				font:Print(cmd, x+20, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "n")
+				font:Print(cmd, x+20, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "no")
 				
 				font:SetTextColor(fontColorLine)
-				font:Print(descr, x+250, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "n")
+				font:Print(descr, x+250, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "no")
 				j = j + (numLines - 1)
 			else
 				-- line
@@ -329,7 +330,7 @@ function DrawTextarea(x,y,width,height,scrollbar)
 				if (lineSeparator+fontSizeTitle)*(j+numLines-1) > height then
 					break;
 				end
-				font:Print(line, x+10, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "n")
+				font:Print(line, x+10, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "no")
 				j = j + (numLines - 1)
 			end
 
@@ -372,7 +373,7 @@ function DrawWindow()
 	RectRound(titleRect[1], titleRect[2], titleRect[3], titleRect[4], 8, 1,1,0,0)
 	font:Begin()
 	font:SetTextColor(1,1,1,1)
-	font:SetOutlineColor(0,0,0,0.4)
+	font:SetOutlineColor(0, 0, 0, 1)
 	font:Print(title, x-bgMargin+(titleFontSize*0.75), y+bgMargin+8, titleFontSize, "on")
 	font:End()
 	

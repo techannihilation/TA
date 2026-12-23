@@ -414,7 +414,7 @@ local function createGuiList()
 		glColor(0, 0, 0, 0.6)
 		RectRound(xPos, yPos, xPos + (panelWidth*sizeMultiplier), yPos + (panelHeight*sizeMultiplier), 8*sizeMultiplier)
 		glColor(1, 1, 1, 1)
-		glText("Ally Selected Units", xPos + (10*sizeMultiplier), yPos + ((panelHeight - 19)*sizeMultiplier), 13*sizeMultiplier, "n")
+		glText("Ally Selected Units", xPos + (10*sizeMultiplier), yPos + ((panelHeight - 19)*sizeMultiplier), 13*sizeMultiplier, "no")
 		glColor(1, 1, 1, 0.2)
 		drawCheckbox(xPos + (12*sizeMultiplier), yPos + (10*sizeMultiplier), selectPlayerUnits,  "Select tracked player units")
 		if (WG['guishader_api'] ~= nil) then
@@ -654,7 +654,7 @@ if showGui then
             glTexRect(0, 0, 16*sizeMultiplier, 16*sizeMultiplier)
             glTexture(false)
         end
-        glText(text, 23*sizeMultiplier, 4*sizeMultiplier, 12*sizeMultiplier, "n")
+        glText(text, 23*sizeMultiplier, 4*sizeMultiplier, 12*sizeMultiplier, "no")
         glPopMatrix()
     end
 

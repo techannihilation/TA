@@ -351,9 +351,9 @@ local function CellOrigin(index)
 	return pad + ((index-1)%columns)*pitch, height - band - math.ceil(index/columns)*pitch
 end
 
-local function SummaryValue(value, x, room, align)
+local function SummaryValue(value, x, room, align, tint)
 	local size = 11.5*scale
-	ui.Text(value, x, band/2, min(size, room/ui.Width(value, 1)), align)
+	ui.Text(value, x, band/2, min(size, room/ui.Width(value, 1)), align, tint)
 end
 
 local function DrawPanel()
@@ -366,14 +366,12 @@ local function DrawPanel()
 	local y = height-band/2
 	color(ui.accent)
 	rect(0, height-max(1, floor(scale)), 34*scale, height)
-	ui.Text("INITIAL QUEUE", 2*pad, y, 11.5*scale, "v")
-	color(ui.text)
-	ui.Text(tostring(#buildQueue), width-2*pad, y, 11.5*scale, "rv")
+	ui.Text("INITIAL QUEUE", 2*pad, y, 11.5*scale, "v", ui.accent)
+	ui.Text(tostring(#buildQueue), width-2*pad, y, 11.5*scale, "rv", ui.text)
 	color(0.78, 0.83, 0.85, 0.24)
 	rect(88*scale, floor(y), width-34*scale, floor(y)+1)
 	if #buildQueue == 0 then
-		color(ui.muted)
-		ui.Text("Shift + click to queue buildings", width/2, band/2, 11*scale, "cv")
+		ui.Text("Shift + click to queue buildings", width/2, band/2, 11*scale, "cv", ui.muted)
 	else
 		local metal, energy, work = GetQueueCosts()
 		local size = 10*scale
@@ -383,8 +381,7 @@ local function DrawPanel()
 		ui.IconRect(energyIcon, x+54*scale, y, x+54*scale+size, y+size)
 		SummaryValue(string.format("%d", metal), x+13*scale, 39*scale, "v")
 		SummaryValue(string.format("%d", energy), x+67*scale, 45*scale, "v")
-		color(ui.accent)
-		SummaryValue(string.format("%.1f s", work/sDef.buildSpeed), width-x, 46*scale, "rv")
+		SummaryValue(string.format("%.1f s", work/sDef.buildSpeed), width-x, 46*scale, "rv", ui.accent)
 	end
 	color(1, 1, 1, 1)
 end

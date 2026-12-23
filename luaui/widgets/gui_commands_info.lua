@@ -97,6 +97,7 @@ function DrawTextarea(x,y,width,height,scrollbar)
 	-- draw textarea
 	if totalChangelogLines > 0 then
 		font:Begin()
+		font:SetOutlineColor(0, 0, 0, 1)
 		local lineKey = startLine
 		local j = 1
 		while j < maxLines do	-- maxlines is not exact, just a failsafe
@@ -116,10 +117,10 @@ function DrawTextarea(x,y,width,height,scrollbar)
 				end
 				
 				font:SetTextColor(fontColorCommand)
-				font:Print(cmd, x+20, y-fontSizeTitle*j, fontSizeLine, "n")
+				font:Print(cmd, x+20, y-fontSizeTitle*j, fontSizeLine, "no")
 				
 				font:SetTextColor(fontColorLine)
-				font:Print(descr, x+230, y-fontSizeTitle*j, fontSizeLine, "n")
+				font:Print(descr, x+230, y-fontSizeTitle*j, fontSizeLine, "no")
 				j = j + (numLines - 1)
 			else
 				-- line
@@ -129,7 +130,7 @@ function DrawTextarea(x,y,width,height,scrollbar)
 				if (fontSizeTitle)*(j+numLines-1) > height then 
 					break;
 				end
-				font:Print(line, x, y-(fontSizeTitle)*j, fontSizeLine, "n")
+				font:Print(line, x, y-(fontSizeTitle)*j, fontSizeLine, "no")
 				j = j + (numLines - 1)
 			end
 
@@ -165,7 +166,7 @@ local function toggle(state)
 	if show then
 		if not font then
 			loadText()
-			font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 16, 2)
+			font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 3, 25)
 		end
 		widgetHandler:UpdateCallIn("DrawScreen")
 		widgetHandler:UpdateCallIn("IsAbove")
@@ -184,8 +185,7 @@ function widget:DrawScreen()
 	if amNewbie and not gameStarted then return end
 	if not show and not WG.topbar then
 		ui.Button(vsx*0.05, 0, vsx*0.05+85*widgetScale, 21*widgetScale)
-		gl.Color(ui.accent)
-		ui.Text("Commands", vsx*0.05+42.5*widgetScale, 10.5*widgetScale, 13*widgetScale, "cv")
+		ui.Text("Commands", vsx*0.05+42.5*widgetScale, 10.5*widgetScale, 13*widgetScale, "cv", ui.accent)
 		gl.Color(1,1,1,1)
 	end
 	if not show then return end

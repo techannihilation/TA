@@ -150,7 +150,7 @@ function widget:Initialize()
     dlists = {}
     for i=0, 9 do
         dlists[i] = gl.CreateList(function()
-            gl.Text("\255\200\255\200" .. i, 20.0, -10.0, textSize, "cns")
+            gl.Text("\255\200\255\200" .. i, 20.0, -10.0, textSize, "cno")
         end)
     end
 end
