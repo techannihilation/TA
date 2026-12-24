@@ -6,6 +6,7 @@ local SphereDistortion = {}
 SphereDistortion.__index = SphereDistortion
 
 local warpShader
+local scaleX, scaleY
 local screenLoc, radiusLoc, strengthLoc, centerLoc
 
 -----------------------------------------------------------------------------------------------------------------
@@ -52,7 +53,9 @@ local spWorldToScreenCoords = Spring.WorldToScreenCoords
 
 function SphereDistortion:BeginDrawDistortion()
   glUseShader(warpShader)
-  glUniform(screenLoc, 1/vsx,1/vsy )
+  local width, height = LupsDistortionSize()
+  scaleX, scaleY = width/vsx, height/vsy
+  glUniform(screenLoc, 1/width, 1/height)
 end
 
 function SphereDistortion:EndDrawDistortion()
@@ -66,7 +69,7 @@ function SphereDistortion:DrawDistortion()
   local cx,cy = spWorldToScreenCoords(x,y,z)
   glUniform(radiusLoc,   self.radius )
   glUniform(strengthLoc, self.strength )
-  glUniform(centerLoc,   cx,cy )
+  glUniform(centerLoc, cx*scaleX, cy*scaleY)
 
   gl.BeginEnd(GL.QUADS,function()
      gl.TexCoord(-1,1)
@@ -163,12 +166,6 @@ function SphereDistortion.Finalize()
   if (gl.DeleteShader) then
     gl.DeleteShader(warpShader)
   end
-end
-
-function SphereDistortion.ViewResize()
-  gl.UseShader(warpShader)
-    gl.Uniform(screenLoc,1/vsx,1/vsy)
-  gl.UseShader(0)
 end
 
 -----------------------------------------------------------------------------------------------------------------

@@ -170,12 +170,13 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
   end
   local color, colorTime = compile(setupThund and "#define THUND\n" or "", colorFragment)
   if not color then return end
-  local warp, warpTime, beginThund
+  local warp, warpTime, warpScale, beginThund
   if setupThund then
     beginThund = setupThund(color)
   else
     warp, warpTime = compile("#define DISTORTION\n", distortionFragment)
     if not warp then gl.DeleteShader(color) return end
+    warpScale = gl.GetUniformLocation(warp, "refractionScale")
   end
 
   local meshes, individual, active = {}, {}, {}
@@ -279,6 +280,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
         if not distortion then gl.Blending(GL.ONE, GL.ONE) end
         gl.UseShader(distortion and warp or color)
         gl.Uniform(distortion and warpTime or colorTime, Spring.GetGameSeconds())
+        if distortion then gl.Uniform(warpScale, LupsJetRefraction()) end
       end
       gl.Texture(1, defaults.texture1)
       gl.Texture(2, distortion and defaults.texture3 or defaults.texture2)

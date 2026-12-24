@@ -61,8 +61,8 @@ local function locations(shader)
 end
 
 local function begin(shader, loc)
-  local refract = LupsDistortionsEnabled()
-  if refract then
+  local refract = LupsJetRefraction()
+  if refract > 0 then
     if not tex then
       tex = gl.CreateTexture(vsx, vsy, {
         min_filter = GL.NEAREST, mag_filter = GL.NEAREST,
@@ -75,7 +75,7 @@ local function begin(shader, loc)
     gl.Blending(GL.SRC_ALPHA, GL.ONE)
   end
   gl.UseShader(shader)
-  gl.UniformInt(loc.refract, refract and 1 or 0)
+  gl.Uniform(loc.refract, refract)
   gl.UniformInt(loc.x, vsx)
   gl.UniformInt(loc.y, vsy)
   gl.Uniform(loc.timer, Spring.GetGameSeconds()*0.1 - 0.5)
@@ -134,7 +134,7 @@ end
 
 local fragment = [[
       uniform sampler2D tex0;
-      uniform bool refractScene;
+      uniform float refractScene;
       uniform sampler2D noiseMap;
       uniform sampler2D mask;
       uniform float     timer;
@@ -160,7 +160,7 @@ local fragment = [[
           noiseVec = dir * abs(noiseStrength) * opac;
           vec2 texCoord = vec2(gl_FragCoord.x/float(screenX),gl_FragCoord.y/float(screenY));
 
-          gl_FragColor.rgb = refractScene ? texture2D(tex0, texCoord + noiseVec).rgb : vec3(0.0);
+          gl_FragColor.rgb = refractScene > 0.0 ? texture2D(tex0, texCoord + noiseVec * refractScene).rgb : vec3(0.0);
           gl_FragColor.rgb += opac*color;                               //color
           gl_FragColor.rgb += pow(opac,fract(timer*70.0)+6.0);           //white flame
           gl_FragColor.a    = opac*1.5;

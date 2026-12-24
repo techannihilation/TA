@@ -526,10 +526,15 @@ void main(void)
 		#endif
 
 		worldVertexPos = worldPos;
-		// Half floats exactly represent all 11-bit palette indices and the
-		// half-step selection flags. Look up the full color in the fragment.
-		paletteAndSelection = packHalf2x16(vec2(float(instData.z & 0x07FFu), UNITUNIFORMS.userDefined[1].z));
-		selectionFacing = dot(worldNormal, normalize(cameraViewInv[3].xyz - worldPos.xyz));
+		#ifdef CUS_LIGHTS_ONLY
+			// Lighting has no selection overlay. Avoid fetching per-unit data.
+			paletteAndSelection = instData.z & 0x07FFu;
+		#else
+			// Half floats exactly represent all 11-bit palette indices and the
+			// half-step selection flags. Look up the full color in the fragment.
+			paletteAndSelection = packHalf2x16(vec2(float(instData.z & 0x07FFu), UNITUNIFORMS.userDefined[1].z));
+			selectionFacing = dot(worldNormal, normalize(cameraViewInv[3].xyz - worldPos.xyz));
+		#endif
 
 		//if (BITMASK_FIELD(bitOptions, OPTION_SHADOWMAPPING)) {
 			shadowVertexPos = shadowView * worldPos;

@@ -26,7 +26,8 @@ if gadgetHandler:IsSyncedCode() then
     if weapon then
       local params = weapon.customParams or {}
       waves[weapon.id] = {
-        growth = (weapon.damageAreaOfEffect * 1.1) / 20 * (tonumber(params.lups_explodespeed) or 1),
+        -- Recoil already converts the definition's diameter to a radius.
+        radius = weapon.damageAreaOfEffect,
         life = 23 * (tonumber(params.lups_explodelife) or 1),
       }
       Script.SetWatchExplosion(weapon.id, true)
@@ -36,15 +37,15 @@ if gadgetHandler:IsSyncedCode() then
   function gadget:Explosion(weaponID, x, y, z)
     local wave = waves[weaponID]
     if wave then
-      SendToUnsynced("lups_shockwave", x, y, z, wave.growth, wave.life)
+      SendToUnsynced("lups_shockwave", x, y, z, wave.radius, wave.life)
     end
     return false
   end
 else
-  local function SpawnShockwave(_, x, y, z, growth, life)
+  local function SpawnShockwave(_, x, y, z, radius, life)
     local lups = GG.Lups
     if not lups or not lups.DistortionsEnabled() then return end
-    lups.AddParticles("ShockWave", {pos = {x, y, z}, growth = growth, life = life, priority = 4})
+    lups.AddParticles("ShockWave", {pos = {x, y, z}, radius = radius, life = life, priority = 4})
   end
 
   function gadget:Initialize()

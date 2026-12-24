@@ -12,7 +12,8 @@ PostDistortion.__index = PostDistortion
 -----------------------------------------------------------------------------------------------------------------
 
 --//shader+FBO/MRT
-local fbo
+local fbo, copyFBO, sceneDepth
+local width, height
 local depthTex, screenCopyTex, jitterTex
 local jitterShader
 local screenSizeLoc
@@ -85,6 +86,11 @@ end
 -----------------------------------------------------------------------------------------------------------------
 
 function PostDistortion.ViewResize()
+  if copyFBO then
+    gl.DeleteFBO(copyFBO)
+    gl.DeleteTexture(sceneDepth)
+    copyFBO, sceneDepth = nil, nil
+  end
   if depthTex then
     fbo.depth = nil
     gl.DeleteTexture(depthTex)
@@ -101,14 +107,11 @@ PostDistortion.ReleaseDistortionTargets = PostDistortion.ViewResize
 -- Do not allocate full-resolution attachments until a visible effect needs them.
 local function createTargets()
   local target = pd.texRectangle and GL_TEXTURE_RECTANGLE
-  if pd.copyDepthBuffer then
-    depthTex = gl.CreateTexture(vsx,vsy, {
-      target = target,
-      format = pd.depthformat,
-      min_filter = GL.NEAREST, mag_filter = GL.NEAREST,
-      wrap_s = GL.CLAMP_TO_EDGE, wrap_t = GL.CLAMP_TO_EDGE,
-    })
-    fbo.depth = depthTex
+  -- Keep scene color at native resolution. Only rasterize the displacement
+  -- field at half size. ActiveFBO uses the dimensions of its attachments.
+  width, height = vsx, vsy
+  if gl.BlitFBO and not target then
+    width, height = math.ceil(vsx/2), math.ceil(vsy/2)
   end
 
   screenCopyTex = gl.CreateTexture(vsx,vsy, {
@@ -119,16 +122,32 @@ local function createTargets()
     wrap_t   = GL.CLAMP_TO_EDGE,
   })
 
-  jitterTex = gl.CreateTexture(vsx,vsy, {
+  if pd.copyDepthBuffer then
+    local options = {
+      target = target, format = pd.depthformat,
+      min_filter = GL.NEAREST, mag_filter = GL.NEAREST,
+      wrap_s = GL.CLAMP_TO_EDGE, wrap_t = GL.CLAMP_TO_EDGE,
+    }
+    depthTex = gl.CreateTexture(width, height, options)
+    fbo.depth = depthTex
+    if width ~= vsx or height ~= vsy then
+      -- Resolve the scene first. Depth blits require matching depth formats
+      -- and cannot scale directly from a multisampled framebuffer.
+      sceneDepth = gl.CreateTexture(vsx, vsy, options)
+      copyFBO = gl.CreateFBO({color0 = screenCopyTex, depth = sceneDepth})
+    end
+  end
+  jitterTex = gl.CreateTexture(width, height, {
     target = target,
     format = PostDistortion.jitterformat,
-    min_filter = GL.NEAREST,
-    mag_filter = GL.NEAREST,
+    min_filter = GL.LINEAR,
+    mag_filter = GL.LINEAR,
     wrap_s   = GL.CLAMP_TO_EDGE,
     wrap_t   = GL.CLAMP_TO_EDGE,
   })
 
   fbo.color0 = jitterTex
+  pd.width, pd.height = width, height
 end
 
 -----------------------------------------------------------------------------------------------------------------
@@ -149,7 +168,10 @@ function PostDistortion:BeginDraw()
 
   --// copy depthbuffer to a seperated depth texture, so we can use it in the MRT
   if pd.copyDepthBuffer then
-    glCopyToTexture(depthTex, 0, 0, vpx, vpy, vsx, vsy)
+    glCopyToTexture(sceneDepth or depthTex, 0, 0, vpx, vpy, vsx, vsy)
+    if copyFBO then
+      gl.BlitFBO(copyFBO, 0,0,vsx,vsy, fbo, 0,0,width,height, GL_DEPTH_BUFFER_BIT, GL.NEAREST)
+    end
   end
 
   --// update screen copy

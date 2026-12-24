@@ -862,8 +862,12 @@ void main(void){
 		texColor1.rgb = YCBCR2RGB * yCbCr;
 	}
 	#endif
-	vec2 palette = unpackHalf2x16(paletteAndSelection);
-	vec4 teamCol = vec4(teamColor[int(palette.x)].rgb, palette.y);
+	#ifdef CUS_LIGHTS_ONLY
+		vec4 teamCol = teamColor[paletteAndSelection];
+	#else
+		vec2 palette = unpackHalf2x16(paletteAndSelection);
+		vec4 teamCol = vec4(teamColor[int(palette.x)].rgb, palette.y);
+	#endif
 	vec3 albedoColor = SRGBtoLINEAR(mix(texColor1.rgb, teamCol.rgb, texColor1.a));
 
 	if (BITMASK_FIELD(bitOptions, OPTION_HEALTH_TEXRAPTORS)) {
@@ -930,7 +934,7 @@ void main(void){
 	/// Sun light is considered infinitely far, so it stays same no matter worldVertexPos.xyz
 	vec3 L = normalize(sunDir.xyz); //from fragment to light, world space
 
-	#if defined(CUS_CONSTANT_NORMAL) && RENDERING_MODE == 0 && !defined(REFLECT_DISCARD)
+	#if defined(CUS_CONSTANT_NORMAL) && (RENDERING_MODE == 0 || defined(CUS_LIGHTS_ONLY)) && !defined(REFLECT_DISCARD)
 		// In the main perspective pass each pixel defines a view ray. Its
 		// eye-space Z is -1, so dividing by reciprocal clip W recovers height.
 		// This lets the linker drop the full world position for ordinary units.
@@ -1035,6 +1039,18 @@ void main(void){
 		dirContrib  = maxSun * (kD * albedoColor /* PI */) * NdotL * shadowMult;
 		dirContrib += outSpecularColor;
 	}
+
+	#ifdef CUS_LIGHTS_ONLY
+		// deferredLights.frag reads depth, normals and specular. Deferred
+		// reflections are zero, so the direct specular term is complete.
+		// Stop here to drop AO, selection, ambient and emissive work.
+		float coverage = step(0.5, texColor2.a);
+		fragData[GBUFFER_NORMTEX_IDX] = vec4(SNORM2NORM(N), coverage);
+		fragData[GBUFFER_SPECTEX_IDX] = vec4(TONEMAP(outSpecularColor * EXPOSURE), coverage);
+		fragData[GBUFFER_DIFFTEX_IDX] = vec4(0.0);
+		fragData[GBUFFER_EMITTEX_IDX] = vec4(0.0);
+		fragData[GBUFFER_MISCTEX_IDX] = vec4(0.0);
+	#else
 
 	// getSpecularDominantDirection (Filament)
 	Rv = mix(Rv, N, roughness4);
@@ -1366,6 +1382,7 @@ void main(void){
 		#endif
 		fragData[GBUFFER_MISCTEX_IDX] = vec4(float(materialIndex) / 255.0, 0.0, 0.0, alphaBin);
 	#endif
+	#endif // CUS_LIGHTS_ONLY
 }
 #else //shadow pass
 #line 25000

@@ -1,74 +1,4 @@
 ----------------------------------------------------------------------------
--- GROUNDFLASHES -----------------------------------------------------------
-----------------------------------------------------------------------------
-groundFlashBlue = {
-  life       = 20,
-  size       = 100,
-  texture    = "bitmaps/GPL/Lups/groundflash.png",
-  colormap   = { {0.5, 0.5, 1.0, 0.3},{0.5, 0.5, 1.0, 0.4},{0.5, 0.5, 1.0, 0.4},{0.5, 0.5, 1.0, 0.3}, },
-  repeatEffect = true,
-  noIconDraw = true,
-  priority   = 3,
-}
-
-groundFlashBigBlue = {
-  life       = 50,
-  size       = 160,
-  texture    = "bitmaps/GPL/Lups/groundflash.png",
-  colormap   = { {0.5, 0.5, 1.0, 0.3},{0.5, 0.5, 1.0, 0.4},{0.5, 0.5, 1.0, 0.4},{0.5, 0.5, 1.0, 0.3}, },
-  repeatEffect = true,
-  noIconDraw = true,
-  priority   = 3,
-}
-
-groundFlashCorestor = {
-  life       = 50,
-  size       = 80,
-  texture    = "bitmaps/GPL/Lups/gf_corestor.png",
-  colormap   = { {0.9, 0.9, 0.0, 0.15},{0.9, 0.9, 0.0, 0.20},{0.9, 0.9, 0.0, 0.20},{0.9, 0.9, 0.0, 0.15}, },
-  repeatEffect = true,
-  noIconDraw = true,
-  priority = 3,
-}
-
-groundFlashArmestor = {
-  life       = 50,
-  size       = 80,
-  texture    = "bitmaps/GPL/Lups/gf_armestor.png",
-  colormap   = { {0.9, 0.9, 0.0, 0.2},{0.9, 0.9, 0.0, 0.3},{0.9, 0.9, 0.0, 0.3},{0.9, 0.9, 0.0, 0.2}, },
-  repeatEffect = true,
-  noIconDraw = true,
-  priority = 3,
-}
-
-groundFlashCorses = {
-  life       = 50,
-  size       = 120,
-  texture    = "bitmaps/GPL/Lups/gf_corestor.png",
-  colormap   = { {0.9, 0.9, 0.0, 0.15},{0.9, 0.9, 0.0, 0.20},{0.9, 0.9, 0.0, 0.20},{0.9, 0.9, 0.0, 0.15}, },
-  repeatEffect = true,
-  noIconDraw = true,
-  priority = 3,
-}
-groundFlashArmses = {
-  life       = 50,
-  size       = 120,
-  texture    = "bitmaps/GPL/Lups/gf_armestor.png",
-  colormap   = { {0.9, 0.9, 0.0, 0.2},{0.9, 0.9, 0.0, 0.3},{0.9, 0.9, 0.0, 0.3},{0.9, 0.9, 0.0, 0.2}, },
-  repeatEffect = true,
-  noIconDraw = true,
-  priority = 3,
-}
-groundFlashJuno = {
-  life       = 50,
-  size       = 80,
-  texture    = "bitmaps/GPL/Lups/groundflash.png",
-  colormap   = { {0.55,0.55,0.9, 0.1}, {0.55,0.55,0.9, 0.12},{0.55,0.55,0.9, 0.12},{0.55,0.55,0.9, 0.1}, },
-  repeatEffect = true,
-  noIconDraw = true,
-  priority = 3,
-}
-----------------------------------------------------------------------------
 -- Lights ------------------------------------------------------------------
 ----------------------------------------------------------------------------
 
@@ -126,7 +56,7 @@ plasmaball_fusion = {
   texture      = 'bitmaps/techa_artwork/lightningball.png',
   repeatEffect = true,
   noIconDraw = true,
-  priority   = 1,
+  priority   = 2,
   }
 
 -- TALON
@@ -150,7 +80,7 @@ sunlight_fusion = {
   texture      = 'bitmaps/techa_artwork/sunlight1.png',
   repeatEffect = true,
   noIconDraw = true,
-  priority   = 1,
+  priority   = 2,
   }
 
 sunlight_gen = {
@@ -173,7 +103,7 @@ sunlight_gen = {
   texture      = 'bitmaps/techa_artwork/sunlight1.png',
   repeatEffect = true,
   noIconDraw = true,
-  priority   = 1,
+  priority   = 2,
   }
   goklight_gen = {
       speed        = 0.3,
@@ -197,7 +127,7 @@ sunlight_gen = {
       texture      = 'bitmaps/techa_artwork/goklightning.png',
       repeatEffect = true,
       noIconDraw = false,
-      priority   = 1,
+      priority   = 2,
     }
     goklight_fusion = {
         speed        = 0.3,
@@ -221,7 +151,7 @@ sunlight_gen = {
         texture      = 'bitmaps/techa_artwork/goklightning.png',
         repeatEffect = true,
         noIconDraw = false,
-        priority   = 1,
+        priority   = 2,
     }
     goklight_advfusion = {
           speed        = 0.3,
@@ -245,7 +175,7 @@ sunlight_gen = {
           texture      = 'bitmaps/techa_artwork/goklightning.png',
           repeatEffect = true,
           noIconDraw = false,
-          priority   = 1,
+          priority   = 2,
     }
 
 
@@ -253,7 +183,7 @@ sunlight_gen = {
 -- Other -------------------------------------------------------------------
 ----------------------------------------------------------------------------
 junoShieldSphere = {
-  priority=1,
+  priority=2,
   layer=-35,
   life=20,
   pos = {0,76,0},
@@ -264,7 +194,7 @@ junoShieldSphere = {
 }
 
 tlljunoShieldSphere = {
-  priority=1,
+  priority=2,
   layer=-35,
   life=20,
   pos = {0,60,0},
@@ -295,5 +225,5 @@ sparks = {
   count        = 6,
   repeatEffect = true,
   noIconDraw = true,
-  priority   = 1,
+  priority   = 3,
   }

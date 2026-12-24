@@ -1,6 +1,10 @@
 // Recoil supplies the camera and viewport through its uniform buffers.
+#ifdef ENERGY_GLOW
+uniform vec4 energyParams; // seconds, brightness, radius multiplier, depth-only mode
+#else
 layout(location = 0) in vec4 positionRadius;
 layout(location = 1) in vec4 colorGlow;
+#endif
 #ifdef BEAM
 layout(location = 2) in vec3 beamVector;
 flat out vec3 segment;
@@ -14,19 +18,32 @@ flat out vec4 light;
 #endif
 
 void main() {
-    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+#ifdef ENERGY_GLOW
+    vec2 quad = corner * 0.5 + 0.5;
+#else
+    vec2 quad = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+#endif
 #ifdef GLOW
     // Reuse the point instances. Non-cannon lights have zero billboard area.
     float size = colorGlow.w * 0.44;
     vec4 center = cameraView * vec4(positionRadius.xyz, 1.0);
-    center.xy += (corner - 0.5) * size;
+    center.xy += (quad - 0.5) * size;
     gl_Position = cameraProj * center;
-    uv = vec2(corner.x, 1.0 - corner.y);
+    uv = vec2(quad.x, 1.0 - quad.y);
     float peak = max(max(colorGlow.r, colorGlow.g), colorGlow.b);
     tint = vec4(colorGlow.rgb / max(peak, 1e-8), 0.015 + size / 4000.0);
 #else
+#ifdef ENERGY_GLOW
+    float pulse;
+    vec3 emitter = emitterPosition(pulse, energyParams.x);
+    // The light must reach the ground even for small emitters on tall reactors.
+    float radius = 30.0 + max(offsetSize.w * 6.8, abs(offsetSize.y) * 2.7);
+    light = vec4(emitter, radius * energyParams.z);
+    tint = vec4(tintPiece.rgb * (0.36 * energyParams.y * (1.0 + 0.18 * pulse)), 1.0);
+#else
     light = positionRadius;
     tint = vec4(colorGlow.rgb, 1.0);
+#endif
     vec3 center = light.xyz;
     float extent = 1.5 * light.w;
 #ifdef BEAM
@@ -57,7 +74,7 @@ void main() {
         hi = min(hi, max(p + dp, q + dq));
     }
 #endif
-    vec2 xy = clamp(mix(lo, max(lo, hi), corner), -1.0, 1.0);
+    vec2 xy = clamp(mix(lo, max(lo, hi), quad), -1.0, 1.0);
     gl_Position = vec4(xy, 0.0, 1.0);
     uv = xy * 0.5 + 0.5;
 #endif
