@@ -254,7 +254,7 @@ local function drawBuild(cell, command)
 		local font = min(10.5 * scale, (x2-x1-4*scale) / ui.Width(label, 1))
 		glColor(ui.accent)
 		glRect(x1, y2-10.5*scale, x1+ui.Width(label, font)+4*scale, y2)
-		ui.Text(label, x1+2*scale, y2-5*scale, font, "v", 0.05, 0.06, 0.07, 1)
+		ui.PlainText(label, x1+2*scale, y2-5*scale, font, "v", 0.05, 0.06, 0.07, 1)
 	end
 end
 
