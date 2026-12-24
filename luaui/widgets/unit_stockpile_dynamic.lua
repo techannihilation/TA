@@ -18,7 +18,7 @@ local MaxStockpile = 10	-- set this to desired stockpile levels
 function widget:GetInfo()
   return {
     name      = "Stockpiler (dynamic)",
-    desc      = "keeps stockpiled units at max " .. MaxStockpile .. " in storage",
+    desc      = "Automatically refills ammunition to " .. MaxStockpile .. " in storage",
     author    = "BD",
     date      = "tomorrow",
     license   = "WTFPL",
@@ -50,7 +50,7 @@ end
 function ChangeMaxStockPile(_,_,words)
     MaxStockpile = tonumber(words[1]) or MaxStockpile
     Spring.Echo("Automatic stockpile set to" .. MaxStockpile)
-	UpdateStockPileAllUnits()
+	UpdateStockPileAllUnits(true)
 end
 
 function maybeRemoveSelf()
@@ -79,13 +79,14 @@ function widget:Initialize()
 	UpdateStockPileAllUnits()
 end
 
-function UpdateStockPileAllUnits()
+-- Only an explicit /stockpilecount change may trim manual orders.
+function UpdateStockPileAllUnits(trimQueue)
 	local allUnits = GetTeamUnits(GetMyTeamID())
 	for _, unitID in pairs(allUnits) do
 		local unitDefID = GetUnitDefID(unitID)
 		local ud = UnitDefs[unitDefID]
 		if ( ud and ud.canStockpile ) then
-			CancelExcessStockpile(unitID)
+			if trimQueue then CancelExcessStockpile(unitID) end
 			DoStockPile(unitID)
 		end
 	end
@@ -139,7 +140,6 @@ function widget:UnitCreated(unitID, unitDefID, unitTeam)
 	local ud = UnitDefs[unitDefID]
 	if ((ud ~= nil) and (unitTeam == GetMyTeamID())) then
 		if (ud.canStockpile) then
-			CancelExcessStockpile( unitID ) -- theorically when a unit is created it should have no stockpiled items, but better be paranoid and add this, plus code can be reused for unit given and captured
 			DoStockPile( unitID )
 		end
 	end
