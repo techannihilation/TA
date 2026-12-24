@@ -1,287 +1,193 @@
---http://springrts.com/phpbb/viewtopic.php?f=23&t=30560
 function widget:GetInfo()
-	return {
-		name = "replay buttons",
-		desc = "click buttons to change replay speed",
-		author = "knorke",
-		version = "1",
-		date = "June 2013",
-		license = "click button magic",
-		layer = 10,
-		enabled = true,		
-	}
+    return {
+        name = "replay buttons",
+        desc = "Control replay playback and speed. Drag with the middle mouse button.",
+        author = "knorke, TechA contributors",
+        license = "click button magic",
+        layer = -100,
+        enabled = true,
+    }
 end
 
-local speedbuttons={} --the 1x 2x 3x etc buttons
-local buttons={}	--other buttons (atm only pause/play)
-local wantedSpeed = nil
+if not Spring.IsReplay() then return false end
+
+local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
+local floor, ceil, min, max = math.floor, math.ceil, math.min, math.max
 local speeds = {0.5, 1, 2, 3, 4, 5, 10, 20}
-wPos = {x=0.00, y=0.15}
-local isPaused = false
-local isActive = true --is the widget shown and reacts to clicks?
+local W, H, pitch = 422, 72, 46
+local drag, cache = ui.WindowDrag(), {}
+local scale, width, height, moved
+local duration, total, second, started, paused, requested, effective, hover, pressed
 
-function widget:Initialize()	
-	if (not Spring.IsReplay()) then
-		Spring.Echo ("replaycontrol: Not a replay, removing myself.")
-		widgetHandler:RemoveWidget(self)
-		return
-	end
-	
-	local dy = 0
-	local h = 0.033
-	for i = 1, #speeds do	
-		dy=dy+h
-		add_button (speedbuttons, wPos.x, wPos.y+dy, 0.037, 0.033, "  " .. speeds[i].."x", speeds[i], speedButtonColor (i))
-	end
-	speedbuttons[2].color = {0.75,0,0,0.66}
-	dy=dy+h
-	local text = "  skip"
-	if Spring.GetGameFrame() > 0 then
-		text = "  ||"
-	end
-	add_button (buttons, wPos.x, wPos.y, 0.037, 0.033, text,"playpauseskip", {0,0,0,0.6})	
-	
+local function clock(t)
+    if t >= 3600 then
+        return string.format("%d:%02d:%02d", floor(t/3600), floor(t/60)%60, t%60)
+    end
+    return string.format("%02d:%02d", floor(t/60), t%60)
 end
 
-function widget:Shutdown()	
-	if (WG['guishader_api'] ~= nil) then
-		WG['guishader_api'].RemoveRect('replaybuttons')
-	end
+-- Reserve space for the actual selection grid and possible cargo on selection
+-- changes only. A manual position takes precedence until the replay ends.
+local function gridTop(w,h,units)
+    if #units == 0 then return 0 end
+    local hudScale = ui.Scale(w,h)
+    if #units == 1 then
+        local def = UnitDefs[Spring.GetUnitDefID(units[1])]
+        if def and def.transportCapacity > 0 and def.transportMass > 0 then
+            local _,_,_,top = ui.UnitGridBounds(w,h,hudScale,def.transportCapacity,true)
+            return top
+        end
+    end
+    local _, count = Spring.GetSelectedUnitsCounts()
+    if count == 0 then return 0 end
+    local _,_,_,top = ui.UnitGridBounds(w,h,hudScale*0.8,count)
+    return top
 end
 
-function speedButtonColor (i)
-	return{0,0,0,0.6}
+local function position(units)
+    local w,h = widgetHandler:GetViewSizes()
+    local x = floor((w-width)/2)
+    local y = moved and 0 or gridTop(w,h,units) + ceil(8*scale)
+    drag:SetBounds(w,h,x,y,x+width,y+height)
+end
+
+function widget:SelectionChanged(units)
+    if not moved then position(units) end
+end
+
+function widget:ViewResize()
+    local w,h = widgetHandler:GetViewSizes()
+    scale = min((w-16)/W, max(0.85, 0.68*ui.Scale(w,h)))
+    width, height = ceil(W*scale), ceil(H*scale)
+    position(Spring.GetSelectedUnits())
+    cache.dirty = true
+end
+
+function widget:Initialize()
+    duration = Spring.GetReplayLength() or 0
+    total = duration > 0 and " / " .. clock(duration) or ""
+    self:ViewResize()
+end
+
+function widget:Shutdown()
+    ui.Release(cache)
+end
+
+local function buttonAt(x,y)
+    y = (y-drag.bottom-drag.y)/scale
+    if y < 6 or y > 34 then return end
+    x = (x-drag.left-drag.x)/scale - 6
+    local i = floor(x/pitch)
+    if i >= 0 and i <= #speeds and x - i*pitch <= 42 then return i end
+end
+
+local function commandAt(x,y)
+    local i = buttonAt(x,y)
+    if i == 0 then return Spring.GetGameSeconds() > 0 and "pause" or "skip f1" end
+    if i then return "setspeed " .. speeds[i] end
+end
+
+local function playTriangle()
+    gl.Vertex(22,12)
+    gl.Vertex(35,20)
+    gl.Vertex(22,28)
+end
+
+local function paint()
+    gl.PushMatrix()
+    gl.Scale(scale,scale,1)
+    ui.Panel(0,0,W,H)
+    gl.Color(0.78,0.83,0.85,0.24)
+    gl.Rect(6,40,W-6,duration > 0 and 43 or 41)
+    for i = 0,#speeds do
+        local x = 6 + i*pitch
+        ui.Button(x,6,x+42,34,requested == speeds[i],hover == i)
+    end
+    if started then
+        gl.Color(ui.accent)
+        if paused then
+            gl.BeginEnd(GL.TRIANGLES, playTriangle)
+        else
+            gl.Rect(21,13,25,27)
+            gl.Rect(29,13,33,27)
+        end
+    end
+    local titleY = ui.TextBaseline(57,17)
+    local buttonY = ui.TextBaseline(20,16)
+    ui.BeginText()
+    ui.Text("Replay",8,titleY,17,"xn",ui.accent)
+    ui.Text(paused and "Paused" or string.format("%.2fx",effective),67,titleY,17,"xn",ui.muted)
+    ui.Text(clock(second)..total,W-8,titleY,17,"rxn",ui.text)
+    if not started then ui.Text("Skip",27,buttonY,16,"cxn",ui.accent) end
+    for i,v in ipairs(speeds) do
+        ui.Text(v.."x",27+i*pitch,buttonY,16,"cxn",requested == v and ui.accent or ui.text)
+    end
+    ui.EndText()
+    gl.Color(1,1,1,1)
+    gl.PopMatrix()
 end
 
 function widget:DrawScreen()
-	if (WG['guishader_api'] ~= nil) then
-		if isActive then
-			local h = 0.033
-			local dy = (#speeds +1) * h
-			WG['guishader_api'].InsertRect(sX(wPos.x), sY(wPos.y), sX(wPos.x+0.037), sY(wPos.y+dy), 'replaybuttons')
-		else
-			WG['guishader_api'].RemoveRect('replaybuttons')
-		end
-	end
-	
-	if not isActive then return end
-	draw_buttons(speedbuttons)
-	draw_buttons(buttons)
+    if Spring.IsGUIHidden() then return end
+    local elapsed = Spring.GetGameSeconds()
+    local wanted,actual = Spring.GetGameSpeed()
+    -- Demo playback pauses the client independently of the synced game.
+    local _,_,clientPaused = Spring.GetGameState()
+    local target = buttonAt(Spring.GetMouseState())
+    if cache.dirty or target ~= hover or wanted ~= requested or actual ~= effective
+            or clientPaused ~= paused or second ~= floor(elapsed) or started ~= (elapsed > 0) then
+        second, started = floor(elapsed), elapsed > 0
+        requested, effective, paused, hover = wanted, actual, clientPaused, target
+        ui.Cache(cache,paint,0,0,width,height)
+        cache.dirty = false
+    end
+    gl.PushMatrix()
+    gl.Translate(drag.left+drag.x,drag.bottom+drag.y,0)
+    ui.DrawCached(cache)
+    if duration > 0 and elapsed > 0 then
+        gl.Color(ui.accent)
+        gl.Rect(6*scale,40*scale,(6+(W-12)*min(1,elapsed/duration))*scale,43*scale)
+        gl.Color(1,1,1,1)
+    end
+    gl.PopMatrix()
 end
 
-function widget:MousePress(x,y,button)	
-	if not isActive then return end
-	local cb,i = clicked_button (speedbuttons)
-	if cb ~= "NOBUTTONCLICKED" then
-		setReplaySpeed (speeds[i], i)
-		for i = 1, #speeds do --reset all buttons colors
-			speedbuttons[i].color = speedButtonColor (i)
-		end
-		speedbuttons[i].color = {0.75,0,0,0.66}
-	end
-	
-	local cb,i = clicked_button (buttons)	
-	if cb == "playpauseskip" then
-		if Spring.GetGameFrame () > 1 then			
-			if (isPaused) then 			
-				Spring.SendCommands ("pause 0")
-				buttons[i].text = "  ||"
-				isPaused = false
-			else 
-				Spring.SendCommands ("pause 1")
-				buttons[i].text = "  >>"
-				isPaused = true
-			end
-		else
-			Spring.SendCommands ("skip 1")
-			buttons[i].text = "  ||"
-		end
-	end	
+function widget:IsAbove(x,y)
+    return not Spring.IsGUIHidden() and drag:Contains(x,y)
 end
 
-function setReplaySpeed (speed, i)
-	local s = Spring.GetGameSpeed()	
-	--Spring.Echo ("setting speed to: " , speed , " current is " , s)
-	if (speed > s) then	--speedup
-		Spring.SendCommands ("setminspeed " .. speed)
-		Spring.SendCommands ("setminspeed " ..0.1)
-	else	--slowdown
-		wantedSpeed = speed
-	end
+function widget:MouseWheel()
+    return self:IsAbove(Spring.GetMouseState())
 end
 
-
-function widget:Update()
-	if (wantedSpeed) then
-		if (Spring.GetGameSpeed() > wantedSpeed) then
-			Spring.SendCommands ("slowdown")
-		else
-			wantedSpeed = nil
-		end
-	end
-	isActive = Spring.GetSelectedUnitsCount() == 0
+function widget:MousePress(x,y,button)
+    if not self:IsAbove(x,y) then return false end
+    if button == 2 then
+        pressed = nil
+        drag:Start(x,y)
+    elseif button == 1 and not drag.grabX then
+        pressed = commandAt(x,y)
+    end
+    return true
 end
 
-function widget:GameFrame (f)	
-	if (f==1) then
-		buttons[1].text= "  ||"
-	end
+function widget:MouseMove(x,y)
+    drag:Move(x,y)
 end
 
-------------------------------------------------------------------------------------------
---a simple UI framework with buttons 
---Feb 2011 by knorke
-local glPopMatrix      = gl.PopMatrix
-local glPushMatrix     = gl.PushMatrix
-local glText           = gl.Text
-local vsx, vsy = widgetHandler:GetViewSizes()
---UI coordinaten zu scalierten screen koordinaten
-function sX (uix)
-	return uix*vsx
-end
-function sY (uiy)
-	return uiy*vsy
-end
----...und andersrum!
-function uiX (sX)
-	return sX/vsx
-end
-function uiY (sY)
-	return sY/vsy
-end
-
-function widget:ViewResize(viewSizeX, viewSizeY)
-	vsx = viewSizeX
-	vsy = viewSizeY
-end
-----zeichen funktionen---------
-function uiRect (x,y,x2,y2)
-	RectRound(sX(x), sY(y), sX(x2), sY(y2), 6)
-	--gl.Rect (sX(x), sY(y), sX(x2), sY(y2))
-end
-
-function uiText (text, x,y,s,options)
-	if (text==" " or text=="  ") then return end --archivement: unlock +20 fps
-	glText (text, sX(x), sY(y), sX(s), options)
-end
---------------------------------
------message boxxy-----
-function drawmessagebox (msgbox, msg_n)
-	if (msgbox.messages==nil) then return end	
-	local yoff = msgbox.textsize
-	if (msg_n==nil) then msg_n=100 end --***
-	local start = #msgbox.messages-msg_n+1
-	if (start < 1) then start = 1 end	
-	local fade = 1
-	for i =  start, #msgbox.messages , 1 do
-		drawmessage (msgbox.messages[i],  msgbox.x,  msgbox.y-yoff, msgbox.textsize)
-		yoff=yoff+msgbox.textsize*1.2
-	end
-end
-
-
-function drawmessage_simple (message, x, y, s)
-	offx=0
-	if (message.frame) then		
-		glText (frame2time (message.frame), sX(x+offx), sY(y), sX(s/2), 'vo')
-		offx=offx+(2*s)
-	end	
-	glText (message.text, sX(x+offx), sY(y), sX(s), 'vo')	
-end
-
---X, Y and size in UI scale
-function drawmessage (message, x, y, s)	
-	if (message.bgcolor) then 
-		gl.Color (unpack(message.bgcolor))
-		uiRect (x,y+s/2, x+1, y-s/2)
-	end	
-	offx=0
-	if (message.frame) then		
-		glText (frame2time (message.frame), sX(x+offx), sY(y), sX(s/2), 'vo')
-		offx=offx+(2*s)
-	end
-	if (message.icon) then		
-		--****!!! irgendwie malt er danach keine Rechtecke mehr
-		--gl.PushMatrix()
-		gl.Color (1,1,1,1)
-		gl.Texture(message.icon)		
-		gl.TexRect(sX(x+s*1.9),sY(y-s*0.8), sX(x+s*2.9),sY(y+s*0.8)  )		
-		gl.Texture(false)
-		--gl.PopMatrix()
-		offx=offx+(s)
-	end	
-	glText (message.text, sX(x+offx), sY(y), sX(s), 'vo')	
-end
-
-
-function addmessage (msgbox, text, bgcolor)
-	local newmessage = {}
-	--newmessage.frame = gameframe
-	if (bgcolor) then newmessage.bgcolor = bgcolor end---{0,0,0.8,0.5}
-	newmessage.text = text
-	table.insert (msgbox.messages, newmessage)
-end
--------message boxxy end------
-------BUTTONS------
-
-function RectRound(px,py,sx,sy,cs)
-
-	local px,py,sx,sy,cs = math.floor(px),math.floor(py),math.floor(sx),math.floor(sy),math.floor(cs)
-	
-	gl.Rect(px, py, sx, sy)
-	--gl.Rect(sx-cs, py+cs, sx, sy-cs)
-	--gl.Rect(px+cs, py+cs, px, sy-cs)
-	
-	gl.Texture(false)
-end
-
-function draw_buttons (b)
-	local mousex, mousey = Spring.GetMouseState()
-	for i = 1, #b, 1 do	
-		if (b[i].color) then gl.Color (unpack(b[i].color)) else gl.Color (1 ,0,0,0.66) end
-		if (point_in_rect (b[i].x, b[i].y, b[i].x+b[i].w, b[i].y+b[i].h,  uiX(mousex), uiY(mousey)) or i == active_button) then
-			gl.Color (0.4,0.4,0.4,0.6)
-		end
-		if (b[i].name == selected_missionid) then gl.Color (0,1,1,0.66) end --highlight selected mission, bit unnice this way w/e
-		
-		uiRect (b[i].x, b[i].y, b[i].x+b[i].w, b[i].y+b[i].h)
-		uiText (b[i].text, b[i].x, b[i].y+b[i].h/2, (0.0115), 'vo')
-	end
-end
-
-
-
-function add_button (buttonlist, x,y, w, h, text, name, color)
-	local new_button = {}
-	new_button.x=x new_button.y=y new_button.w=w new_button.h=h new_button.text=text new_button.name=name
-	if(color) then new_button.color=color end
-	table.insert (buttonlist, new_button)
-end
-
-function previous_button ()
-	active_button = active_button -1
-	if (active_button < 1) then active_button = #buttons end
-end
-
-function next_button ()
-	active_button = active_button +1
-	if (active_button > #buttons) then active_button = 1 end
-end
-
-function point_in_rect (x1, y1, x2, y2, px, py)
-	if (px > x1 and px < x2 and py > y1 and py < y2) then return true end
-	return false
-end
-
-function clicked_button (b)
-	local mx, my,click = Spring.GetMouseState()
-	local mousex=uiX(mx)
-	local mousey=uiY(my)
-	for i = 1, #b, 1 do	
-		if (click == true and point_in_rect (b[i].x, b[i].y, b[i].x+b[i].w, b[i].y+b[i].h,  mousex, mousey)) then return b[i].name, i end
-		--if (mouse_was_down == false and click == true and point_in_rect (b[i].x, b[i].y, b[i].x+b[i].w, b[i].y+b[i].h,  mousex, mousey)) then mouse_was_down = true end
-		end
-	--keyboard:
-	--if (enter_was_down and active_button > 0 and active_button < #buttons+1) then enter_was_down = false return b[active_button].name, active_button end
-	return "NOBUTTONCLICKED"
+function widget:MouseRelease(x,y,button)
+    if button == 2 and drag.grabX then
+        drag:Stop()
+        if not moved and (drag.x ~= 0 or drag.y ~= 0) then
+            moved = true
+            drag.y = drag.bottom + drag.y
+            position()
+        end
+    elseif button == 1 then
+        if pressed and self:IsAbove(x,y) and pressed == commandAt(x,y) then
+            Spring.SendCommands(pressed)
+        end
+        pressed = nil
+    end
+    return -1
 end

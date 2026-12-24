@@ -542,21 +542,25 @@ local startPointChosen = false
 
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local display
-local vsx, vsy, scale, readyX, readyY, readyW, readyH
+local W, H = 316, 48
+local readyLeft, readyRight, readyPad = W-78, W-8, 8
+local panel, pressed, hover = {}, false, false
+local vsx, vsy, scale, left, bottom, inBox
 local remaining, duration, tickStarted
 local pStates = {}
 
 function gadget:ViewResize()
     vsx, vsy = Spring.GetViewGeometry()
-    scale = ui.Scale(vsx, vsy)
-    readyW, readyH = math.floor(106*scale), math.floor(30*scale)
-    readyX = vsx - readyW
-    readyY = math.floor(vsy*0.84 - readyH*0.5)
+    scale = math.min((vsx-8)/W, math.max(0.9, ui.Scale(vsx, vsy)))
+    left = math.floor((vsx-W*scale)*0.5)
+    bottom = math.floor(vsy*0.69 - H*scale*0.5)
+    panel.dirty = true
 end
 
 function StartPointChosen(_,playerID)
 	if playerID == myPlayerID then
 		startPointChosen = true
+		panel.dirty = true
 		if not readied and Script.LuaUI("PlayerReadyStateChanged") then
 			Script.LuaUI.PlayerReadyStateChanged(playerID, 4)
 		end
@@ -565,10 +569,20 @@ end
 
 function gadget:Initialize()
     gadgetHandler:AddSyncAction("StartPointChosen", StartPointChosen)
+    local x1,z1,x2,z2 = Spring.GetAllyTeamStartBox(Spring.GetMyAllyTeamID())
+    inBox = x1 and (x1 > 0 or z1 > 0 or x2 < Game.mapSizeX or z2 < Game.mapSizeZ)
     self:ViewResize()
 end
 
+local function hidePanel()
+    if not panel.visible then return end
+    panel.visible = false
+    if Script.LuaUI("SetStartPanelBounds") then Script.LuaUI.SetStartPanelBounds() end
+    ui.Release(panel)
+end
+
 function gadget:Shutdown()
+    hidePanel()
     if display then gl.DeleteFont(display) end
 end
 
@@ -624,31 +638,93 @@ local function showReady()
     return not readied and not remaining and not spec and not ffaMode and Game.startPosType == 2
 end
 
+function gadget:IsAbove(x, y)
+    return showReady() and not Spring.IsGUIHidden()
+        and x >= left and x < left+W*scale and y >= bottom and y < bottom+H*scale
+end
+
 local function overReady(x, y)
-    return x >= readyX and x < readyX+readyW and y >= readyY and y < readyY+readyH
+    x, y = (x-left)/scale, (y-bottom)/scale
+    return x >= readyLeft and x <= readyRight and y >= readyPad and y <= H-readyPad
 end
 
-function gadget:MousePress(sx,sy)
-    if showReady() and overReady(sx,sy) and Spring.GetGameFrame() <= 0 then
-		if startPointChosen then
-			readied = true
-			return true
-		else
-			Spring.Echo("Please choose a start point!")
-		end
-	end
+function gadget:MousePress(sx, sy, button)
+    if self:IsAbove(sx,sy) then
+        pressed = button == 1 and startPointChosen and overReady(sx,sy)
+        return true
+    end
 
-	-- message when trying to place startpoint but can't
-	if amNewbie then
-		local target,_ = Spring.TraceScreenRay(sx,sy)
-		if target == "ground" then
-			Spring.Echo("In this match, newbies (rank 0) will have a faction and startpoint chosen for them!")
-		end
-	end
+    if amNewbie and Spring.TraceScreenRay(sx,sy) == "ground" then
+        Spring.Echo("In this match, newbies (rank 0) will have a faction and startpoint chosen for them!")
+    end
 end
 
-function gadget:MouseRelease(x,y)
-	return false
+function gadget:MouseRelease(x, y, button)
+    if pressed and button == 1 and self:IsAbove(x,y) and overReady(x,y) then
+        readied = true
+    end
+    pressed = false
+    return -1
+end
+
+local function paintSetup()
+    local tint = startPointChosen and ui.green or ui.accent
+    gl.PushMatrix()
+    gl.Scale(scale,scale,1)
+    gl.Color(0.055,0.071,0.082,0.93)
+    gl.Rect(0,0,W,H)
+    gl.Color(tint[1],tint[2],tint[3],0.1)
+    gl.Rect(0,0,H,H)
+    gl.Color(0.83,0.88,0.92,0.2)
+    gl.Rect(0,H-0.7,W,H)
+    gl.Rect(H,7,H+0.6,H-7)
+    gl.Color(tint)
+    gl.Rect(0,H-1.6,H,H)
+    -- A small targeting reticle, filled once the server accepts the spot.
+    for i = 0,1 do
+        local x, y = 13+20*i, 13+20*i
+        gl.Rect(x,13,x+2,20)
+        gl.Rect(x,28,x+2,35)
+        gl.Rect(13,y,20,y+2)
+        gl.Rect(28,y,35,y+2)
+    end
+    if startPointChosen then
+        gl.Rect(20,20,28,28)
+    else
+        gl.Rect(23,19,25,29)
+        gl.Rect(19,23,29,25)
+    end
+    ui.Button(readyLeft,readyPad,readyRight,H-readyPad,startPointChosen,hover)
+    if hover then
+        gl.Color(1,0.83,0.60,0.15)
+        gl.Rect(readyLeft+1,readyPad+1,readyRight-1,H-readyPad-1)
+    end
+    local hint = inBox and "Click inside the green area" or "Click on the map to deploy"
+    ui.BeginText()
+    ui.Text(startPointChosen and "Start position set" or "Choose a start position",
+        59,ui.TextBaseline(32,18),18,"xn",ui.text)
+    ui.Text(startPointChosen and "Click another spot to move" or hint,
+        59,ui.TextBaseline(15,14),14,"xn",ui.muted)
+    ui.Text("READY",(readyLeft+readyRight)/2,ui.TextBaseline(H/2,16),16,"cxn",
+        startPointChosen and ui.accent or ui.muted)
+    ui.EndText()
+    gl.PopMatrix()
+end
+
+local function drawSetup()
+    if panel.dirty and Script.LuaUI("SetStartPanelBounds") then
+        Script.LuaUI.SetStartPanelBounds(left,bottom,left+W*scale,bottom+H*scale)
+    end
+    panel.visible = true
+    local hot = startPointChosen and overReady(Spring.GetMouseState())
+    if panel.dirty or hot ~= hover then
+        hover, panel.dirty = hot, false
+        ui.Cache(panel,paintSetup,0,0,math.ceil(W*scale),math.ceil(H*scale))
+    end
+    gl.PushMatrix()
+    gl.Translate(left,bottom,0)
+    ui.DrawCached(panel)
+    gl.PopMatrix()
 end
 
 local function drawCountdown()
@@ -686,13 +762,11 @@ function gadget:DrawScreen()
         return
     end
     if Spring.IsGUIHidden() then return end
-    if remaining then
-        drawCountdown()
-    elseif showReady() then
-        local hover = overReady(Spring.GetMouseState())
-        ui.Button(readyX, readyY, readyX+readyW, readyY+readyH, startPointChosen, hover)
-        ui.Text(startPointChosen and "READY" or "Choose start point", readyX+readyW/2,
-            readyY+readyH/2, (startPointChosen and 14 or 11)*scale, "cv", startPointChosen and ui.accent or ui.text)
+    if showReady() then
+        drawSetup()
+    else
+        hidePanel()
+        if remaining then drawCountdown() end
     end
     gl.Color(1, 1, 1, 1)
 end

@@ -349,14 +349,6 @@ function widget:DrawScreen()
     if moved then gl.PopMatrix() end
 end
 
-local function changePage(step)
-    local n = #model.tabs[tab].pages
-    if n > 1 then
-        page = (page-1+step) % n + 1
-        layout()
-    end
-end
-
 local function selectTab(i)
     finishDrag()
     tab, page, popup = i, 1, nil
@@ -451,12 +443,10 @@ end
 function widget:MouseWheel(up)
     if not model or Spring.IsGUIHidden() then return false end
     if drag or position.grabX then return true end
-    local step = up and -1 or 1
-    if popup then
-        popup.first = popup.first + step
+    -- Keep long dropdowns reachable without switching menu pages.
+    if popup and hit(localPoint(Spring.GetMouseState())) then
+        popup.first = popup.first + (up and -1 or 1)
         layout()
-    else
-        changePage(step)
     end
     return true
 end

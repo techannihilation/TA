@@ -91,8 +91,7 @@ end
 
 -- LuaFont uses its own colour, independent of gl.Color. Accept a palette
 -- entry or RGBA components so dynamic labels need no temporary tables.
-function ui.Print(label, x, y, size, options, tint, g, b, a)
-    local flags = options and options .. "o" or "o"
+local function printLabel(label, x, y, size, flags, tint, g, b, a)
     if font then
         font:SetTextColor(tint, g, b, a)
         font:SetOutlineColor(0, 0, 0, a or 1)
@@ -101,6 +100,15 @@ function ui.Print(label, x, y, size, options, tint, g, b, a)
         if g then color(tint, g, b, a or 1) else color(tint or ui.text) end
         gl.Text(label, x, y, size, flags)
     end
+end
+
+function ui.Print(label, x, y, size, options, ...)
+    printLabel(label, x, y, size, (options or "") .. "o", ...)
+end
+
+-- Dark lettering on a solid light background needs no black outline.
+function ui.PlainText(label, x, y, size, options, ...)
+    printLabel(label, x, y, size * fontScale, options or "", ...)
 end
 
 -- Keep layout, clipping and mouse targets independent of the smaller type.
