@@ -74,9 +74,6 @@ local requested, announced, refresh = false, false, false
 
 local function attach(unitID, fx)
   local options = fx.options
-  if fx.class == "GroundFlash" then
-    options.pos = {Spring.GetUnitPosition(unitID)}
-  end
   if options.heightFactor then
     local pos = options.pos or {0, 0, 0}
     options.pos = {pos[1], Spring.GetUnitHeight(unitID) * options.heightFactor, pos[3]}

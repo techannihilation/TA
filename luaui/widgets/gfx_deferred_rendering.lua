@@ -21,7 +21,7 @@ local beams = {data = {}, capacity = 0, layout = {
   points.layout[1], points.layout[2],
   {id = 2, name = "beamVector", size = 3},
 }}
-local glowShader, hasGlow, lastCollector
+local glowShader, hasGlow, lastCollector, energyLights
 local textures = {
   "$model_gbuffer_normtex", "$model_gbuffer_zvaltex",
   "$map_gbuffer_normtex", "$map_gbuffer_zvaltex", "$model_gbuffer_spectex",
@@ -132,13 +132,18 @@ function widget:Update()
   local prevBeams, prevPoints = beamLightCount, pointLightCount
   beamLightCount, pointLightCount = 0, 0
   local effects = WG.lighteffects
+  energyLights = WG.Lups and WG.Lups.DrawEnergyLights
+  if energyLights and (not effects or not effects.getDeferred()) then energyLights = nil end
   if effects and effects.collect then
     local unchanged
     beamLights, beamLightCount, pointLights, pointLightCount, unchanged = effects.collect(beamLights, 0, pointLights, 0)
     -- Recoil can draw many frames between two simulation ticks. The GPU
     -- projects the same world data against the current camera every draw.
     if unchanged and #collectors == 0 and lastCollector == effects.collect
-        and beamLightCount == prevBeams and pointLightCount == prevPoints then return end
+        and beamLightCount == prevBeams and pointLightCount == prevPoints then
+      WG.deferredLightsActive = energyLights ~= nil or beamLightCount + pointLightCount > 0
+      return
+    end
   end
   lastCollector = #collectors == 0 and effects and effects.collect or nil
   for i = 1, #collectors do
@@ -147,7 +152,7 @@ function widget:Update()
   for i = beamLightCount + 1, prevBeams do beamLights[i] = nil end
   for i = pointLightCount + 1, prevPoints do pointLights[i] = nil end
   hasGlow = false
-  WG.deferredLightsActive = beamLightCount + pointLightCount > 0
+  WG.deferredLightsActive = energyLights ~= nil or beamLightCount + pointLightCount > 0
   upload(points, pointLights, pointLightCount)
   upload(beams, beamLights, beamLightCount)
 end
@@ -164,7 +169,9 @@ function widget:DrawWorld()
 end
 
 function widget:DrawScreenEffects()
-  if beamLightCount + pointLightCount == 0 then return end
+  -- LUPS refreshes visibility after Update. Never reuse a hidden or unloaded batch.
+  local energyEffects = energyLights and WG.Lups and WG.Lups.DrawEnergyLights == energyLights and WG.lighteffects
+  if not energyEffects and beamLightCount + pointLightCount == 0 then return end
   gl.Blending(GL.SRC_ALPHA, GL.ONE)
   for i = 1, #textures do gl.Texture(i - 1, textures[i]) end
   if beamLightCount > 0 then
@@ -175,6 +182,7 @@ function widget:DrawScreenEffects()
     gl.UseShader(points.shader)
     points.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, pointLightCount)
   end
+  if energyEffects then energyLights(energyEffects) end
   gl.UseShader(0)
   for i = 1, #textures do gl.Texture(i - 1, false) end
   gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)

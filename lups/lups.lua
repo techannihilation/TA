@@ -849,6 +849,7 @@ local function CreateVisibleFxList()
         group.visible = visibleGroup
         if visibleGroup then
           anyFXVisible = true
+          if class.DrawEnergyLights then GG.Lups.DrawEnergyLights = class.DrawEnergyLights end
           if class.pi.distortion then anyDistortionsVisible = true end
         end
       end
@@ -1007,6 +1008,7 @@ local function Update(_,dt)
 
   --// check which fxs are visible
   anyFXVisible = false
+  GG.Lups.DrawEnergyLights = nil
   anyDistortionsVisible = false
   if (next(particles)) then
     CreateVisibleFxList()

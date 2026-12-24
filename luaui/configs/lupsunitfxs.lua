@@ -10,6 +10,21 @@ local secondaryPlasma = MergeTable(plasmaball_fusion, {priority=3})
 local secondarySunlight = MergeTable(sunlight_fusion, {priority=3})
 
 
+local cyanGlow = {0.16, 0.88, 1.0}
+local blueGlow = {0.30, 0.46, 1.0}
+local amberGlow = {1.0, 0.48, 0.14}
+local iceGlow = {0.62, 0.80, 1.0}
+local yellowGlow = {0.70, 0.53, 0.05}
+local violetGlow = {0.38, 0.20, 0.66}
+
+local function junoEffects(sphere)
+  return {
+    {class='ShieldSphere',options=sphere},
+    -- Clear the depth-writing sphere even when viewed off-axis.
+    {class='EnergyGlow',options={priority=sphere.priority, color=violetGlow, pos=sphere.pos, size=sphere.size * 1.35}},
+  }
+end
+
 effectUnitDefs = {
  ---- FUSIONS ----------------------------
 
@@ -53,158 +68,151 @@ gok_darkdeus = {
 --TALON
 talon_gen = {
 	{class='SimpleParticles2', options=MergeTable({pos={0,28,0}, delay=0, size=15, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_gen)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,28,0}, size=6, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={0,28,0}, size=9}},
 },
   talon_ckfus = {
 	{class='SimpleParticles2', options=MergeTable({pos={0,40,6}, delay=0, size=60, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,40,6}, size=16, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={0,40,6}, size=16}},
 },
 talon_uwfus = {
 	{class='SimpleParticles2', options=MergeTable({pos={0,60,6}, delay=0, size=45, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,60,6}, size=12, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={0,60,6}, size=12}},
 },
 talon_uwefus = {
 	{class='SimpleParticles2', options=MergeTable({pos={0,80,0}, delay=0, size=80, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,60,6}, size=12, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={0,60,6}, size=12}},
 },
 talon_afus = {
 	{class='SimpleParticles2', options=MergeTable({pos={0,55,10}, delay=0, size=80, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
 	{class='SimpleParticles2', options=MergeTable({pos={0,55,10}, delay=60, size=55, count=2, colormap={{0.6, 1.0, 0.70, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondarySunlight)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,55,10}, size=20, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={0,55,10}, size=20}},
 },
 talon_sfus = {
 	{class='SimpleParticles2', options=MergeTable({pos={0,55,0}, delay=0, size=80, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
 	{class='SimpleParticles2', options=MergeTable({pos={0,55,0}, delay=60, size=50, count=2, colormap={{0.6, 1.0, 0.70, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondarySunlight)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,55,10}, size=18, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={0,55,10}, size=18}},
 },
 talon_efus = {
 	{class='SimpleParticles2', options=MergeTable({pos={0,60,0}, delay=0, size=150, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
 	{class='SimpleParticles2', options=MergeTable({pos={0,60,0}, delay=60, size=90, count=2, colormap={{0.6, 1.0, 0.70, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondarySunlight)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,60,0}, size=35, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={0,60,0}, size=35}},
 },
 
 talon_ufus = {
 	{class='SimpleParticles2', options=MergeTable({pos={0,240,0}, delay=0, size=180, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
 	{class='SimpleParticles2', options=MergeTable({pos={0,240,0}, delay=60, size=120, count=2, colormap={{0.6, 1.0, 0.70, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondarySunlight)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,240,0}, size=40, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={0,240,0}, size=40}},
 	--1
 	{class='SimpleParticles2', options=MergeTable({pos={0,105,135}, delay=0, size=100, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
 	{class='SimpleParticles2', options=MergeTable({pos={0,105,135}, delay=60, size=60, count=2, colormap={{0.6, 1.0, 0.70, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondarySunlight)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,105,135}, size=20, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={0,105,135}, size=20}},
 	--2
 	{class='SimpleParticles2', options=MergeTable({pos={105,105,-60}, delay=0, size=100, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
 	{class='SimpleParticles2', options=MergeTable({pos={105,105,-60}, delay=60, size=60, count=2, colormap={{0.6, 1.0, 0.70, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondarySunlight)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={105,105,-60}, size=20, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={105,105,-60}, size=20}},
 	--3
 	{class='SimpleParticles2', options=MergeTable({pos={-105,105,-60}, delay=0, size=100, count=3, colormap={{0.1, 0.9, 1.0, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},sunlight_fusion)},
 	{class='SimpleParticles2', options=MergeTable({pos={-105,105,-60}, delay=60, size=60, count=2, colormap={{0.6, 1.0, 0.70, 0.005}, {0.2, 0.55, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondarySunlight)},
-	{class='ShieldJitter',options={life=math.huge, priority=4, pos={-105,105,-60}, size=20, precision=22, repeatEffect=true}},
+	{class='EnergyGlow',options={priority=4, color=cyanGlow, pos={-105,105,-60}, size=20}},
 },
 portal = { --pos={0,75,-65}
   {class='SimpleParticles2', options=MergeTable({pos={0,0,-55}, piece="teleport3", onoff=true, delay=0, size=130, count=2, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.4, 0.1, 0.4, 0.005}}},plasmaball_fusion)},
   {class='SimpleParticles2', options=MergeTable({pos={0,0,-55},piece="teleport3", onoff=true, delay=40, size=130, count=2, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.3, 0.6, 0.01}, {0.4, 0.1, 0.4, 0.005}}},secondaryPlasma)},
-  {class='ShieldJitter',options={life=math.huge, priority=4, onoff=true, pos={0,0,-55},piece="teleport3", size=50, precision=22, repeatEffect=true}},
-  {class='GroundFlash',options=groundFlashBigBlue},
+  {class='EnergyGlow',options={priority=4, color=blueGlow, onActive=true, pos={0,0,-55},piece="teleport3", size=50}},
 },
 cafus = {
     {class='SimpleParticles2', options=MergeTable({pos={0,58.9,-4.5}, delay=0, size=85, count=3, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={0,58.9,-4,5}, delay=25, size=50, count=3, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={priority=4,layer=-16, life=math.huge, pos={0,58.9,-4.5}, size=24.5, precision=22, repeatEffect=true}},
-    {class='GroundFlash',options=groundFlashBlue},
+    {class='EnergyGlow',options={priority=4, color=blueGlow,layer=-16, pos={0,58.9,-4.5}, size=24.5}},
   },
 
   corgen = {
     {class='SimpleParticles2', options=MergeTable({pos={0,25,0}, delay=0, size=30, count=2, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},plasmaball_fusion)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={0,25,0}, size=10, precision=20, repeatEffect=true}},
-    --{class='GroundFlash',options=groundFlashBlue},
+    {class='EnergyGlow',options={priority=4, color=blueGlow, pos={0,25,0}, size=10}},
   },
   corfus = {
     {class='SimpleParticles2', options=MergeTable({pos={0,50,-5}, delay=0, size=70, count=2, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={0,50,-5}, delay=40, size=70, count=2, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={0,50,-5}, size=25, precision=22, repeatEffect=true}},
-    {class='GroundFlash',options=groundFlashBlue},
+    {class='EnergyGlow',options={priority=4, color=blueGlow, pos={0,50,-5}, size=25}},
   },
   crnns = {
     {class='SimpleParticles2', options=MergeTable({pos={-9,26.9,0}, delay=0, size=75, count=3, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={-9,26.9,0}, delay=40, size=75, count=3, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={-9,26.9,0}, size=29, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=blueGlow, pos={-9,26.9,0}, size=29}},
   },
   corefus = {
     {class='SimpleParticles2', options=MergeTable({pos={0,120,0}, delay=0, size=140, count=3, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={0,120,0}, delay=40, size=140, count=3, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={0,120,0}, size=44, precision=22, repeatEffect=true}},
-    {class='GroundFlash',options=groundFlashBlue},
+    {class='EnergyGlow',options={priority=4, color=blueGlow, pos={0,120,0}, size=44}},
   },
   cfusionplant = {
     {class='SimpleParticles2', options=MergeTable({pos={0,60,0}, delay=0, size=100, count=5, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={0,60,0}, delay=40, size=100, count=5, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={0,60,0}, size=28, precision=22, repeatEffect=true}},
-    {class='GroundFlash',options=groundFlashBigBlue},
+    {class='EnergyGlow',options={priority=4, color=blueGlow, pos={0,60,0}, size=28}},
   },
   corufus = {
     {class='StaticParticles',options=cmetelmakerlvl3Effect},
     {class='SimpleParticles2', options=MergeTable({pos={0,340,-30}, delay=0, size=280, count=3, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={0,340,-30}, delay=40, size=280, count=3, colormap={{0.1, 0.1, 0.4, 0.005}, {0.2, 0.2, 0.6, 0.01}, {0.1, 0.1, 0.4, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={0,340,-30}, size=150, precision=22, repeatEffect=true}},
-    {class='GroundFlash',options=groundFlashBlue},
+    {class='EnergyGlow',options={priority=4, color=blueGlow, pos={0,340,-30}, size=150}},
   },
   tllmedfusion = {
     {class='SimpleParticles2', options=MergeTable({pos={-20,40,24}, delay=0, size=38, count=2, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={-20,40,24}, delay=40, size=38, count=2, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={-20,40,24}, size=13.9, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=amberGlow, pos={-20,40,24}, size=13.9}},
   },
   tllcoldfus = {
     {class='SimpleParticles2', options=MergeTable({pos={0,62,0}, delay=0, size=45, count=2, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={0,62,0}, delay=40, size=45, count=2, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={0,62,0}, size=20, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=amberGlow, pos={0,62,0}, size=20}},
   },
   tllefus = {
     {class='SimpleParticles2', options=MergeTable({piece="emit1", delay=0, size=80, count=1, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({piece="emit1", delay=40, size=80, count=1, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, piece="emit1", size=50, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=amberGlow, piece="emit1", size=50}},
     {class='SimpleParticles2', options=MergeTable({piece="emit2", delay=0, size=112, count=1, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({piece="emit2", delay=40, size=112, count=1, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, piece="emit2", size=50, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=amberGlow, piece="emit2", size=50}},
   },
   tllmegacoldfus = {
     {class='SimpleParticles2', options=MergeTable({pos={0,90,0}, delay=0, size=70, count=2, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={0,90,0}, delay=40, size=70, count=2, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={0,90,0}, size=30.9, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=amberGlow, pos={0,90,0}, size=30.9}},
   },
   tllufus = {
     {class='SimpleParticles2', options=MergeTable({pos={0,180,0}, delay=0, size=160, count=2, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},plasmaball_fusion)},
     {class='SimpleParticles2', options=MergeTable({pos={0,180,0}, delay=40, size=160, count=2, colormap={{1.0, 0.1, 0.1, 0.005}, {0.9, 0.5, 0.2, 0.01}, {1.0, 0.1, 0.1, 0.005}}},secondaryPlasma)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={0,180,0}, size=75, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=amberGlow, pos={0,180,0}, size=75}},
   },
   aafus = {
     {class='SimpleParticles2', options=MergeTable({pos={-38,70,-10}, delay=10, lifeSpread=300},sparks)},
     {class='SimpleParticles2', options=MergeTable({pos={21,70,-10}, delay=60, lifeSpread=300},sparks)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={-31,55,-10}, size=12, precision=22, repeatEffect=true}},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={31,55,-10}, size=12, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={-31,65,-10}, size=15}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={31,65,-10}, size=15}},
   },
   afusionplant = {
     {class='SimpleParticles2', options=MergeTable({pos={-8,80,35}, delay=10, lifeSpread=400},sparks)},
     {class='SimpleParticles2', options=MergeTable({pos={-8,80,-35}, delay=70, lifeSpread=400},sparks)},
     {class='SimpleParticles2', options=MergeTable({pos={48,80,-5}, delay=40, lifeSpread=400},sparks)},
     {class='SimpleParticles2', options=MergeTable({pos={-70,80,-5}, delay=100, lifeSpread=400},sparks)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={2,68,37}, size=12, precision=22, repeatEffect=true}},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={2,68,-32}, size=12, precision=22, repeatEffect=true}},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={63,68,0}, size=12, precision=22, repeatEffect=true}},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={-60,68,0}, size=12, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={0,77,36}, size=15}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={0,77,-35}, size=15}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={61,77,0}, size=15}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={-61,77,0}, size=15}},
   },
   armefus = {
     {class='SimpleParticles2', options=MergeTable({pos={-67.2,112,32}, delay=10, lifeSpread=300},sparks)},
     {class='SimpleParticles2', options=MergeTable({pos={44.8,112,32}, delay=10, lifeSpread=300},sparks)},
 	  {class='SimpleParticles2', options=MergeTable({pos={-19.2,128,-65.28}, delay=10, lifeSpread=300},sparks)},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={-56,104,32}, size=18, precision=22, repeatEffect=true}},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={56,104,32}, size=18, precision=22, repeatEffect=true}},
-	  {class='ShieldJitter',options={life=math.huge, priority=4, pos={0,104,-64}, size=18, precision=22, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={-57,123,33}, size=22}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={57,123,33}, size=22}},
+	  {class='EnergyGlow',options={priority=4, color=iceGlow, pos={0,123,-65}, size=22}},
   },
   armufus = {
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={80,220,80}, size=35, precision=20, repeatEffect=true}},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={80,220,-80}, size=35, precision=20, repeatEffect=true}},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={-80,220,-80}, size=35, precision=20, repeatEffect=true}},
-    {class='ShieldJitter',options={life=math.huge, priority=4, pos={-80,220,80}, size=35, precision=20, repeatEffect=true}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={80,220,80}, size=35}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={80,220,-80}, size=35}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={-80,220,-80}, size=35}},
+    {class='EnergyGlow',options={priority=4, color=iceGlow, pos={-80,220,80}, size=35}},
   },
 
   corshieldgen = {
@@ -215,36 +223,24 @@ cafus = {
   },
 
   ---- OTHER ----------------------------
- cjuno = {
-    {class='ShieldSphere',options=junoShieldSphere},
-    {class='GroundFlash',options=groundFlashJuno},
-  },
- ajuno = {
-    {class='ShieldSphere',options=junoShieldSphere},
-    {class='GroundFlash',options=groundFlashJuno},
-  },
- tlljuno = {
-    {class='ShieldSphere',options=tlljunoShieldSphere},
-    {class='GroundFlash',options=groundFlashJuno},
-  },
- talon_juno = {
-    {class='ShieldSphere',options=tlljunoShieldSphere},
-    {class='GroundFlash',options=groundFlashJuno},
-  },
+  cjuno = junoEffects(junoShieldSphere),
+  ajuno = junoEffects(junoShieldSphere),
+  tlljuno = junoEffects(tlljunoShieldSphere),
+  talon_juno = junoEffects(tlljunoShieldSphere),
 
   ---- ENERGY STORAGE ----------------------
 
  corestor = {
-    {class='GroundFlash',options=groundFlashCorestor},
+    {class='EnergyGlow',options={priority=2, color=yellowGlow, pos={0,32,0}, size=17}},
   },
  armestor = {
-    {class='GroundFlash',options=groundFlashArmestor},
+    {class='EnergyGlow',options={priority=2, color=yellowGlow, pos={0,28,0}, size=14}},
   },
  corses = {
-    {class='GroundFlash',options=groundFlashCorses},
+    {class='EnergyGlow',options={priority=2, color=yellowGlow, pos={0,40,0}, size=26}},
   },
  armses = {
-    {class='GroundFlash',options=groundFlashArmses},
+    {class='EnergyGlow',options={priority=2, color=yellowGlow, pos={0,48,0}, size=26}},
   },
 
   -- WALL
@@ -712,7 +708,7 @@ cbuilderlvl5 = {
     {class='AirJet',options={color={0.8,0.1,0}, width=30, length=35, piece="thrust2", noIconDraw = true, priority=2, onActive=true}},
  },
 cordust = {
-{class='ShieldJitter',options={life=math.huge, priority=4, pos={0,67,-148}, size=27, precision=22, repeatEffect=true}},
+{class='EnergyGlow',options={priority=4, color={1.0,0.22,0.05}, pos={0,67,-148}, size=27}},
 {class='AirJet',options={color={0.8,0.1,0}, width=30, length=35, piece="r1", noIconDraw = true, priority=4, onActive=true}},
 {class='AirJet',options={color={0.8,0.1,0}, width=30, length=35, piece="r2", noIconDraw = true, priority=4, onActive=true}},
 {class='AirJet',options={color={0.8,0.1,0}, width=30, length=35, piece="r3", noIconDraw = true, priority=4, onActive=true}},
