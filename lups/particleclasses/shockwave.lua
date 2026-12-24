@@ -6,7 +6,6 @@ local ShockWave = {}
 ShockWave.__index = ShockWave
 
 local warpShader
-local screenLoc
 local dlist
 
 -----------------------------------------------------------------------------------------------------------------
@@ -34,7 +33,6 @@ ShockWave.Default = {
 
   life   = 23,
   pos    = {0,0,0},
-  growth = 4.5,
 
   repeatEffect = false,
   dieGameFrame = math.huge
@@ -43,18 +41,15 @@ ShockWave.Default = {
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-local glUniform   = gl.Uniform
 local glUseShader = gl.UseShader
 local glCallList  = gl.CallList
 local glMultiTexCoord = gl.MultiTexCoord
-local spWorldToScreenCoords = Spring.WorldToScreenCoords
 
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
 function ShockWave:BeginDrawDistortion()
   glUseShader(warpShader)
-  --glUniform(screenLoc, 1/vsx,1/vsy )
 end
 
 function ShockWave:EndDrawDistortion()
@@ -63,93 +58,60 @@ end
 
 
 function ShockWave:DrawDistortion()
-  local pos   = self.pos
-  local x,y,z = pos[1],pos[2],pos[3]
-  local cx,cy = spWorldToScreenCoords(x,y,z)
-
-  glMultiTexCoord(0,x,y,z,1)
-  glMultiTexCoord(1,cx,cy,self.radius,self.life2)
-
+  local pos = self.pos
+  glMultiTexCoord(0, pos[1], pos[2], pos[3], 1)
+  glMultiTexCoord(1, self.radius, (thisGameFrame + frameOffset - self.startGameFrame) / self.life)
   glCallList(dlist)
 end
-
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
 
 function ShockWave.Initialize()
   warpShader = gl.CreateShader({
     vertex = [[
-      uniform float radius;
+      varying vec2 uv;
+      varying vec2 shift;
+      varying float strength;
 
-      varying vec2  center;
-      varying float life;
-      varying vec2  texCoord;
+      void main() {
+        uv = gl_Vertex.xy;
+        // Reach the damage boundary while still visible, then fade in place.
+        float age = clamp(gl_MultiTexCoord1.y, 0.0, 1.0);
+        float remaining = max(0.0, 1.0 - age * 1.5);
+        float radius = gl_MultiTexCoord1.x * (1.0 - remaining * remaining);
+        strength = 1.0 - age * age * age;
+        // Match the horizontal AoE circle even when the camera is tilted.
+        vec4 center = gl_ModelViewProjectionMatrix * gl_MultiTexCoord0;
+        vec4 delta = gl_ModelViewProjectionMatrix * vec4(uv.x * radius, 0.0, uv.y * radius, 0.0);
+        float invDepth = 1.0 / max(center.w, 1.0);
+        shift = (delta.xy - center.xy * (delta.w * invDepth)) * (0.5 * min(invDepth, 0.25 / max(radius, 1.0)));
 
-      void main()
-      {
-         center   = gl_MultiTexCoord1.xy;
-         life     = gl_MultiTexCoord1.w;
-         texCoord = gl_Vertex.st;
-
-         gl_Position     = gl_ModelViewMatrix * gl_MultiTexCoord0;
-         gl_Position.xy += gl_Vertex.xy * gl_MultiTexCoord1.z;
-         gl_Position     = gl_ProjectionMatrix * gl_Position;
+        // Bias depth towards the camera without moving the projected edge.
+        gl_Position = center + delta;
+        gl_Position.z += gl_ProjectionMatrix[3][2] * min(0.1 * radius * invDepth, 0.5);
       }
     ]],
     fragment = [[
-      uniform vec2  screenInverse;
+      varying vec2 uv;
+      varying vec2 shift;
+      varying float strength;
 
-      varying vec2  center;
-      varying float life;
-      varying vec2  texCoord;
+      void main() {
+        float dist = length(uv);
+        if (dist >= 1.0 || dist <= 0.36) discard;
 
-      float p1 = gl_ProjectionMatrix[2][2];
-      float p2 = gl_ProjectionMatrix[2][3];
-
-      float ConvertZtoEye(float z)
-      {
-          return p2/(z*2.0-1.0+p1);
-      }
-
-      float ConvertEyeToZ(float d)
-      {
-          return 0.5-0.5*p1+(1.0/(2.0*d))*p2;
-      }
-
-      void main(void)
-      {
-          float dist = (length(texCoord)-0.6)*2.5;
-          if (dist>1.0) {
-            discard;
-          }else{
-            float eyeDepth = ConvertZtoEye(gl_FragCoord.z);
-            eyeDepth -= cos(asin(dist))*30.0;
-            gl_FragDepth = ConvertEyeToZ(eyeDepth);
-
-            vec2 d = gl_FragCoord.xy - center;
-            float distortion = exp( -0.5*( pow(-dist*8.0+4.0,2.0) ) )*0.15;
-            vec2 noiseVec    = (d/dist)*screenInverse*distortion*life;
-            gl_FragColor.xyw = vec3(noiseVec,gl_FragCoord.z);
-
-            //float distortion = pow(dist, 1.0/4.0)-dist;
-            //float distortion = smoothstep(1.0,0.0,dist)*0.25;
-            //float distortion = tanh(dist*3.0)-dist;
-            //float distortion = smoothstep(0.0,1.0,dist)-dist;
-          }
+        // Refraction only: push the image out at the pressure front,
+        // then pull it back slightly in the rarefaction behind it.
+        float rebound = smoothstep(0.36, 0.62, dist);
+        float front = smoothstep(0.56, 0.93, dist);
+        float pressure = (0.075 * rebound - 0.315 * front) * (1.0 - smoothstep(0.93, 1.0, dist));
+        gl_FragColor = vec4(shift * (pressure * strength), 0.0, 1.0);
       }
     ]],
-    uniform = {
-      screenInverse = {1/1280,1/1024},
-      life = 1,
-    }
   })
 
   if (warpShader == nil) then
     print(PRIO_MAJOR,"LUPS->ShockWave: critical shader error: "..gl.GetShaderLog())
     return false
   end
-
-  screenLoc = gl.GetUniformLocation(warpShader, 'screenInverse')
 
   dlist = gl.CreateList(gl.BeginEnd,GL.QUADS,function()
     gl.Vertex(-1,1)
@@ -160,50 +122,20 @@ function ShockWave.Initialize()
 end
 
 function ShockWave.Finalize()
-  if (gl.DeleteShader) then
-    gl.DeleteShader(warpShader)
-  end
-  gl.DeleteList(dlist)
+  if warpShader then gl.DeleteShader(warpShader) end
+  if dlist then gl.DeleteList(dlist) end
 end
 
-function ShockWave.ViewResize()
-  gl.UseShader(warpShader)
-    gl.Uniform(screenLoc,1/vsx,1/vsy)
-  gl.UseShader(0)
-end
-
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
-
-function ShockWave:Update()
-  self.life2  = self.life2 - self.life_inc
-  self.radius = self.radius + self.growth
-end
-
--- used if repeatEffect=true;
 function ShockWave:ReInitialize()
-  self.life2  = 1
-  self.radius = 0
   self.startGameFrame = thisGameFrame
   self.dieGameFrame = self.startGameFrame + self.life
 end
 
-function ShockWave:CreateParticle()
-  self.startGameFrame = thisGameFrame
-  self.dieGameFrame   = self.startGameFrame + self.life
-
-  self.life2 = 1
-  self.life_inc = 1/(self.dieGameFrame - self.startGameFrame)
-  self.radius = 0
-end
-
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
-
 function ShockWave.Create(Options)
+  if not Options.radius or Options.radius <= 0 then return end
   local newObject = MergeTable(Options, ShockWave.Default)
   setmetatable(newObject,ShockWave)  -- make handle lookup
-  newObject:CreateParticle()
+  newObject:ReInitialize()
   return newObject
 end
 
