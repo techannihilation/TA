@@ -1,20 +1,13 @@
 function widget:GetInfo()
 	return {
 		name = "Give Unit Completion",
-		desc = "Suggest unit names in /give and accept with Right",
+		desc = "Select /give units with Up/Down and accept with Right",
 		layer = 0,
 		enabled = true,
 	}
 end
 
-local keys = {}
-for _, name in ipairs({"left", "home", "up", "down", "tab", "delete", "backspace", "right"}) do
-	keys[name] = Spring.GetKeyCode(name)
-end
-local down = Spring.GetKeyState
-local line, rightHeld, backTime
-local panel
-local blink = 0
+local line, panel, context, document, keys, shown
 local cache = {}
 
 local function candidates(prefix)
@@ -35,6 +28,21 @@ local function candidates(prefix)
 	return names
 end
 
+local function layout(p)
+	local font = p.font
+	local codeWidth, labelWidth = 0, 0
+	for i = 1, p.count do
+		local code = p.names[p.first + i - 1]
+		local label = UnitDefNames[code].humanName or ""
+		p.labels[i] = label
+		codeWidth = math.max(codeWidth, gl.GetTextWidth(code) * font)
+		labelWidth = math.max(labelWidth, gl.GetTextWidth(label) * font)
+	end
+	p.width = math.max(200, codeWidth + labelWidth + 44)
+	p.column = codeWidth + 30
+	p.left = math.max(0, math.min(p.x, p.screenWidth - p.width))
+end
+
 local function refresh()
 	panel = nil
 	local prefix = line:match("^/give%s+([%w_]+)$") or line:match("^/give%s+%d+%s+([%w_]+)$")
@@ -53,32 +61,76 @@ local function refresh()
 	local top = y - 6
 	local count = math.min(#names, 11, math.max(0, math.floor((top - 12) / step)))
 	if count < #names then count = math.max(0, count - 1) end
-	local labels, codeWidth, labelWidth = {}, 0, 0
-	for i = 1, count do
-		local code = names[i]
-		labels[i] = UnitDefNames[code].humanName or ""
-		codeWidth = math.max(codeWidth, gl.GetTextWidth(code) * font)
-		labelWidth = math.max(labelWidth, gl.GetTextWidth(labels[i]) * font)
-	end
-	local width = math.max(200, codeWidth + labelWidth + 44)
-	local suffix = names[1] ~= prefix and names[1]:sub(#prefix + 1)
-	local start = x + gl.GetTextWidth("Say: " .. line) * size
-	local caret = suffix and start + gl.GetTextWidth(suffix) * size + 1
-	blink = 0
+	if count == 0 then return end
 	panel = {
-		names = names, labels = labels, count = count,
-		left = math.max(0, math.min(x, w - width)), top = top, width = width,
-		font = font, step = step, column = codeWidth + 30,
+		names = names, labels = {}, count = count, first = 1, selected = 1,
+		x = x, screenWidth = w, top = top, font = font, step = step,
 		more = count < #names and ("+ " .. (#names - count) .. " more"),
-		suffix = suffix, caret = caret, start = start, x = x, y = y, size = size,
+		prefixLength = #prefix,
 	}
+	layout(panel)
 end
 
--- Recoil keeps the chat buffer private. Mirror only a typed slash command
--- and leave all input and command execution to the native chat editor.
+local function move(p, step)
+	p.selected = (p.selected - 1 + step) % #p.names + 1
+	local first = math.max(p.selected - p.count + 1, math.min(p.first, p.selected))
+	if first ~= p.first then
+		p.first = first
+		layout(p)
+	end
+end
+
+-- Native chat consumes key presses before LuaUI. A non-interactive RmlUi
+-- document receives each key repeat before chat, including held Backspace.
+local function onKey(event)
+	if not line or not Spring.IsUserWriting() or not Spring.IsCheatingEnabled() then return end
+	local key = event.parameters.key_identifier
+	local alt, ctrl = Spring.GetModKeyState()
+	if key == keys.RETURN or key == keys.NUMPADENTER or key == keys.ESCAPE then
+		line, panel = nil, nil
+	elseif alt or ctrl or key == keys.LEFT or key == keys.HOME or key == keys.TAB then
+		line, panel = false, nil
+	elseif key == keys.BACK then
+		line = line:sub(1, -2)
+		refresh()
+	elseif key == keys.UP or key == keys.DOWN then
+		if not panel then
+			line = false
+			return
+		end
+		event:StopPropagation()
+		move(panel, key == keys.UP and -1 or 1)
+	elseif key == keys.RIGHT and panel then
+		event:StopPropagation()
+		local suffix = panel.names[panel.selected]:sub(panel.prefixLength + 1)
+		if suffix ~= "" then Spring.SendCommands("pastetext " .. suffix) end
+		line, panel = line .. suffix, nil
+	end
+end
+
+local function openInput()
+	if not document then
+		if not RmlUi or not RmlUi.key_identifier then return false end
+		keys = type(RmlUi.key_identifier) == "function" and RmlUi.key_identifier() or RmlUi.key_identifier
+		context = RmlUi.CreateContext("ta_give_input")
+		document = context and context:LoadDocument("LuaUI/Widgets/Include/GiveInput.rml", widget)
+		if not document then return false end
+		document:AddEventListener("keydown", onKey)
+	end
+	document:Show()
+	shown = true
+	return true
+end
+
+function widget:Shutdown()
+	if context then RmlUi.RemoveContext(context) end
+end
+
 function widget:TextInput(text)
 	if not Spring.IsUserWriting() or not Spring.IsCheatingEnabled() then return false end
-	if line == nil then line = text:sub(1, 1) == "/" and "" or false end
+	if line == nil then
+		line = text:sub(1, 1) == "/" and openInput() and "" or false
+	end
 	if line then
 		line = line .. text
 		if line:sub(1, 5) ~= ("/give"):sub(1, #line) then
@@ -90,76 +142,37 @@ function widget:TextInput(text)
 	return false
 end
 
-function widget:Update(dt)
-	if line == nil then return end
-	if not Spring.IsUserWriting() or not Spring.IsCheatingEnabled() then
-		line, panel, rightHeld, backTime = nil, nil, nil, nil
-		return
+function widget:Update()
+	if line ~= nil and (not Spring.IsUserWriting() or not Spring.IsCheatingEnabled()) then
+		line, panel = nil, nil
 	end
-	if not line then return end
-	if panel then blink = (blink + dt) % 1 end
-	-- The native editor consumes key presses before LuaUI. Stop suggesting
-	-- when navigation, history or paste could invalidate the mirrored text.
-	local alt, ctrl = Spring.GetModKeyState()
-	if alt or ctrl or down(keys.left) or down(keys.home) or down(keys.up)
-			or down(keys.down) or down(keys.tab) or down(keys.delete) then
-		line, panel = false, nil
-		return
+	if shown and not line then
+		document:Hide()
+		shown = false
 	end
-	local back, right = down(keys.backspace), down(keys.right)
-	if back and not backTime then
-		line = line:sub(1, -2)
-		refresh()
-	elseif right and not rightHeld and panel and panel.suffix then
-		local suffix = panel.suffix
-		Spring.SendCommands("pastetext " .. suffix)
-		line, panel = line .. suffix, nil
-	end
-	rightHeld = right
-	backTime = back and ((backTime or 0) + dt) or nil
-	-- OS key repeat is not exposed while the native editor owns the keyboard.
-	if backTime and backTime > 0.25 then line, panel = false, nil end
 end
 
 function widget:DrawScreen()
 	local p = panel
 	if not p then return end
-	if p.suffix then
-		gl.Color(0.02, 0.04, 0.05, 1)
-		gl.Rect(p.x - 6, p.top, p.caret + 10, p.y + p.size * 1.4)
+	local x, top, right = p.left, p.top, p.left + p.width
+	local bottom = top - (p.count + (p.more and 1 or 0)) * p.step - 8
+	gl.Color(0.02, 0.04, 0.05, 0.91)
+	gl.Rect(x, bottom, right, top)
+	gl.Color(0.23, 0.33, 0.17, 0.85)
+	local rowTop = top - 4 - (p.selected - p.first) * p.step
+	gl.Rect(x, rowTop - p.step, right, rowTop)
+	gl.Color(0.75, 0.96, 0.42, 1)
+	gl.Rect(x, rowTop - p.step, x + 3, rowTop)
+	local y = top - 4 - p.step / 2
+	for i = 1, p.count do
+		local index = p.first + i - 1
+		if index == p.selected then gl.Color(0.83, 1, 0.56, 1) else gl.Color(1, 1, 1, 1) end
+		gl.Text(p.names[index], x + 10, y, p.font, "vo")
+		gl.Color(0.75, 0.8, 0.82, 1)
+		gl.Text(p.labels[i], x + p.column, y, p.font, "vo")
+		y = y - p.step
 	end
-	if p.count > 0 then
-		local x, top, right = p.left, p.top, p.left + p.width
-		local bottom = top - (p.count + (p.more and 1 or 0)) * p.step - 8
-		gl.Color(0.02, 0.04, 0.05, 0.91)
-		gl.Rect(x, bottom, right, top)
-		gl.Color(0.23, 0.33, 0.17, 0.85)
-		gl.Rect(x, top - 4 - p.step, right, top - 4)
-		gl.Color(0.75, 0.96, 0.42, 1)
-		gl.Rect(x, top - 4 - p.step, x + 3, top - 4)
-		local y = top - 4 - p.step / 2
-		for i = 1, p.count do
-			if i == 1 then gl.Color(0.83, 1, 0.56, 1) else gl.Color(1, 1, 1, 1) end
-			gl.Text(p.names[i], x + 10, y, p.font, "vo")
-			gl.Color(0.75, 0.8, 0.82, 1)
-			gl.Text(p.labels[i], x + p.column, y, p.font, "vo")
-			y = y - p.step
-		end
-		if p.more then gl.Text(p.more, x + 10, y, p.font - 2, "vo") end
-	end
-	gl.Color(1, 1, 1, 1)
-end
-
--- Recoil draws its caret after DrawScreen. Cover it only during completion,
--- leaving the real insertion point at the end of the typed prefix.
-function widget:DrawScreenPost()
-	local p = panel
-	if not p or not p.suffix then return end
-	gl.Color(0.02, 0.04, 0.05, 1)
-	gl.Rect(math.floor(p.start), p.top, p.caret + 10, p.y + p.size * 1.4)
-	gl.Color(0.65, 0.65, 0.65, 1)
-	gl.Text(p.suffix, p.start, p.y, p.size, "do")
-	gl.Color(1, 1, 1, 0.65 + 0.35 * math.cos(blink * 2 * math.pi))
-	gl.Rect(p.caret, p.y, p.caret + 2, p.y + p.size)
+	if p.more then gl.Text(p.more, x + 10, y, p.font - 2, "vo") end
 	gl.Color(1, 1, 1, 1)
 end
