@@ -8,7 +8,7 @@ return {
 		buildinggrounddecaldecayspeed = 30,
 		buildinggrounddecalsizex = 9,
 		buildinggrounddecalsizey = 8,
-		buildinggrounddecaltype = "rumad_hp_aoplane.dds",
+		buildinggrounddecaltype = "rumad_lab_aoplane.dds",
 		buildpic = "rumad_hp.dds",
 		buildtime = 7500,
 		canmove = true,

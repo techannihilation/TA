@@ -96,10 +96,10 @@ return {
 				[6] = "count1",
 			},
 			ok = {
-				[1] = "kbrumadmov",
+				[1] = "kbcormov",
 			},
 			select = {
-				[1] = "kbrumadsel",
+				[1] = "kbcorsel",
 			},
 		},
 		weapondefs = {

@@ -7,10 +7,6 @@ return {
 		buildcostenergy = 1470,
 		buildcostmetal = 160,
 		builder = false,
-		buildinggrounddecaldecayspeed = 30,
-		buildinggrounddecalsizex = 4,
-		buildinggrounddecalsizey = 4,
-		buildinggrounddecaltype = "rumad_frad_aoplane.dds",
 		buildpic = "rumad_frad.dds",
 		buildtime = 2750,
 		canattack = false,
@@ -48,7 +44,6 @@ return {
 		turninplacespeedlimit = 0,
 		turnrate = 0,
 		unitname = "rumad_frad",
-		usebuildinggrounddecal = true,
 		yardmap = "oooo",
 		waterline = 0,
 		customparams = {

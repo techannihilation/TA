@@ -37,6 +37,7 @@ return {
 		noautofire = false,
 		objectname = "talon/talon_silver1.s3o",
 		radaremitheight = 100,
+		script = "talon_mcv1.cob",
 		selfdestructas = "EXO_BLAST",
 		selfdestructcountdown = 5,
 		sightdistance = 750,
