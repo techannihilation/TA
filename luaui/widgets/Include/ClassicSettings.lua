@@ -18,24 +18,25 @@ local cameras = {
 
 -- Snow is gated by the widget. Leave its per-map weather overrides intact.
 -- High uses the original light multipliers. Balanced covers fewer pixels.
+-- Only Lowest disables shadows. Higher presets leave the player's choice intact.
 local profiles = {
     {"Lowest", {shadows=0, lighteffects=false, grounddetail=90, grassdetail=0,
         decals=false, featuredrawdist=8000, water=0, darkenmap=0,
         darkenmap_darkenfeatures=false, snow=false, snowamount=1, snowauto=true,
         particles=0, lupseffectlevel=1, lupsdynamic=false, lups=false,
         lupsnanoeffect=1, nanobeamamount=1, construction=false}},
-    {"Fast", {shadows=0, lighteffects=false, grounddetail=90, grassdetail=0,
+    {"Fast", {lighteffects=false, grounddetail=90, grassdetail=0,
         decals=false, featuredrawdist=8000, water=1, darkenmap=0,
         darkenmap_darkenfeatures=false, snow=false,
         particles=5000, lupseffectlevel=2, lupsdynamic=true, lups=false,
         lupsnanoeffect=1, nanobeamamount=2, construction=false}},
-    {"Balanced", {shadows=2048, lighteffects=true, light=1.2, radius=1, laser=1.3, laserradius=0.8,
+    {"Balanced", {lighteffects=true, light=1.2, radius=1, laser=1.3, laserradius=0.8,
         grounddetail=140, grassdetail=0, decals=true, featuredrawdist=12000,
         water=3, darkenmap=0, darkenmap_darkenfeatures=false,
         snow=true, snowamount=0.6, snowauto=true,
         particles=15000, lupseffectlevel=3, lupsdynamic=true, lups=true,
         lupsnanoeffect=1, nanobeamamount=3, construction=true, highlight=0.4, shader=true, teamcolor=false}},
-    {"High", {shadows=4096, lighteffects=true, light=1.3, radius=1.3, laser=1.4, laserradius=0.9,
+    {"High", {lighteffects=true, light=1.3, radius=1.3, laser=1.4, laserradius=0.9,
         grounddetail=180, grassdetail=5, decals=true, featuredrawdist=16000,
         water=4, darkenmap=0, darkenmap_darkenfeatures=false,
         snow=true, snowamount=1, snowauto=true,
@@ -171,12 +172,15 @@ local function collect(handler, wg, custom, pending)
     -- Keep rendering effects in saved graphics presets regardless of their tab.
     -- Display mode, V-sync and MSAA stay independent of quality settings.
     local firstQualitySetting = #ordered + 1
-    local shadowMode = get("Shadows", 2)
-    if not active("Shadow Quality Manager") then
+    do
+        local shadowMode = get("Shadows", 2)
         local size = get("ShadowMapSize", 2048)
         local current = shadowMode <= 0 and 0 or (shadowMode == 2 and -size or size)
         local choices = {{0,"Off"}, {-2048,"Fast (units only)"}, {1024,"Low"}, {2048,"Medium"}, {4096,"High"}, {6144,"Ultra"}}
-        if not indexOf(choices, current) then
+        if active("Shadow Quality Manager") then
+            -- The manager controls resolution, but Lowest must still be able to switch shadows off.
+            choices = {{0,"Off"}, {current ~= 0 and current or size,"Automatic"}}
+        elseif not indexOf(choices, current) then
             choices[#choices + 1] = {current, (current < 0 and "Units only " or "Full ") .. size}
         end
         selectOne("shadows", shadowMode < 0 and "Shadows (restart)" or "Shadows", current, choices,
