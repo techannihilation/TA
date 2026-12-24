@@ -78,6 +78,34 @@ else
   local particleCnt  = 1
   local particleList = {}
 
+  -- Thin only the unsynced heat haze. Keep the actual flame, damage and
+  -- synced message cadence independent of each player's camera.
+  local viewFrame, cx, cy, cz, focalLength
+  local shotIndex = {}
+  local function detail(unitID, x, y, z)
+    local frame = Spring.GetGameFrame()
+    if frame ~= viewFrame then
+      viewFrame = frame
+      cx, cy, cz = Spring.GetCameraPosition()
+      local _, height = Spring.GetViewGeometry()
+      focalLength = height * 0.5 / math.tan(math.rad(Spring.GetCameraFOV()) * 0.5)
+    end
+    -- Approximate screen footprint of a 100-elmo plume. Stagger sparse
+    -- samples across the army even when weapons fire on the same tick.
+    local dx, dy, dz = x-cx, y-cy, z-cz
+    local pixels = 100 * focalLength / math.max(1, math.sqrt(dx*dx+dy*dy+dz*dz))
+    if pixels >= 64 then return 3, 1 end
+    if pixels >= 32 then return 2, 1.2 end
+    local stride = pixels >= 20 and 1 or (pixels >= 14 and 2 or 4)
+    local index = (shotIndex[unitID] or unitID) + 1
+    shotIndex[unitID] = index
+    if index % stride == 0 then return 1, 1.6 end
+  end
+
+  function gadget:UnitDestroyed(unitID)
+    shotIndex[unitID] = nil
+  end
+
   local function FlameShot(_, unitID, unitDefID, weapon)
     local lups = GG.Lups
     if not lups or lups.GetQuality() < 2 or Spring.IsUnitIcon(unitID) then return end
@@ -94,17 +122,21 @@ else
 
 	local altFlameTexture = wd.customParams.altflametex	-- FIXME: more elegant solution when this is actually implemented (as in, one that doesn't rely on different unitdef)
 
-    if lups.DistortionsEnabled() then
+    local count, gain
+    if lups.DistortionsEnabled() and Spring.IsSphereInView(posx,posy,posz,wd.range + 150) then
+      count, gain = detail(unitID, posx,posy,posz)
+    end
+    if count then
       particleList[particleCnt] = {
         class        = 'JitterParticles2',
         colormap     = { {1,1,1,1},{1,1,1,1} },
-        count        = 3,
+        count        = count,
         life         = weaponRange / 5,
         delaySpread  = 25,
         force        = {0,1.5,0},
         --forceExp     = 0.2,
 
-        partpos      = partpos,
+        sourceVelocity = {speedx,speedy,speedz},
         pos          = {posx,posy,posz},
         priority     = 2,
 
@@ -119,8 +151,8 @@ else
         sizeGrowth   = 5.0,
 
         scale        = 1.5,
-        strength     = 1.0,
-        heat         = 2,
+        strength     = gain,
+        heat         = 2 * gain,
       }
       particleCnt = particleCnt + 1
     end

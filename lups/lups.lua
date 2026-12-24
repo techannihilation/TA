@@ -300,6 +300,11 @@ local function GetQuality()
   return quality
 end
 
+-- Only called inside the active distortion pass.
+function LupsDistortionSize()
+  return DistortionClass.width, DistortionClass.height
+end
+
 function LupsDistortionsEnabled()
   return quality == HIGH and canDistortions
 end

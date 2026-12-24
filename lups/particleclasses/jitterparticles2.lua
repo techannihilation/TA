@@ -2,11 +2,12 @@
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-local JitterParticles2 = {}
+-- Additive distortion vectors can be swap-removed without sorting.
+local JitterParticles2 = {unordered = true}
 JitterParticles2.__index = JitterParticles2
 
 local billShader
-local colormapUniform = {}
+local releaseBatch
 
 local lastTexture = ""
 
@@ -31,7 +32,6 @@ function JitterParticles2.GetInfo()
 end
 
 JitterParticles2.Default = {
-  emitVector     = {0,1,0},
   pos            = {0,0,0}, --// start pos
   partpos        = "0,0,0", --// particle relative start pos (can contain lua code!)
   layer          = 0,
@@ -84,13 +84,10 @@ local rand  = math.random
 local twopi = 2 * math.pi
 local cos   = math.cos
 local sin   = math.sin
-local min   = math.min
 local floor = math.floor
 local degreeToPI = math.pi/180
 
 local spGetUnitViewPosition = Spring.GetUnitViewPosition
-local spGetPositionLosState = Spring.GetPositionLosState
-local spGetUnitLosState     = Spring.GetUnitLosState
 local spIsSphereInView      = Spring.IsSphereInView
 local spGetUnitRadius       = Spring.GetUnitRadius
 local spGetProjectilePosition = Spring.GetProjectilePosition
@@ -100,22 +97,11 @@ local IsPosInAirLos = Spring.IsPosInAirLos
 local IsPosInRadar  = Spring.IsPosInRadar
 
 local glTexture     = gl.Texture 
-local glBlending    = gl.Blending
-local glUniform     = gl.Uniform
-local glUniformInt  = gl.UniformInt
-local glPushMatrix  = gl.PushMatrix
-local glPopMatrix   = gl.PopMatrix
-local glTranslate   = gl.Translate
 local glCreateList  = gl.CreateList
 local glCallList    = gl.CallList
-local glRotate      = gl.Rotate
-local glColor       = gl.Color
 local glUseShader   = gl.UseShader
 
 local GL_QUADS               = GL.QUADS
-local GL_ONE                 = GL.ONE
-local GL_SRC_ALPHA           = GL.SRC_ALPHA
-local GL_ONE_MINUS_SRC_ALPHA = GL.ONE_MINUS_SRC_ALPHA
 
 local glBeginEnd     = gl.BeginEnd
 local glMultiTexCoord= gl.MultiTexCoord
@@ -132,7 +118,7 @@ local nullVector = {0,0,0}
 -----------------------------------------------------------------------------------------------------------------
 
 function JitterParticles2:CreateParticleAttributes(up, right, forward, partpos,n)
-  local life, delay, pos, speed, sizeStart,sizeEnd, rotStart,rotEnd;
+  local life, delay, pos, speed, sizeStart,sizeEnd
 
   local az = rand()*twopi;
   local ay = (self.emitRot + rand() * self.emitRotSpread) * degreeToPI;
@@ -151,7 +137,10 @@ function JitterParticles2:CreateParticleAttributes(up, right, forward, partpos,n
   sizeStart = self.size + rand() * self.sizeSpread
   sizeEnd   = sizeStart + self.sizeGrowth * life
 
-  if (partpos) then
+  if self.sourceVelocity then
+    local v = self.sourceVelocity
+    pos = {v[1]*delay, v[2]*delay, v[3]*delay}
+  elseif (partpos) then
     local part = { speed=speed, velocity=Vlength(speed), life=life, delay=delay, i=n }
     pos = { ProcessParamCode(partpos, part) }
   else
@@ -186,54 +175,34 @@ function JitterParticles2:DrawDistortion()
     lastTexture=self.texture
   end
 
-  glMultiTexCoord(5, self.frame/200, time*self.animSpeed)
+  glMultiTexCoord(5, self.frame, time)
   glCallList(self.dlist)
 end
 
 
-local function DrawParticleForDList(life,delay, x,y,z, dx,dy,dz, sizeStart,sizeEnd)
-  local animDirX = floor((rand() - 0.5) * 2)
-  local animDirY = floor((rand() - 0.5) * 2)
-
-  glMultiTexCoord(0, x,y,z, life/200)
-  glMultiTexCoord(1, dx,dy,dz, delay/200)
-  glMultiTexCoord(2, sizeStart, sizeEnd, animDirX,animDirY )
-
-  glVertex(0,0)
-  glVertex(1,0)
-  glVertex(1,1)
-  glVertex(0,1)
-end
-
------------------------------------------------------------------------------------------------------------------
------------------------------------------------------------------------------------------------------------------
-
-function JitterParticles2:Initialize()
-  billShader = gl.CreateShader({
-    vertex = [[
-      // global attributes
-      #define frame         gl_MultiTexCoord5.x
-      #define time          gl_MultiTexCoord5.y
-      #define forceExp      gl_MultiTexCoord4.w
-      #define force        (gl_MultiTexCoord4.xyz)
-      #define distStrength  gl_MultiTexCoord6.x
-      #define distScale     gl_MultiTexCoord6.y
-      #define distHeat      gl_MultiTexCoord6.z
-      #define animDir      (gl_MultiTexCoord2.zw) 
-
-      // particle attributes
-      #define posV        (gl_MultiTexCoord0.xyz)
-      #define dirV        (gl_MultiTexCoord1.xyz)
-      #define maxLife      gl_MultiTexCoord0.w
-      #define delay        gl_MultiTexCoord1.w
-
-      #define sizeStart       gl_MultiTexCoord2.x
-      #define sizeEnd         gl_MultiTexCoord2.y
-      // equation is: 1-(1-life)^exp
-      #define attributesExp  (gl_MultiTexCoord3.xy) 
-
-      const float halfpi = 0.159;
-
+local vertex = [[
+      #ifdef INSTANCED
+        layout(location=0) in vec2 corner;
+        layout(location=1) in vec4 birth;
+        layout(location=2) in vec4 drift;
+        layout(location=3) in vec4 shape;
+        layout(location=4) in vec4 impulse;
+        layout(location=5) in vec4 params;
+        layout(location=6) in float brightness;
+        uniform float tick;
+        #define elapsed (tick - drift.w)
+        #define seconds (tick * 0.01)
+      #else
+        #define corner gl_Vertex.xy
+        #define birth gl_MultiTexCoord0
+        #define drift gl_MultiTexCoord1
+        #define shape gl_MultiTexCoord2
+        #define impulse gl_MultiTexCoord4
+        #define params gl_MultiTexCoord3
+        #define brightness gl_MultiTexCoord6.x
+        #define elapsed (gl_MultiTexCoord5.x - drift.w)
+        #define seconds gl_MultiTexCoord5.y
+      #endif
 
       varying float strength;
       varying float heat;
@@ -241,39 +210,37 @@ function JitterParticles2:Initialize()
 
       void main()
       {
-         float lframe = frame - delay;
-         float life   = lframe / maxLife; // 0.0 .. 1.0 range!
+         float life = elapsed / birth.w; // 0.0 .. 1.0 range!
 
          if (life<=0.0 || life>1.0) {
            // move dead particles offscreen, this way we don't dump the fragment shader with it
            gl_Position = vec4(-2000.0,-2000.0,-2000.0,-2000.0);
          }else{
            // calc particle attributes
-           vec2 attrib = vec2(1.0) - pow(vec2(1.0 - life), abs(attributesExp));
-         //if (attributesExp.x<0.0) attrib.x = 1.0 - attrib.x; // speed (no need for backward movement)
-           if (attributesExp.y<0.0) attrib.y = 1.0 - attrib.y; // size
-           attrib.y   = sizeStart + attrib.y * sizeEnd; 
+           vec2 attrib = vec2(1.0) - pow(vec2(1.0 - life), abs(params.xy));
+           if (params.y<0.0) attrib.y = 1.0 - attrib.y; // size
+           attrib.y   = shape.x + attrib.y * shape.y;
 
            // calc vertex position
-           vec3 forceV     = (1.0 - pow(1.0 - life, abs(forceExp))) * force;
-           vec4 pos4       = vec4(posV + attrib.x * dirV + forceV, 1.0);
+           vec3 forceV     = (1.0 - pow(1.0 - life, abs(impulse.w))) * impulse.xyz;
+           vec4 pos4       = vec4(birth.xyz + attrib.x * drift.xyz + forceV, 1.0);
            gl_Position     = gl_ModelViewMatrix * pos4;
 
            // offset vertex from center of the polygon
-           gl_Position.xy += (gl_Vertex.xy - 0.5) * attrib.y;
+           gl_Position.xy += (corner - 0.5) * attrib.y;
 
            // final position
            gl_Position     = gl_ProjectionMatrix * gl_Position;
 
            // calc some stuff used by the fragment shader
-           texCoords.st  = (gl_Vertex.st + animDir * time) * distScale;
-           strength      = (1.0 - life) * distStrength;
-           heat          = distHeat;
-           texCoords.pq  = (gl_Vertex.xy - 0.5) * 2.0;
+           texCoords.st  = (corner + shape.zw * seconds) * params.w;
+           strength      = (1.0 - life) * params.z;
+           heat          = brightness * 0.01 / max(abs(params.z), 1e-8);
+           texCoords.pq  = (corner - 0.5) * 2.0;
          }
        }
-    ]],
-    fragment = [[
+    ]]
+local fragment = [[
       uniform sampler2D noiseMap;
 
       varying float strength;
@@ -286,23 +253,27 @@ function JitterParticles2:Initialize()
          vec4 noise = texture2D(noiseMap, texCoords.st);
          noiseVec = (noise.xy - 0.50) * strength;
 
-         noiseVec *= smoothstep(1.0, 0.0, dot(texCoords.pq,texCoords.pq) ); // smooth dot (FIXME: use a mask texture instead?)
+         noiseVec *= (1.0 - smoothstep(0.0, 1.0, dot(texCoords.pq,texCoords.pq))); // smooth dot (FIXME: use a mask texture instead?)
 
          gl_FragColor = vec4(noiseVec,length(noiseVec)*heat,gl_FragCoord.z);
       }
-    ]],
-    uniformInt = {
-      noiseMap = 0,
-    },
-  })
+    ]]
+
+function JitterParticles2:Initialize()
+  billShader = gl.CreateShader({vertex=vertex, fragment=fragment, uniformInt={noiseMap=0}})
 
   if (billShader==nil) then
     print(PRIO_MAJOR,"LUPS->JitterParticles2: Critical Shader Error: " ..gl.GetShaderLog())
     return false
   end
+  if gl.GetVBO and gl.GetVAO then
+    local build = VFS.Include("lups/headers/jitterbatch.lua")
+    JitterParticles2.DrawBatch, releaseBatch = build(JitterParticles2, vertex, fragment)
+  end
 end
 
 function JitterParticles2:Finalize()
+  if releaseBatch then releaseBatch() end
   gl.DeleteShader(billShader)
 end
 
@@ -315,6 +286,10 @@ end
 
 -- used if repeatEffect=true;
 function JitterParticles2:ReInitialize()
+  if self.uploaded then
+    self.uploaded.reset = true
+    JitterParticles2.batchDirty = true
+  end
   self.frame = 0
   self.dieGameFrame = self.dieGameFrame + self.life + self.lifeSpread + self.delaySpread
 end
@@ -335,40 +310,47 @@ local function InitializeParticles(self)
   local ev         = self.emitVector
   local emitMatrix = CreateEmitMatrix3x3(ev[1],ev[2],ev[3])
 
-  --// global data
-  glMultiTexCoord(3, self.speedExp, self.sizeExp)
-  glMultiTexCoord(4, self.force[1], self.force[2], self.force[3], self.forceExp)
-  glMultiTexCoord(6, self.strength * 0.01, self.scale, self.heat/self.strength)
-
+  local data, pos = {}, self.pos
   self.maxSpawnRadius = 0
   for i=1,self.count do
-    local life,delay, x,y,z, dx,dy,dz, sizeStart,sizeEnd = self:CreateParticleAttributes(up,right,forward, partposCode, i-1)
+    local life, delay, x,y,z, dx,dy,dz, sizeStart,sizeEnd = self:CreateParticleAttributes(up,right,forward,partposCode,i-1)
     dx,dy,dz = MultMatrix3x3(emitMatrix,dx,dy,dz)
-    DrawParticleForDList(life, delay,
-                         x,y,z,    -- relative start pos
-                         dx,dy,dz, -- speed vector
-                         sizeStart,sizeEnd)
-    local spawnDist = x*x + y*y + z*z
-    if (spawnDist>self.maxSpawnRadius) then self.maxSpawnRadius=spawnDist end
+    local n = (i-1)*12
+    data[n+1], data[n+2], data[n+3], data[n+4] = x+pos[1], y+pos[2], z+pos[3], life
+    data[n+5], data[n+6], data[n+7], data[n+8] = dx, dy, dz, delay
+    data[n+9], data[n+10] = sizeStart, sizeEnd
+    data[n+11] = floor((rand()-0.5)*2) * self.animSpeed
+    data[n+12] = floor((rand()-0.5)*2) * self.animSpeed
+    self.maxSpawnRadius = math.max(self.maxSpawnRadius, x*x + y*y + z*z)
   end
   self.maxSpawnRadius = sqrt(self.maxSpawnRadius)
-
-  glMultiTexCoord(2, 0,0,0,1)
-  glMultiTexCoord(3, 0,0,0,1)
-  glMultiTexCoord(4, 0,0,0,1)
-  glMultiTexCoord(5, 0,0,0,1)
-  glMultiTexCoord(6, 0,0,0,1)
+  self.attributes = data
 end
 
-local function CreateDList(self)
-  glPushMatrix()
-    glTranslate(self.pos[1],self.pos[2],self.pos[3])
-    glBeginEnd(GL_QUADS,InitializeParticles,self)
-  glPopMatrix()
+-- Retain the matrix-based path for piece/projectile attachments and older GPUs.
+local function drawQuads(self)
+  glMultiTexCoord(3, self.speedExp, self.sizeExp, self.strength*0.01, self.scale)
+  glMultiTexCoord(4, self.force[1], self.force[2], self.force[3], self.forceExp)
+  glMultiTexCoord(6, self.heat, 0, 0, 0)
+  local a = self.attributes
+  for i = 1, #a, 12 do
+    glMultiTexCoord(0, a[i], a[i+1], a[i+2], a[i+3])
+    glMultiTexCoord(1, a[i+4], a[i+5], a[i+6], a[i+7])
+    glMultiTexCoord(2, a[i+8], a[i+9], a[i+10], a[i+11])
+    glVertex(0,0)
+    glVertex(1,0)
+    glVertex(1,1)
+    glVertex(0,1)
+  end
+  for i = 2, 6 do glMultiTexCoord(i, 0,0,0,1) end
 end
 
 function JitterParticles2:CreateParticle()
-  self.dlist = glCreateList(CreateDList,self)
+  InitializeParticles(self)
+  if not self.DrawBatch or (not self.worldspace and (self.unit or self.projectile)) then
+    self.dlist = glCreateList(glBeginEnd, GL_QUADS, drawQuads, self)
+    self.attributes = nil
+  end
 
   self.frame = 0
   self.firstGameFrame = thisGameFrame
@@ -382,8 +364,8 @@ function JitterParticles2:CreateParticle()
 end
 
 function JitterParticles2:Destroy()
-  gl.DeleteList(self.dlist)
-  --gl.DeleteTexture(self.texture)
+  if self.dlist then gl.DeleteList(self.dlist) end
+  if self.uploaded and thisGameFrame < self.dieGameFrame then self.uploaded.reset = true end
 end
 
 function JitterParticles2:Visible()
@@ -406,6 +388,7 @@ function JitterParticles2:Visible()
     losState = GetUnitLosState(self.unit)
   elseif (self.projectile and not self.worldspace) then
     local px,py,pz = spGetProjectilePosition(self.projectile)
+    if not px then return false end
     posX,posY,posZ = posX+px,posY+py,posZ+pz
   end
   if (losState==nil) then
@@ -425,11 +408,14 @@ end
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-local MergeTable   = MergeTable
+-- Defaults are read-only. InitializeParticles replaces force with a scaled copy.
+setmetatable(JitterParticles2, {__index = JitterParticles2.Default})
+local CopyTable    = CopyTable
 local setmetatable = setmetatable
 
 function JitterParticles2.Create(Options)
-  local newObject = MergeTable(Options, JitterParticles2.Default)
+  local newObject = {}
+  CopyTable(newObject, Options)
   setmetatable(newObject,JitterParticles2)  --// make handle lookup
   newObject:CreateParticle()
   return newObject
