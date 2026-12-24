@@ -377,6 +377,20 @@ local function convertColor(r, g, b)
 	return schar(255, r * 255, g * 255, b * 255)
 end
 
+local thinFont
+-- Reserve the name's exact width in the normal font without drawing it twice.
+local invisible = schar(0x12, 0, 0, 0, 0, 0, 0, 0, 0)
+local function playerLabel(name, teamID)
+	local r, g, b = sGetTeamColor(teamID)
+	-- Use Recoil's luminance approximation. Below 2:1 against black,
+	-- set both RGBA colours inline and reset the outline after the name.
+	local luminance = 0.2126 * r^2.2 + 0.7152 * g^2.2 + 0.0722 * b^2.2
+	if luminance < 0.05 then
+		return schar(0x12, r * 255, g * 255, b * 255, 255, 255, 255, 255, 255) .. name .. "\b"
+	end
+	return convertColor(r, g, b) .. name
+end
+
 local function processLine(line, g, cfg, newlinecolor)
 	if g.vars.browsinghistory then
 		if g.vars.historyoffset == nil then
@@ -521,9 +535,7 @@ local function processLine(line, g, cfg, newlinecolor)
 		end
 
 		textcolor = convertColor(c[1], c[2], c[3])
-		local r, g, b, a = sGetTeamColor(names[name][3])
-		local namecolor = convertColor(r, g, b)
-		line = namecolor .. name .. misccolor .. ": " .. textcolor .. text
+		line = playerLabel(name, names[name][3]) .. misccolor .. ": " .. textcolor .. text
 		playSound = true
 	elseif linetype == 2 then
 		--spectatormessage
@@ -546,7 +558,7 @@ local function processLine(line, g, cfg, newlinecolor)
 	elseif linetype == 3 then
 		--playerpoint
 		local c = cfg.cspectext
-		local namecolor = convertColor(c[1], c[2], c[3])
+		local label
 		local spectator = true
 
 		if names[name] ~= nil then
@@ -554,10 +566,9 @@ local function processLine(line, g, cfg, newlinecolor)
 		end
 
 		if spectator then
-			name = "(s) " .. name
+			label = convertColor(c[1], c[2], c[3]) .. "(s) " .. name
 		else
-			local r, g, b, a = sGetTeamColor(names[name][3])
-			namecolor = convertColor(r, g, b)
+			label = playerLabel(name, names[name][3])
 		end
 
 		c = cfg.cotherallytext
@@ -571,7 +582,7 @@ local function processLine(line, g, cfg, newlinecolor)
 		textcolor = convertColor(c[1], c[2], c[3])
 		c = cfg.cothertext
 		local misccolor = convertColor(c[1], c[2], c[3])
-		line = namecolor .. name .. misccolor .. " * " .. textcolor .. text
+		line = label .. misccolor .. " * " .. textcolor .. text
 	elseif linetype == 4 then
 		--gamemessage
 		local c = cfg.cgametext
@@ -649,7 +660,7 @@ local function updateconsole(g, cfg)
 	end
 
 	local maxage = cfg.maxage
-	local display = ""
+	local display, thinNames = "", nil
 	local count = 0
 	local i = 0
 	local lastID = 0
@@ -661,16 +672,26 @@ local function updateconsole(g, cfg)
 			local line = history[#history - i - historyoffset]
 
 			if skipagecheck or ((elapsed - line[2]) <= maxage) then
-				if count == 0 then
-					count = count + 1
-					display = line[1]
+				local row = line[1]
+				if usecounters and lastID > 0 and lastID ~= line[3] and row == lastLine then
+					counters[count] = counters[count] + 1
 				else
-					if usecounters and (lastID > 0) and (lastID ~= line[3]) and (line[1] == lastLine) then
-						counters[count] = counters[count] + 1
-					else
-						count = count + 1
-						display = line[1] .. "\n" .. display
+					-- Outline width belongs to the atlas. Batch dark names in a
+					-- second caption with the same line breaks as the chat.
+					local nick
+					local stop = sbyte(row, 1) == 0x12 and sfind(row, "\b", 10, true)
+					if stop and gl.LoadFont then
+						thinFont = thinFont or gl.LoadFont("LuaUI/Fonts/FreeSansBold.otf", 27, 2, 10)
+						if thinFont then
+							nick = ssub(row, 1, stop - 1)
+							row = invisible .. ssub(row, 10)
+						end
 					end
+					if nick or thinNames then
+						thinNames = (nick or "") .. (count > 0 and "\n" or "") .. (thinNames or "")
+					end
+					display = count == 0 and row or row .. "\n" .. display
+					count = count + 1
 				end
 
 				lastLine = line[1]
@@ -715,6 +736,7 @@ local function updateconsole(g, cfg)
 	end
 
 	g.lines.caption = display
+	g.lines.thinNames = thinNames
 	cache.dirty = true
 end
 
@@ -731,6 +753,7 @@ function widget:GameOver()
 end
 
 function widget:Shutdown()
+	if thinFont then gl.DeleteFont(thinFont) end
 	ui.Release(cache)
 	Spring.SendCommands("console 1")
 end
@@ -773,8 +796,14 @@ local function drawConsole()
 	gl.Color(1, 1, 1, 1)
 	if lines.active == false then return end
 	local size, margin = lines.fontsize, lines.margin
+	local left, top = x + margin + 0.375, y - margin - size - 0.375
+	if lines.thinNames then
+		thinFont:Begin(true)
+		thinFont:Print(lines.thinNames, left, top, size, "do")
+		thinFont:End()
+	end
 	ui.BeginText()
-	ui.Print(lines.caption, x + margin + 0.375, y - margin - size - 0.375, size, "d")
+	ui.Print(lines.caption, left, top, size, "d")
 	for i, counter in ipairs(console.counters) do
 		if counter.active ~= false then
 			ui.Print(counter.caption, x - margin, y - margin - i * size, size, "rd")
