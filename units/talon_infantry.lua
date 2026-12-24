@@ -48,7 +48,6 @@ return {
 		turninplacespeedlimit = 1.848,
 		turnrate = 1056,
 		unitname = "talon_Infantry",
-		unitrestricted = 200,
 		upright = true,
 		customparams = {
 			buildpic = "talon_infantry.dds",

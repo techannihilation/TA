@@ -48,7 +48,6 @@ return {
 		turninplacespeedlimit = 1.848,
 		turnrate = 1056,
 		unitname = "gok_negator",
-		unitrestricted = 200,
 		upright = true,
 		customparams = {
 			buildpic = "gok_negator.dds",

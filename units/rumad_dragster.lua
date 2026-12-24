@@ -50,7 +50,6 @@ return {
 		turninplacespeedlimit = 4.0,
 		turnrate = 450,
 		unitname = "rumad_dragster",
-		unitrestricted = 200,
 		customparams = {
 			buildpic = "rumad_dragster.dds",
 			faction = "TALON",

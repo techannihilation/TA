@@ -48,7 +48,6 @@ return {
 		turninplacespeedlimit = 5,
 		turnrate = 750,
 		unitname = "halloween3",
-		unitrestricted = 1,
 		upright = true,
 		customparams = {
 			buildpic = "halloween.dds",

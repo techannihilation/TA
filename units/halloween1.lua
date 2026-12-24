@@ -49,7 +49,6 @@ return {
 		turnrate = 750,
 		unitname = "halloween1",
 		upright = true,
-		unitrestricted = 3,
 		customparams = {
 			buildpic = "halloween.dds",
 			faction = "ALL",

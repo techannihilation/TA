@@ -48,7 +48,6 @@ return {
 		turninplacespeedlimit = 3.0,
 		turnrate = 2000,
 		unitname = "gok_cut",
-		unitrestricted = 200,
 		customparams = {
 			buildpic = "gok_cut.dds",
 			faction = "GOK",

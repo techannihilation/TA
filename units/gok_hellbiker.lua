@@ -55,7 +55,6 @@ return {
 		turninplacespeedlimit = 4.0,
 		turnrate = 275,
 		unitname = "gok_hellbiker",
-		unitrestricted = 200,
 		customparams = {
 			buildpic = "gok_hellbiker.dds",
 			faction = "GOK",

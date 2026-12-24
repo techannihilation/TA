@@ -48,7 +48,6 @@ return {
 		turninplacespeedlimit = 1.8,
 		turnrate = 1056,
 		unitname = "talon_mercenary",
-		unitrestricted = 200,
 		upright = true,
 		customparams = {
 			buildpic = "talon_mercenary.dds",
