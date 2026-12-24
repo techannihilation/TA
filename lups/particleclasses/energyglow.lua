@@ -89,7 +89,7 @@ function EnergyGlow.Initialize()
   if Platform.glSupportClipSpaceControl then fragHeader = fragHeader .. "#define CLIP_CONTROL\n" end
   lightShader = gl.CreateShader({
     vertex = emitter .. "#define ENERGY_GLOW\n" .. VFS.LoadFile(path .. "vert.glsl"),
-    fragment = fragHeader .. VFS.LoadFile(path .. "frag.glsl"),
+    fragment = fragHeader .. "#define ENERGY_GLOW\n" .. VFS.LoadFile(path .. "frag.glsl"),
   })
   if not lightShader then
     Spring.Echo("LUPS: EnergyGlow lighting shader failed", gl.GetShaderLog())
@@ -164,9 +164,9 @@ function EnergyGlow.DrawLayer(groups, layer)
   gl.UseShader(0)
 end
 
-function EnergyGlow.DrawEnergyLights(effects)
+function EnergyGlow.DrawEnergyLights(effects, depthOnly)
   gl.UseShader(lightShader)
-  gl.Uniform(lightParams, Spring.GetGameSeconds(), effects.getGlobalBrightness(), effects.getGlobalRadius())
+  gl.Uniform(lightParams, Spring.GetGameSeconds(), effects.getGlobalBrightness(), effects.getGlobalRadius(), depthOnly and 1 or 0)
   for _, batch in pairs(layers) do
     if batch.count > 0 and not batch.dirty then batch:Draw() end
   end

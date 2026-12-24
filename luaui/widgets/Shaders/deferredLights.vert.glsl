@@ -1,6 +1,6 @@
 // Recoil supplies the camera and viewport through its uniform buffers.
 #ifdef ENERGY_GLOW
-uniform vec3 energyParams; // seconds, brightness, radius multiplier
+uniform vec4 energyParams; // seconds, brightness, radius multiplier, depth-only mode
 #else
 layout(location = 0) in vec4 positionRadius;
 layout(location = 1) in vec4 colorGlow;

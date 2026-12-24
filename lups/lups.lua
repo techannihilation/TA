@@ -517,6 +517,22 @@ end
 
 local anyFXVisible = false
 local anyDistortionsVisible = false
+local view = {}
+local jetRefraction = 1
+
+-- Conservative upper bound on projected size for jets and reactor cores.
+-- Use the highest terrain plus flight clearance to keep nearby effects intact.
+local function projectedScale()
+  if not view.y then return math.huge end
+  local _, _, _, peak = Spring.GetGroundExtremes()
+  local altitude = view.y - math.max(0, peak) - 512
+  if altitude <= 0 then return math.huge end
+  return vsy / (2 * altitude * math.tan(math.rad(view.vf) * 0.5))
+end
+
+function LupsJetRefraction()
+  return jetRefraction
+end
 
 local function IsUnitPositionKnown(unitID)
   if LocalAllyTeamID < 0 then
@@ -561,6 +577,7 @@ local function Draw(extension, layer)
 
   for class, groups in pairs(classes) do
     local begin = class["Begin"..pass]
+    if extension == "Distortion" and class.pi.jet and jetRefraction == 0 then begin = nil end
     if class.DrawLayer and pass == "Draw" then
       class.DrawLayer(groups, layer)
     elseif begin then
@@ -634,6 +651,7 @@ local function DrawParticlesOpaque()
       if partClass.ViewResize then partClass.ViewResize(vsx, vsy) end
     end
     oldVsx, oldVsy = vsx, vsy
+    visibilityDirty = true -- Recompute projected jet size even while paused.
   end
 
   glDepthTest(true)
@@ -850,7 +868,9 @@ local function CreateVisibleFxList()
         if visibleGroup then
           anyFXVisible = true
           if class.DrawEnergyLights then GG.Lups.DrawEnergyLights = class.DrawEnergyLights end
-          if class.pi.distortion then anyDistortionsVisible = true end
+          if class.pi.distortion and (not class.pi.jet or jetRefraction > 0) then
+            anyDistortionsVisible = true
+          end
         end
       end
     end
@@ -974,7 +994,6 @@ end
 
 -- Only the unit effects widget can reuse a visibility pass between simulation
 -- ticks. Rules effects (including projectiles) can change during interpolation.
-local view = {}
 local function sameView()
   local x,y,z = Spring.GetCameraPosition()
   local rx,ry,rz = Spring.GetCameraRotation()
@@ -1011,6 +1030,11 @@ local function Update(_,dt)
   GG.Lups.DrawEnergyLights = nil
   anyDistortionsVisible = false
   if (next(particles)) then
+    local scale = projectedScale()
+    -- A typical 10-elmo nozzle fades from 4 pixels down to 2.
+    jetRefraction = LupsDistortionsEnabled() and math.min(1, math.max(0, scale * 5 - 1)) or 0
+    -- Hysteresis avoids repeatedly switching passes during small camera motions.
+    GG.Lups.distantEnergy = scale < (GG.Lups.distantEnergy and 0.25 or 0.21)
     CreateVisibleFxList()
   end
 end

@@ -47,11 +47,21 @@ local function setPasses(on)
   enabled = on
 end
 
+-- Only TA lights need the reduced model pass. Maps, local widgets and
+-- deferred call-ins can also consume diffuse, emissive or material data.
+local function lightsOnly()
+  return external == false and #widgetHandler.DrawGroundDeferredList == 0
+    and #widgetHandler.DrawUnitsPostDeferredList == 0
+    and #widgetHandler.DrawFeaturesPostDeferredList == 0
+end
+
 function widget:Initialize()
   if Spring.GetConfigInt("AllowDeferredMapRendering", 0) == 0
       or Spring.GetConfigInt("AllowDeferredModelRendering", 0) == 0 or mapNeedsBuffers() then
     widgetHandler:RemoveWidget(self)
+    return
   end
+  widgetHandler:RegisterGlobal(self, "CUSLightsOnly", lightsOnly)
 end
 
 function widget:Update()
@@ -59,10 +69,7 @@ function widget:Update()
     widgetCount = #widgetHandler.widgets
     external = otherConsumers()
   end
-  setPasses(external or WG.deferredLightsActive == true
-    or #widgetHandler.DrawGroundDeferredList > 0
-    or #widgetHandler.DrawUnitsPostDeferredList > 0
-    or #widgetHandler.DrawFeaturesPostDeferredList > 0)
+  setPasses(WG.deferredLightsActive == true or not lightsOnly())
 end
 
 function widget:Shutdown()

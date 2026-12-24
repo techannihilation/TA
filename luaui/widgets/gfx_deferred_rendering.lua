@@ -22,6 +22,7 @@ local beams = {data = {}, capacity = 0, layout = {
   {id = 2, name = "beamVector", size = 3},
 }}
 local glowShader, hasGlow, lastCollector, energyLights
+local sceneDepth, distantEnergy
 local textures = {
   "$model_gbuffer_normtex", "$model_gbuffer_zvaltex",
   "$map_gbuffer_normtex", "$map_gbuffer_zvaltex", "$model_gbuffer_spectex",
@@ -91,7 +92,13 @@ function widget:Initialize()
   WG.DeferredLighting_UnregisterFunction = unregister
 end
 
+function widget:ViewResize()
+  if sceneDepth then gl.DeleteTexture(sceneDepth) end
+  sceneDepth = nil
+end
+
 function widget:Shutdown()
+  self:ViewResize()
   WG.DeferredLighting_RegisterFunction = nil
   WG.DeferredLighting_UnregisterFunction = nil
   WG.deferredLightsActive = nil
@@ -134,6 +141,10 @@ function widget:Update()
   local effects = WG.lighteffects
   energyLights = WG.Lups and WG.Lups.DrawEnergyLights
   if energyLights and (not effects or not effects.getDeferred()) then energyLights = nil end
+  -- Keep reactor lighting stable across muzzle flashes. Only nearby reactors
+  -- need the material buffers. Other light sources always use the full pass.
+  distantEnergy = energyLights and WG.Lups.distantEnergy and sceneDepth ~= false
+  local needsMaterials = energyLights ~= nil and not distantEnergy
   if effects and effects.collect then
     local unchanged
     beamLights, beamLightCount, pointLights, pointLightCount, unchanged = effects.collect(beamLights, 0, pointLights, 0)
@@ -141,7 +152,7 @@ function widget:Update()
     -- projects the same world data against the current camera every draw.
     if unchanged and #collectors == 0 and lastCollector == effects.collect
         and beamLightCount == prevBeams and pointLightCount == prevPoints then
-      WG.deferredLightsActive = energyLights ~= nil or beamLightCount + pointLightCount > 0
+      WG.deferredLightsActive = needsMaterials or beamLightCount + pointLightCount > 0
       return
     end
   end
@@ -152,7 +163,7 @@ function widget:Update()
   for i = beamLightCount + 1, prevBeams do beamLights[i] = nil end
   for i = pointLightCount + 1, prevPoints do pointLights[i] = nil end
   hasGlow = false
-  WG.deferredLightsActive = energyLights ~= nil or beamLightCount + pointLightCount > 0
+  WG.deferredLightsActive = needsMaterials or beamLightCount + pointLightCount > 0
   upload(points, pointLights, pointLightCount)
   upload(beams, beamLights, beamLightCount)
 end
@@ -172,8 +183,25 @@ function widget:DrawScreenEffects()
   -- LUPS refreshes visibility after Update. Never reuse a hidden or unloaded batch.
   local energyEffects = energyLights and WG.Lups and WG.Lups.DrawEnergyLights == energyLights and WG.lighteffects
   if not energyEffects and beamLightCount + pointLightCount == 0 then return end
+  if energyEffects and distantEnergy then
+    -- Reconstruct nearby surfaces from forward depth, including moving units.
+    local w, h, x, y = Spring.GetViewGeometry()
+    if not sceneDepth then
+      sceneDepth = gl.CreateTexture(w, h, {
+        format = 0x81A6, -- GL_DEPTH_COMPONENT24
+        min_filter = GL.NEAREST, mag_filter = GL.NEAREST,
+      }) or false
+    end
+    if sceneDepth then
+      gl.CopyToTexture(sceneDepth, 0, 0, x, y, w, h)
+    else
+      energyEffects = nil -- Request the material buffers on the next Update.
+    end
+  end
   gl.Blending(GL.SRC_ALPHA, GL.ONE)
-  for i = 1, #textures do gl.Texture(i - 1, textures[i]) end
+  if WG.deferredLightsActive then
+    for i = 1, #textures do gl.Texture(i - 1, textures[i]) end
+  end
   if beamLightCount > 0 then
     gl.UseShader(beams.shader)
     beams.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, beamLightCount)
@@ -182,8 +210,15 @@ function widget:DrawScreenEffects()
     gl.UseShader(points.shader)
     points.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, pointLightCount)
   end
-  if energyEffects then energyLights(energyEffects) end
+  if energyEffects then
+    if distantEnergy then gl.Texture(3, sceneDepth) end
+    energyLights(energyEffects, distantEnergy)
+  end
   gl.UseShader(0)
-  for i = 1, #textures do gl.Texture(i - 1, false) end
+  if WG.deferredLightsActive then
+    for i = 1, #textures do gl.Texture(i - 1, false) end
+  else
+    gl.Texture(3, false)
+  end
   gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
 end

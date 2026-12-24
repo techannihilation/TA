@@ -16,13 +16,21 @@ layout(binding = 2) uniform sampler2D mapNormals;
 layout(binding = 3) uniform sampler2D mapDepth;
 layout(binding = 4) uniform sampler2D modelExtra;
 flat in vec4 light;
+#ifdef ENERGY_GLOW
+uniform vec4 energyParams;
+#endif
 #ifdef BEAM
 flat in vec3 segment;
 #endif
 
 void main() {
     float depth = texture(mapDepth, uv).x;
-    float unitDepth = texture(modelDepth, uv).x;
+#ifdef ENERGY_GLOW
+    bool depthOnly = energyParams.w > 0.5;
+#else
+    const bool depthOnly = false;
+#endif
+    float unitDepth = depthOnly ? depth : texture(modelDepth, uv).x;
     bool model = false;
     float specular = 1.0;
     if (unitDepth < depth) {
@@ -39,6 +47,13 @@ void main() {
 #endif
     vec4 world = cameraViewProjInv * vec4(uv * 2.0 - 1.0, depth, 1.0);
     vec3 pos = world.xyz / world.w;
+    // At tactical zoom reconstruct the visible surface from forward depth.
+    // Evaluate derivatives before the distance discard, including helper pixels.
+    vec3 normal;
+    if (depthOnly) {
+        vec3 n = cross(dFdx(pos), dFdy(pos));
+        normal = n * inversesqrt(max(dot(n, n), 1e-12));
+    }
     vec3 delta = light.xyz - pos;
 #ifdef BEAM
     float t = clamp(-dot(delta, segment) / max(dot(segment, segment), 1e-8), 0.0, 1.0);
@@ -47,7 +62,8 @@ void main() {
     float distSq = dot(delta, delta);
     if (distSq >= 0.49 * light.w * light.w || pos.y <= -50.0) discard;
 
-    vec3 normal = (model ? texture(modelNormals, uv).xyz : texture(mapNormals, uv).xyz) * 2.0 - 1.0;
+    if (!depthOnly)
+        normal = (model ? texture(modelNormals, uv).xyz : texture(mapNormals, uv).xyz) * 2.0 - 1.0;
     vec3 dir = delta * inversesqrt(max(distSq, 1e-12));
     float diffuse = max(0.0, dot(normalize(normal), dir));
     if (dot(normal, dir) > 0.02) {

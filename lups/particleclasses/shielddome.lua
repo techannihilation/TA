@@ -5,7 +5,7 @@
 local ShieldDome = {}
 ShieldDome.__index = ShieldDome
 
-local mesh, shader, resolveMode, inverseSize
+local mesh, shader, surfaceParams
 local vao, instances, indexBuffer, indexCount
 local capacity, instanceData = 0, {}
 local instanceLayout = {
@@ -160,9 +160,9 @@ function ShieldDome.Initialize()
             }
         ]],
         fragment = [[#version 430 compatibility
-            uniform int surfaceMode; // 0 direct, 1 merged, 2 reduced merged
+            // Scene depth UV scale and colour resolution (zero for direct drawing).
+            uniform vec3 surfaceParams;
             uniform sampler2D sceneDepth;
-            uniform vec2 inverseSize;
             in vec3 bary, cellLight;
             in vec3 ray, moment;
             in float clearance, spark;
@@ -173,20 +173,22 @@ function ShieldDome.Initialize()
                 // Calculate derivatives before terrain clipping. The ray's
                 // squared distance to the center gives a smooth circular rim.
                 float edge = 1.0 - dot(moment, moment) / max(dot(ray, ray), 0.00001);
-                float scale = surfaceMode == 2 ? 0.75 : 1.0;
+                bool merged = surfaceParams.z > 0.0;
+                float scale = merged ? surfaceParams.z : 1.0;
                 float width = clamp(0.75 * scale * fwidth(edge), 0.024, 0.09);
                 vec3 delta = bary - bary.yzx;
                 vec3 footprint = max(scale * fwidth(delta), vec3(0.00001));
-                if (surfaceMode != 0 &&
-                    gl_FragCoord.z > texture2D(sceneDepth, gl_FragCoord.xy * inverseSize).r) discard;
+                if (merged &&
+                    gl_FragCoord.z > texture2D(sceneDepth, gl_FragCoord.xy * surfaceParams.xy).r) discard;
 
                 // The two largest weights meet on a wall. Recover the winning
                 // center's light without interpolating across neighboring cells.
-                vec3 pixels = abs(delta) / footprint;
-                float distancePx = bary.z <= min(bary.x, bary.y) ? pixels.x
-                    : (bary.x <= bary.y ? pixels.y : pixels.z);
-                float light = bary.x >= max(bary.y, bary.z) ? cellLight.x / bary.x
-                    : (bary.y >= bary.z ? cellLight.y / bary.y : cellLight.z / bary.z);
+                vec2 wall = bary.z <= min(bary.x, bary.y) ? vec2(delta.x, footprint.x)
+                    : (bary.x <= bary.y ? vec2(delta.y, footprint.y) : vec2(delta.z, footprint.z));
+                float distancePx = abs(wall.x) / wall.y;
+                float weight = max(bary.x, max(bary.y, bary.z));
+                float light = (bary.x == weight ? cellLight.x
+                    : (bary.y == weight ? cellLight.y : cellLight.z)) / weight;
                 float density = max(footprint.x, max(footprint.y, footprint.z));
                 float detail = 1.0 - smoothstep(0.16, 0.65, density);
                 float seam = 1.0 - smoothstep(0.10, 1.30, distancePx);
@@ -214,9 +216,9 @@ function ShieldDome.Initialize()
                 vec3 color = mix(tint, vec3(0.88, 0.96, 1.0),
                     min(1.0, 0.26 * core + 0.22 * seam * detail + 0.38 * light + 0.45 * impact));
                 // Private depth picks the strongest contribution at every visible pixel.
-                gl_FragDepth = surfaceMode != 0 ? 1.0 - opacity : gl_FragCoord.z;
+                gl_FragDepth = merged ? 1.0 - opacity : gl_FragCoord.z;
                 // Filter premultiplied colours when upscaling translucent rims.
-                gl_FragColor = vec4(surfaceMode == 2 ? color * opacity : color, opacity);
+                gl_FragColor = vec4(scale < 1.0 ? color * opacity : color, opacity);
             }
         ]],
     })
@@ -224,8 +226,7 @@ function ShieldDome.Initialize()
         Spring.Echo("ShieldDome shader: " .. gl.GetShaderLog())
         return false
     end
-    resolveMode = gl.GetUniformLocation(shader, "surfaceMode")
-    inverseSize = gl.GetUniformLocation(shader, "inverseSize")
+    surfaceParams = gl.GetUniformLocation(shader, "surfaceParams")
     buildMesh()
 end
 
@@ -388,7 +389,7 @@ local function writeInstance(fx, offset)
     if j < offset + stride then data[j+4] = -1 end
 end
 
-local function drawBodies(mode, sx, sy)
+local function drawBodies(scale, sx, sy)
     local count = #bodies
     reserveInstances(count)
     -- Pack outside and inside views from opposite ends of one buffer.
@@ -406,8 +407,7 @@ local function drawBodies(mode, sx, sy)
     end
     instances:Upload(instanceData, -1, 0, 1, count * stride)
     gl.UseShader(shader)
-    gl.UniformInt(resolveMode, mode)
-    if mode ~= 0 then gl.Uniform(inverseSize, sx/targetWidth, sy/targetHeight) end
+    gl.Uniform(surfaceParams, sx or 0, sy or 0, scale)
     gl.Texture(1, "$heightmap")
     if outside > 0 then
         gl.Culling(GL.BACK)
@@ -426,43 +426,58 @@ end
 -- projected spheres including the skirt, and allow for bilinear filtering.
 local function shieldBounds(w, h)
     local ax, ay, _, aw, bx, by, _, bw, cx, cy, _, cw, dx, dy, _, dw = gl.GetMatrixData("viewprojection")
-    local sx = math.sqrt(ax*ax + bx*bx + cx*cx)
-    local sy = math.sqrt(ay*ay + by*by + cy*cy)
-    local sw = math.sqrt(aw*aw + bw*bw + cw*cw)
+    local xx, yy = ax*ax + bx*bx + cx*cx, ay*ay + by*by + cy*cy
+    local xw, yw = ax*aw + bx*bw + cx*cw, ay*aw + by*bw + cy*cw
+    local ww = aw*aw + bw*bw + cw*cw
     local left, bottom, right, top = 1, 1, -1, -1
+    local coverage = 0
     for i = 1, #bodies do
         local fx = bodies[i]
         local x, y, z, r = fx.x, fx.y, fx.z, fx.size * 1.055
         local depth = aw*x + bw*y + cw*z + dw
-        local nearest = depth - sw*r
-        if nearest <= 0 then return 0, 0, w, h end
-        local u = (ax*x + bx*y + cx*z + dx) / depth
-        local v = (ay*x + by*y + cy*z + dy) / depth
-        local du = r * (sx + math.abs(u)*sw) / nearest
-        local dv = r * (sy + math.abs(v)*sw) / nearest
-        left, right = math.min(left, u-du), math.max(right, u+du)
-        bottom, top = math.min(bottom, v-dv), math.max(top, v+dv)
-        if left <= -1 and bottom <= -1 and right >= 1 and top >= 1 then return 0, 0, w, h end
+        local rr = r*r
+        local denom = depth*depth - ww*rr
+        if depth <= 0 or denom <= 0 then return 0, 0, w, h, 0 end
+        -- Solve for the two tangent planes on each axis. Simple nearest-depth
+        -- bounds can include most of the viewport around a large off-axis dome.
+        local px, py = ax*x + bx*y + cx*z + dx, ay*x + by*y + cy*z + dy
+        local inv = 1 / denom
+        local u, v = (px*depth - xw*rr)*inv, (py*depth - yw*rr)*inv
+        local du = math.sqrt(math.max(0, u*u - (px*px - xx*rr)*inv))
+        local dv = math.sqrt(math.max(0, v*v - (py*py - yy*rr)*inv))
+        local l, b, rgt, t = math.max(-1, u-du), math.max(-1, v-dv), math.min(1, u+du), math.min(1, v+dv)
+        if rgt > l and t > b then
+            left, right = math.min(left, l), math.max(right, rgt)
+            bottom, top = math.min(bottom, b), math.max(top, t)
+            coverage = coverage + (rgt-l)*(t-b)
+        end
     end
     return math.max(0, math.floor((left+1)*w*0.5)-3), math.max(0, math.floor((bottom+1)*h*0.5)-3),
-        math.min(w, math.ceil((right+1)*w*0.5)+3), math.min(h, math.ceil((top+1)*h*0.5)+3)
+        math.min(w, math.ceil((right+1)*w*0.5)+3), math.min(h, math.ceil((top+1)*h*0.5)+3),
+        coverage * (math.pi / 16) -- Estimated projected disk area in screens.
 end
 
 local function drawMergedBodies(x, y, w, h)
-    local l, b, r, t = shieldBounds(w, h)
+    local l, b, r, t, coverage = shieldBounds(w, h)
+    if r <= l or t <= b then return end
     gl.CopyToTexture(sceneDepth, l, b, x+l, y+b, r-l, t-b)
     gl.Texture(0, false)
-    -- Only reduce the private colour pass for crowded, distant fields on
-    -- Basic. Keep the scene depth at native resolution for terrain and units.
-    local reduced = false
-    if #bodies >= 24 and GG.Lups.GetQuality() == 1 then
+    -- Bound fragment work for dense distant fields. Keep native scene depth
+    -- and the same cell layout, impact waves and screen-space seam widths.
+    local scale = 1
+    if #bodies >= 12 and coverage > 0 then
         local _, _, _, ground = Spring.GetGroundExtremes()
-        reduced = cameraY - math.max(ground, 0) > 2048
+        if cameraY - math.max(ground, 0) > 2048 then
+            local basic = GG.Lups.GetQuality() == 1
+            if coverage >= 1 then
+                scale = basic and 0.5 or 2/3
+            elseif coverage >= 0.5 or (basic and #bodies >= 24) then
+                scale = 0.75
+            end
+        end
     end
-    local sw, sh = w, h
-    if reduced then
-        sw, sh = math.max(1, math.floor(w * 0.75)), math.max(1, math.floor(h * 0.75))
-    end
+    local reduced = scale < 1
+    local sw, sh = math.max(1, math.floor(w * scale)), math.max(1, math.floor(h * scale))
     local previous = gl.RawBindFBO(buffer, drawFramebuffer)
     gl.Viewport(0, 0, sw, sh)
     gl.Blending(false)
@@ -471,7 +486,7 @@ local function drawMergedBodies(x, y, w, h)
     gl.Clear(GL.COLOR_BUFFER_BIT, 0, 0, 0, 0)
     gl.Clear(GL.DEPTH_BUFFER_BIT, 1)
     gl.Texture(0, sceneDepth)
-    drawBodies(reduced and 2 or 1, w/sw, h/sh)
+    drawBodies(scale, w/(sw*targetWidth), h/(sh*targetHeight))
     gl.RawBindFBO(nil, drawFramebuffer, previous)
     gl.Viewport(x, y, w, h)
 

@@ -577,6 +577,14 @@ local function compileMaterialShader(template, name)
 
 	shaders[1][name] = forwardShader
 	shaders[0][name] = deferredShader
+	if material.constantNormal then
+		-- Compile once for the common faction atlases. Reuse the full pass's
+		-- geometry and bindings when only dynamic lights read model buffers.
+		local defs = deepcopy(template.deferredDefinitions)
+		defs[#defs + 1] = "#define CUS_LIGHTS_ONLY"
+		shaders[0].lightsOnly = CompileLuaShader(template.deferred, defs, template.shaderPlugins,
+			name .. "_lights", material)
+	end
 	shaders[5][name] = reflectionShader
 	shaders[16][name] = shadowShader
 end
@@ -1204,6 +1212,10 @@ local function ExecuteDrawPass(drawPass)
 		local data = bins[shaderName]
 		if data then
 			local shader = shaders[drawPass][shaderName]
+			if drawPass == 0 and shaderName == "unit" and Script.LuaUI("CUSLightsOnly")
+					and Script.LuaUI.CUSLightsOnly() then
+				shader = shaders[0].lightsOnly
+			end
 			local slots = shader.textureSlots
 			local active = false
 			for uniformBinID, materials in pairs(data) do

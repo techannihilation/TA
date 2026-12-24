@@ -7,7 +7,7 @@ AirJet.__index = AirJet
 
 local jetShader,jitShader
 local geometry = {}
-local timerUniform, timer2Uniform
+local timerUniform, timer2Uniform, refractionUniform
 
 local lastTexture1,lastTexture2
 
@@ -26,6 +26,7 @@ function AirJet.GetInfo()
     fbo       = true,
     shader    = true,
     distortion= true,
+    jet       = true,
     ms        = -1,
     intel     = -1,
   }
@@ -103,6 +104,7 @@ end
 function AirJet:BeginDrawDistortion()
   glUseShader(jitShader)
     glUniform(timer2Uniform, spGetGameSeconds())
+    glUniform(refractionUniform, LupsJetRefraction())
 end
 
 function AirJet:EndDrawDistortion()
@@ -157,6 +159,7 @@ local colorFragment = [[
     ]]
 
 local distortionFragment = [[
+      uniform float refractionScale;
       uniform sampler2D noiseMap;
       uniform sampler2D mask;
 
@@ -167,7 +170,7 @@ local distortionFragment = [[
       {
           float opac    = texture2D(mask,texCoords.st).r;
           vec2 noiseVec = (texture2D(noiseMap, texCoords.pq).st - 0.5) * distortion * opac;
-          gl_FragColor  = vec4(noiseVec.xy,0.0,gl_FragCoord.z);
+          gl_FragColor  = vec4(noiseVec.xy * refractionScale,0.0,gl_FragCoord.z);
       }
 
     ]]
@@ -286,6 +289,7 @@ function AirJet.Initialize()
 
   timerUniform  = gl.GetUniformLocation(jetShader, 'timer')
   timer2Uniform = gl.GetUniformLocation(jitShader, 'timer')
+  refractionUniform = gl.GetUniformLocation(jitShader, 'refractionScale')
 
   if widget and gl.GetVBO and gl.GetVAO and gl.GetEngineUniformBufferDef and Spring.GetUnitDrawFlag then
     local build = VFS.Include("lups/headers/airjetbatch.lua")
