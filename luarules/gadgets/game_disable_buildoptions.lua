@@ -10,61 +10,47 @@ function gadget:GetInfo()
 	}
 end
 
+if not gadgetHandler:IsSyncedCode() then return end
+
 local disableCmds = {
-	[CMD.TIMEWAIT] = true,
-	[CMD.DEATHWAIT] = true,
-	[CMD.SQUADWAIT] = true,
-	[CMD.GATHERWAIT] = true,
-	[CMD.LOAD_ONTO] = true,
-	[CMD.SETBASE] = true,
+	CMD.TIMEWAIT, CMD.DEATHWAIT, CMD.SQUADWAIT, CMD.GATHERWAIT,
+	CMD.LOAD_ONTO, CMD.SETBASE,
 }
 
 local RemoveUnitCmdDesc = Spring.RemoveUnitCmdDesc
 local FindUnitCmdDesc = Spring.FindUnitCmdDesc
-local GetUnitCmdDescs = Spring.GetUnitCmdDescs
-local disableUnitsByDefParm = {}
-local UnitDefIDsCached = {}
-local minHeight, maxHeight = Spring.GetGroundExtremes()
+local passiveBuildings = {}
 
-if gadgetHandler:IsSyncedCode() then
-	local function DisableCmdDesc(unitID, disableTable)
-		for cmdID in pairs(disableTable) do
-			local cmdDescID = FindUnitCmdDesc(unitID, cmdID)
+local function removeCommand(unitID, cmdID)
+	local index = FindUnitCmdDesc(unitID, cmdID)
+	if index then RemoveUnitCmdDesc(unitID, index) end
+end
 
-			if cmdDescID then
-				RemoveUnitCmdDesc(unitID, cmdDescID)
-			end
+local function hideQueueCommands(unitID)
+	removeCommand(unitID, CMD.STOP)
+	removeCommand(unitID, CMD.REPEAT)
+	removeCommand(unitID, CMD.WAIT)
+end
+
+function gadget:Initialize()
+	-- Morph runs at layer -1 and uses Wait to pause an upgrade.
+	local morphs = GG.MorphInfo or {}
+	for id, def in pairs(UnitDefs) do
+		if def.isImmobile and not def.isBuilder and not def.isFactory and not def.isTransport
+				and #def.weapons == 0 and not morphs[id] and def.name ~= "portal" then
+			passiveBuildings[id] = true
 		end
 	end
-
-	local function updateUnitsByDefParmTable(unitID)
-		local CmdIDTable = GetUnitCmdDescs(unitID)
-		disableUnitsByDefParm = {}
-
-		for i, v in pairs(CmdIDTable) do
-			local buildUnitID = v["id"]
-
-			if UnitDefIDsCached[buildUnitID] then
-				disableUnitsByDefParm[buildUnitID] = true
-			end
-		end
+	for _, unitID in ipairs(Spring.GetAllUnits()) do
+		if passiveBuildings[Spring.GetUnitDefID(unitID)] then hideQueueCommands(unitID) end
 	end
+end
 
-	function gadget:Initialize()
-		for id, parm in pairs(UnitDefs) do
-			if parm.minWaterDepth > 0 then
-				UnitDefIDsCached[id * -1] = true
-			end
-		end
+function gadget:UnitCreated(unitID, unitDefID)
+	for i = 1, #disableCmds do
+		removeCommand(unitID, disableCmds[i])
 	end
-
-	function gadget:UnitCreated(unitID, unitDefID)
-		DisableCmdDesc(unitID, disableCmds)
-
-		-- if minHeight > 0 then
-		-- 	updateUnitsByDefParmTable(unitID)
-		-- 	DisableCmdDesc(unitID, disableUnitsByDefParm)
-		-- end
+	if passiveBuildings[unitDefID] then
+		hideQueueCommands(unitID)
 	end
-else
 end
