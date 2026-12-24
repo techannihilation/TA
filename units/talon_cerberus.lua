@@ -52,7 +52,6 @@ return {
 		turninplacespeedlimit = 0.66,
 		turnrate = 155,
 		unitname = "talon_cerberus",
-		unitrestricted = 3,
 		customparams = {
 			buildpic = "talon_cerberus.dds",
 			faction = "TLL",

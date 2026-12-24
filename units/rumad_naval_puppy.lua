@@ -48,7 +48,6 @@ return {
 		turninplacespeedlimit = 3.5,
 		turnrate = 650,
 		unitname = "rumad_naval_puppy",
-		unitrestricted = 200,
 		waterline = 1,
 		customparams = {
 			buildpic = "rumad_naval_puppy.dds",

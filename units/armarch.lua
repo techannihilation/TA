@@ -49,7 +49,6 @@ return {
 		turninplacespeedlimit = 0.6,
 		turnrate = 90,
 		unitname = "armarch",
-		unitrestricted = 1,
 		customparams = {
 			buildpic = "armarch.dds",
 			faction = "ARM",

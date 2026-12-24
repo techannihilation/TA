@@ -51,7 +51,6 @@ return {
 		turninplacespeedlimit = 0.6,
 		turnrate = 100,
 		unitname = "core_core",
-		unitrestricted = 1,
 		customparams = {
 			buildpic = "core_core.dds",
 			faction = "CORE",

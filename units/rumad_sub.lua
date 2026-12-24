@@ -116,10 +116,10 @@ return {
 				"count1",
 			},
 			ok = {
-				"surumadmov",
+				"sucormov",
 			},
 			select = {
-				"surumadsel",
+				"sucorsel",
 			},
 		},
 		weapondefs = {

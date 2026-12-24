@@ -48,7 +48,6 @@ return {
 		turninplacespeedlimit = 2.904,
 		turnrate = 1672,
 		unitname = "armflea",
-		unitrestricted = 200,
 		customparams = {
 			buildpic = "armflea.dds",
 			faction = "ARM",

@@ -51,7 +51,6 @@ return {
 		turnrate = 280,
 		unitname = "gok_darkdeus",
 		upright = true,
-		unitrestricted = 1,
 		customparams = {
 			buildpic = "gok_darkdeus.dds",
 			faction = "GOK",

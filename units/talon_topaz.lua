@@ -55,7 +55,6 @@ return {
 		turninplacespeedlimit = 4.0,
 		turnrate = 680,
 		unitname = "talon_topaz",
-		unitrestricted = 200,
 		customparams = {
 			buildpic = "talon_topaz.dds",
 			faction = "TALON",

@@ -55,7 +55,6 @@ return {
 		turninplacespeedlimit = 5,
 		turnrate = 750,
 		unitname = "halloween",
-		unitrestricted = 1,
 		upright = true,
 		workertime = 25,
 		buildoptions = {
