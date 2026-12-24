@@ -610,6 +610,7 @@ local needBuildFacing = true
 
 function widget:MousePress(mx, my, mButton)
 	if gameStarted then return false end
+	if WG.IsAboveStartPanel and WG.IsAboveStartPanel(mx,my) then return false end
 	local tracedDefID = TraceDefID(mx, my)
 
 	if self:IsAbove(mx, my) then

@@ -204,6 +204,7 @@ function widget:DrawWorld()
 	local drawMode = GetMapDrawMode()
 	if GetGameFrame() < 1 and defaultDefID and drawMode == "metal" then
 		local mx, my = GetMouseState()
+		if WG.IsAboveStartPanel and WG.IsAboveStartPanel(mx,my) then return end
 		local _, coords = TraceScreenRay(mx, my, true, true)
 		
 		if not coords then return end
@@ -253,6 +254,7 @@ function widget:DrawScreen()
 	if (not mexDefInfo) then return end
 	
 	local mx, my = GetMouseState()
+	if WG.IsAboveStartPanel and WG.IsAboveStartPanel(mx,my) then return end
 	local _, coords = TraceScreenRay(mx, my, true, true)
 	
 	if (not coords) then return end

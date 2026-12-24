@@ -9,6 +9,8 @@ General = {
     {"shift + esc",         "Quit menu"},
     {"f11",                 "Widget list"},
     {"h",                   "Share units / resources"},
+    {"i",                   "Game info"},
+    {"space + hover",       "Unit stats and build previews"},
     {blankLine=true},
     {"Camera movement", title=true},
     {"scrollwheel",                 "Zoom camera"},

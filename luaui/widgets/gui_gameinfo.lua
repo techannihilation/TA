@@ -1,630 +1,315 @@
-
 function widget:GetInfo()
-return {
-	name    = "Game info",
-	desc    = "",
-	author  = "Floris",
-	date    = "May 2017",
-	license = "",
-	layer   = 2,
-	enabled = true,
-}
+    return {
+        name = "Game info",
+        desc = "Map, game rules and lobby options (I)",
+        author = "Floris, TechA contributors",
+        layer = -100009,
+        enabled = true,
+    }
 end
 
-local loadedFontSize = 32
-local font = gl.LoadFont(LUAUI_DIRNAME.."Fonts/FreeSansBold.otf", loadedFontSize, 3, 25)
+local win = VFS.Include("LuaUI/Widgets/Include/MatchWindow.lua")
+local ui, text = win.ui, win.text
+local color, rect = gl.Color, gl.Rect
+local floor, min, max = math.floor, math.min, math.max
+local infoKey, escape = Spring.GetKeyCode("i"), Spring.GetKeyCode("esc")
+local W, H = 592, 452
+local TOP, ROW, ROWS = 334, 24, 11
+local BOTTOM = TOP - ROWS * ROW
+local tabs = {"Map", "Game Rules", "Mod Options"}
+local tab, first, dragOffset = 1, 1
+local pages, mapStats, gameTitle, description
+win.title = "Game info"
 
-local titlecolor = "\255\255\205\100"
-local keycolor = ""
-local valuecolor = "\255\255\255\255"
-local valuegreycolor = "\255\180\180\180"
-local vcolor = valuegreycolor
-local separator = "::"
-
-local changelogFile = ""
-changelogFile = changelogFile .. titlecolor..Game.gameName..valuegreycolor.." ("..Game.gameMutator..") "..titlecolor..Game.gameVersion.."\n"
-changelogFile = changelogFile .. keycolor.."Engine"..separator..valuegreycolor..Engine.version.."\n"
-changelogFile = changelogFile .. "\n"
-
--- map info
-changelogFile = changelogFile .. titlecolor..Game.mapName.."\n"
-changelogFile = changelogFile .. valuegreycolor..Game.mapDescription.."\n"
-changelogFile = changelogFile .. keycolor.."Size"..separator..valuegreycolor..Game.mapX..valuegreycolor.." x "..valuegreycolor..Game.mapY.."\n"
-changelogFile = changelogFile .. keycolor.."Gavity"..separator..valuegreycolor..Game.gravity.."\n"
-changelogFile = changelogFile .. keycolor.."Hardness"..separator..valuegreycolor..Game.mapHardness.. keycolor.."\n"
-changelogFile = changelogFile .. keycolor.."Tidal speed"..separator..valuegreycolor..Game.tidal.. keycolor.."\n"
-if Game.windMin == Game.windMax then
-	changelogFile = changelogFile .. keycolor.."Wind speed"..separator..valuegreycolor..(Game.windMin)..valuegreycolor.."\n"
-else
-	changelogFile = changelogFile .. keycolor.."Wind speed"..separator..valuegreycolor..(Game.windMin)..valuegreycolor.."  -  "..valuegreycolor..(Game.windMax).."\n"
-end
-if Game.waterDamage == 0 then 
-	vcolor = valuegreycolor
-else
-	vcolor = valuecolor
-end
-changelogFile = changelogFile .. keycolor.."Water damage"..separator..vcolor..Game.waterDamage .. keycolor.."\n"
-changelogFile = changelogFile .. "\n"
-
--- modoptions
-local defaultModoptions = VFS.Include("modoptions.lua")
-local modoptionsDefault = {}
-
-for key, value in pairs(defaultModoptions) do
-	local v = value.def
-	if value.def == false then
-		v = 0
-	elseif value.def == true then
-		v = 1
-	end
-  modoptionsDefault[tostring(value.key)] = tostring(v)
-end
--- modoptions.lua doesnt contain engine modoptions: maxunits, pathfinder, startmetal, startenergy, disablemapdamage, fixedallies
-modoptionsDefault['pathfinder'] = 'normal'
-modoptionsDefault['startmetal'] = '1000'
-modoptionsDefault['startenergy'] = '1000'
-modoptionsDefault['fixedallies'] = '1'
-modoptionsDefault['maxunits'] = '16000'
-modoptionsDefault['disablemapdamage'] = '0'
-
-local modoptions = Spring.GetModOptions()
-local vcolor = valuegreycolor
-local changedModoptions = {}
-local unchangedModoptions = {}
-for key, value in pairs(modoptions) do
-	if value == modoptionsDefault[key] then
-		unchangedModoptions[key] = value
-	else
-		changedModoptions[key] = value
-	end
-end
--- Collect keys from modoptions into a list
-local keys = {}
-for k in pairs(modoptions) do
-    table.insert(keys, k)
+local function number(n)
+    -- Lobby values may arrive as floats such as 1.89999998.
+    if n == floor(n) then return tostring(n) end
+    return (string.format("%.4f", n):gsub("%.?0+$", ""))
 end
 
--- Sort keys alphabetically
-table.sort(keys)
+local units = {minspeed = "x", maxspeed = "x", mo_comtranslock = " min"}
 
--- Generate changelog entries for modoptions, sorted by key
-changelogFile = changelogFile .. titlecolor.."Mod options\n"
-for _, key in ipairs(keys) do
-    local value = modoptions[key]
-    if modoptionsDefault[key] == value then
-        changelogFile = changelogFile .. keycolor..key..separator..valuegreycolor..tostring(value).."\n"
-    else
-        changelogFile = changelogFile .. keycolor..key..separator..valuecolor..tostring(value).."\n"
+local function optionValue(def, value)
+    if value == nil then return "-" end
+    local raw = tostring(value)
+    if def.type == "bool" or def.key == "expscaleenabled" then
+        if raw == "true" or raw == "1" then return "On" end
+        if raw == "false" or raw == "0" then return "Off" end
+    elseif def.type == "number" and tonumber(raw) then
+        return number(tonumber(raw)) .. (units[def.key:lower()] or "")
+    elseif def.type == "list" then
+        if def.key == "deathmode" then
+            if raw == "com" then return "Kill enemy commanders" end
+            if raw == "own_com" then return "Resign on commander loss" end
+        end
+        for _, item in ipairs(def.items) do
+            if raw == item.key then return item.name end
+        end
+    end
+    return raw
+end
+
+local function readOptions()
+    local rules, options, values = {}, {}, {}
+    for key, value in pairs(Spring.GetModOptions()) do
+        values[key:lower()] = value
+    end
+    local labels = {
+        deathmode = "Victory condition",
+        maxunits = "Requested unit limit",
+        mo_enemycomcount = "Enemy commander count",
+        mo_nanoframedecay = "Disable nanoframe decay",
+        mo_comtranslock = "Commander transport lock",
+        mo_preventdraw = "Prevent draws on commander loss",
+        expscaleenabled = "Experience scaling",
+    }
+    local rulesKeys = {deathmode = true, startmetal = true, startenergy = true}
+    local starts = {[0] = "Fixed", "Random", "Choose in game", "Choose in lobby"}
+    rules[1] = {label = "Start positions", current = starts[Game.startPosType] or "-", default = "-"}
+    for _, file in ipairs({"modoptions.lua", "engineoptions.lua"}) do
+        for _, def in ipairs(VFS.Include(file)) do
+            if def.type ~= "section" then
+                local key = def.key:lower()
+                local rows = (rulesKeys[key] or file == "engineoptions.lua") and rules or options
+                local current = optionValue(def, values[key])
+                local default = optionValue(def, def.def)
+                rows[#rows+1] = {
+                    label = labels[key] or def.name, current = current, default = default,
+                    changed = values[key] ~= nil and current ~= default,
+                }
+                values[key] = nil
+            end
+        end
+    end
+    -- Keep additional host settings visible, without guessing their defaults.
+    for key, value in pairs(values) do
+        local label, current = key, tostring(value)
+        if key == "relayhoststartpostype" then
+            label, current = "Host start positions", starts[tonumber(value)] or current
+        end
+        options[#options+1] = {label = label, current = current, default = "-"}
+    end
+    table.sort(options, function(a,b) return a.label:lower() < b.label:lower() end)
+    pages = {[2] = rules, [3] = options}
+end
+
+local function prepare()
+    readOptions()
+    gameTitle = Game.gameName
+    if Game.gameMutator ~= "" then gameTitle = gameTitle.." ("..Game.gameMutator..")" end
+    if Game.gameVersion ~= "" and Game.gameVersion ~= "$VERSION" then
+        gameTitle = gameTitle.." "..Game.gameVersion
+    end
+    local wind = number(Game.windMin)
+    if Game.windMin ~= Game.windMax then wind = wind.." - "..number(Game.windMax) end
+    mapStats = {
+        {"Wind speed", wind},
+        {"Tidal strength", number(Game.tidal)},
+        {"Extractor radius", number(Game.extractorRadius)},
+        {"Gravity", number(Game.gravity)},
+        {"Terrain hardness", number(Game.mapHardness)},
+        {"Terrain deformation", Game.mapDamage and "On" or "Off"},
+        {"Water damage", number(Game.waterDamage)},
+    }
+    description = {}
+    if Game.mapDescription ~= Game.mapName then
+        local line = ""
+        for word in Game.mapDescription:gmatch("%S+") do
+            local nextLine = line == "" and word or line.." "..word
+            if #description == 0 and line ~= "" and ui.Width(nextLine,16) > W-32 then
+                description[1], line = line, word
+            else
+                line = nextLine
+            end
+        end
+        if line ~= "" then description[#description+1] = line end
     end
 end
 
-local bgMargin = 6
-
-local closeButton = VFS.Include("LuaUI/Widgets/Include/CloseButton.lua")
-local closeButtonSize = 30
-local closeSize = closeButtonSize + 2*bgMargin
-local screenHeight = 520-bgMargin-bgMargin
-local screenWidth = 400-bgMargin-bgMargin
-
-local textareaMinLines = 10		-- wont scroll down more, will show at least this amount of lines 
-
-local customScale = 1
-
-local startLine = 1
-
-local vsx,vsy = Spring.GetViewGeometry()
-local screenX = (vsx*0.5) - (screenWidth/2)
-local screenY = (vsy*0.5) + (screenHeight/2)
-  
-local spIsGUIHidden = Spring.IsGUIHidden
-local showHelp = false
-
-local glColor = gl.Color
-local glLineWidth = gl.LineWidth
-local glPolygonMode = gl.PolygonMode
-local glRect = gl.Rect
-local glText = gl.Text
-local glShape = gl.Shape
-local glGetTextWidth = gl.GetTextWidth
-local glGetTextHeight = gl.GetTextHeight
-
-local bgColorMultiplier = 0
-
-local glCreateList = gl.CreateList
-local glCallList = gl.CallList
-local glDeleteList = gl.DeleteList
-
-local glPopMatrix = gl.PopMatrix
-local glPushMatrix = gl.PushMatrix
-local glTranslate = gl.Translate
-local glScale = gl.Scale
-
-local GL_FILL = GL.FILL
-local GL_FRONT_AND_BACK = GL.FRONT_AND_BACK
-local GL_LINE_STRIP = GL.LINE_STRIP
-
-local widgetScale = 1
-local vsx, vsy = Spring.GetViewGeometry()
-
-local changelogLines = {}
-local totalChangelogLines = 0
-
-local function DisableCallIns()
-	widgetHandler:RemoveCallIn("DrawScreen")
-	widgetHandler:RemoveCallIn("IsAbove")
+local function toggle(on)
+    if on == nil then on = not win.visible end
+    if win.visible == on then return end
+    if on then
+        for _, name in ipairs({"options", "keybinds", "changelog", "commands", "teamstats"}) do
+            if WG[name] and WG[name].toggle then WG[name].toggle(false) end
+        end
+        if not pages then prepare() end
+        win.resize(W,H)
+    end
+    dragOffset = nil
+    win.show(on)
 end
 
-local function UpdateCallIns()
-	widgetHandler:UpdateCallIn("DrawScreen")
-	widgetHandler:UpdateCallIn("IsAbove")
+local function drawMap()
+    text(Game.mapName,16,345,21,nil,ui.accent,W-132)
+    text(Game.mapX.." x "..Game.mapY,W-16,345,19,"rxn")
+    for i, line in ipairs(description) do text(line,16,341-20*i,16,nil,ui.muted,W-32) end
+    local top = 322-20*#description
+    local side = top-BOTTOM
+    local scale = (side-2)/max(Game.mapSizeX, Game.mapSizeZ)
+    local halfW, halfH = Game.mapSizeX*scale/2, Game.mapSizeZ*scale/2
+    local cx, cy = 16+side/2, BOTTOM+side/2
+    color(0.04,0.05,0.06,1)
+    rect(16,BOTTOM,16+side,top)
+    color(1,1,1,1)
+    ui.IconRect("$minimap",cx-halfW,cy-halfH,cx+halfW,cy+halfH)
+    local left, step = 38+side, side/#mapStats
+    for i, stat in ipairs(mapStats) do
+        local y = top-step*(i-0.5)
+        if i > 1 then
+            color(0.16,0.19,0.20,1)
+            rect(left,y+step/2,W-16,y+step/2+1)
+        end
+        text(stat[1],left,y,17,nil,ui.muted)
+        text(stat[2],W-16,y,17,"rxn")
+    end
+    text("Engine  "..Engine.version,16,29,16,nil,ui.muted,W-160)
 end
 
-function widget:ViewResize()
-  vsx,vsy = Spring.GetViewGeometry()
-  screenX = (vsx*0.5) - (screenWidth/2)
-  screenY = (vsy*0.5) + (screenHeight/2)
-  widgetScale = (0.75 + (vsx*vsy / 7500000)) * customScale
-  if changelogList then gl.DeleteList(changelogList) end
-  changelogList = gl.CreateList(DrawWindow)
+local function scrollbar()
+    local count = #pages[tab]
+    local height = max(20,(TOP-BOTTOM)*ROWS/count)
+    local travel = TOP-BOTTOM-height
+    return TOP-travel*(first-1)/(count-ROWS), height, travel
 end
 
-local myTeamID = Spring.GetMyTeamID()
-local amNewbie = (Spring.GetTeamRulesParam(myTeamID, 'isNewbie') == 1)
-
-local showOnceMore = false		-- used because of GUI shader delay
-
-local function DrawRectRound(px,py,sx,sy,cs, tl,tr,br,bl)
-	gl.TexCoord(0.8,0.8)
-	gl.Vertex(px+cs, py, 0)
-	gl.Vertex(sx-cs, py, 0)
-	gl.Vertex(sx-cs, sy, 0)
-	gl.Vertex(px+cs, sy, 0)
-	
-	gl.Vertex(px, py+cs, 0)
-	gl.Vertex(px+cs, py+cs, 0)
-	gl.Vertex(px+cs, sy-cs, 0)
-	gl.Vertex(px, sy-cs, 0)
-	
-	gl.Vertex(sx, py+cs, 0)
-	gl.Vertex(sx-cs, py+cs, 0)
-	gl.Vertex(sx-cs, sy-cs, 0)
-	gl.Vertex(sx, sy-cs, 0)
-	
-	local offset = 0.05		-- texture offset, because else gaps could show
-	
-	-- bottom left
-	if ((py <= 0 or px <= 0)  or (bl ~= nil and bl == 0)) and bl ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(px, py, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(px+cs, py, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(px+cs, py+cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(px, py+cs, 0)
-	-- bottom right
-	if ((py <= 0 or sx >= vsx) or (br ~= nil and br == 0)) and br ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(sx, py, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(sx-cs, py, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(sx-cs, py+cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(sx, py+cs, 0)
-	-- top left
-	if ((sy >= vsy or px <= 0) or (tl ~= nil and tl == 0)) and tl ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(px, sy, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(px+cs, sy, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(px+cs, sy-cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(px, sy-cs, 0)
-	-- top right
-	if ((sy >= vsy or sx >= vsx)  or (tr ~= nil and tr == 0)) and tr ~= 2   then o = 0.5 else o = offset end
-	gl.TexCoord(o,o)
-	gl.Vertex(sx, sy, 0)
-	gl.TexCoord(o,1-o)
-	gl.Vertex(sx-cs, sy, 0)
-	gl.TexCoord(1-o,1-o)
-	gl.Vertex(sx-cs, sy-cs, 0)
-	gl.TexCoord(1-o,o)
-	gl.Vertex(sx, sy-cs, 0)
-end
-function RectRound(px,py,sx,sy,cs, tl,tr,br,bl)		-- (coordinates work differently than the RectRound func in other widgets)
-	--gl.Texture(bgcorner)
-	gl.BeginEnd(GL.QUADS, DrawRectRound, px,py,sx,sy,cs, tl,tr,br,bl)
-	--gl.Texture(false)
-end
-    
-function DrawTextarea(x,y,width,height,scrollbar)
-	local scrollbarOffsetTop 		= 18	-- note: wont add the offset to the bottom, only to top
-	local scrollbarOffsetBottom 	= 12	-- note: wont add the offset to the top, only to bottom
-	local scrollbarMargin    		= 10
-	local scrollbarWidth     		= 8
-	local scrollbarPosWidth  		= 4
-	local scrollbarPosMinHeight 	= 8
-	local scrollbarBackgroundColor	= {0,0,0,0.24	}
-	local scrollbarBarColor			= {1,1,1,0.08}
-	
-	local fontSizeTitle				= 17		-- is version number
-	local fontSizeDate				= 13
-	local fontSizeLine				= 15
-	local lineSeparator				= 2
-	
-	local fontColorTitle			= {1,1,1,1}
-	local fontColorDate				= {0.66,0.88,0.66,1}
-	local fontColorLine				= {0.8,0.77,0.74,1}
-	local fontColorCommand			= {0.9,0.6,0.2,1}
-	
-	local textRightOffset = scrollbar and scrollbarMargin+scrollbarWidth+scrollbarWidth or 0
-	local maxLines = math.floor((height-5)/fontSizeLine)
-	
-	-- textarea scrollbar
-	if scrollbar then
-		if (totalChangelogLines > maxLines or startLine > 1) then	-- only show scroll above X lines
-			local scrollbarTop       = y-scrollbarOffsetTop-scrollbarMargin-(scrollbarWidth-scrollbarPosWidth)
-			local scrollbarBottom    = y-scrollbarOffsetBottom-height+scrollbarMargin+(scrollbarWidth-scrollbarPosWidth)
-			local scrollbarPosHeight = math.max(((height-scrollbarMargin-scrollbarMargin) / totalChangelogLines) * ((height-scrollbarMargin-scrollbarMargin) / 25), scrollbarPosMinHeight)
-			if scrollbarPosHeight > scrollbarTop-scrollbarBottom then scrollbarPosHeight = scrollbarTop-scrollbarBottom end
-			local scrollbarPos       = scrollbarTop + (scrollbarBottom - scrollbarTop) * ((startLine-1) / totalChangelogLines)
-			scrollbarPos             = scrollbarPos + ((startLine-1) / totalChangelogLines) * scrollbarPosHeight	-- correct position taking position bar height into account
-
-			-- background
-			gl.Color(scrollbarBackgroundColor)
-			RectRound(
-				x+width-scrollbarMargin-scrollbarWidth,
-				scrollbarBottom-(scrollbarWidth-scrollbarPosWidth),
-				x+width-scrollbarMargin,
-				scrollbarTop+(scrollbarWidth-scrollbarPosWidth),
-				scrollbarWidth/2
-			)
-			-- bar
-			gl.Color(scrollbarBarColor)
-			RectRound(
-				x+width-scrollbarMargin-scrollbarWidth + (scrollbarWidth - scrollbarPosWidth),
-				scrollbarPos,
-				x+width-scrollbarMargin-(scrollbarWidth - scrollbarPosWidth),
-				scrollbarPos - (scrollbarPosHeight),
-				scrollbarPosWidth/2
-			)
-		end
-	end
-	
-	-- draw textarea
-	if changelogFile then
-		font:Begin()
-		font:SetOutlineColor(0, 0, 0, 1)
-		local lineKey = startLine
-		local j = 1
-		while j < maxLines do	-- maxlines is not exact, just a failsafe
-			if (lineSeparator+fontSizeTitle)*j > height then
-				break;
-			end
-			if changelogLines[lineKey] == nil then
-				break;
-			end
-			
-			local line = changelogLines[lineKey]
-			if string.find(line, '::') then
-				local cmd = string.match(line, '^[ %+a-zA-Z0-9_-]*')		-- escaping the escape: \\ doesnt work in lua !#$@&*()&5$#
-				local descr = string.sub(line, string.len(string.match(line, '^[ %+a-zA-Z0-9_-]*::'))+1)
-				descr, numLines = font:WrapText(descr, (width-scrollbarMargin-scrollbarWidth - 250 - textRightOffset)*(loadedFontSize/fontSizeLine))
-				if (lineSeparator+fontSizeTitle)*(j+numLines-1) > height then
-					break;
-				end
-				
-				font:SetTextColor(fontColorCommand)
-				font:Print(cmd, x+20, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "no")
-				
-				font:SetTextColor(fontColorLine)
-				font:Print(descr, x+250, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "no")
-				j = j + (numLines - 1)
-			else
-				-- line
-				font:SetTextColor(fontColorLine)
-				line = "" .. line
-				line, numLines = font:WrapText(line, (width-scrollbarMargin-scrollbarWidth)*(loadedFontSize/fontSizeLine))
-				if (lineSeparator+fontSizeTitle)*(j+numLines-1) > height then
-					break;
-				end
-				font:Print(line, x+10, y-(lineSeparator+fontSizeTitle)*j, fontSizeLine, "no")
-				j = j + (numLines - 1)
-			end
-
-			j = j + 1
-			lineKey = lineKey + 1
-		end
-		font:End()
-	end
+local function drawOptions()
+    local rows = pages[tab]
+    text("Setting",20,352,16,nil,ui.muted)
+    text("Default",371,352,16,"rxn",ui.muted)
+    text("Current",W-28,352,16,"rxn",ui.muted)
+    for i = first,min(#rows,first+ROWS-1) do
+        local row = rows[i]
+        local top = TOP-(i-first)*ROW
+        local y = top-ROW/2
+        if row.changed then
+            color(0.19,0.17,0.14,1)
+            rect(10,top-ROW,W-20,top)
+            color(ui.accent)
+            rect(10,top-ROW,13,top)
+        elseif (i-first)%2 == 0 then
+            color(0.11,0.13,0.14,1)
+            rect(10,top-ROW,W-20,top)
+        end
+        local defaultWidth = min(175,max(85,ui.Width(row.default,16)))
+        text(row.label,20,y,16,nil,ui.text,340-defaultWidth)
+        text(row.default,371,y,16,"rxn",ui.muted,defaultWidth)
+        text(row.current,W-28,y,16,"rxn",row.changed and ui.accent or ui.text,182)
+    end
+    if #rows > ROWS then
+        local top, height = scrollbar()
+        color(0.16,0.18,0.20,1)
+        rect(W-14,BOTTOM,W-9,TOP)
+        color((dragOffset or win.hover == "scroll") and ui.accent or ui.muted)
+        rect(W-14,top-height,W-9,top)
+    end
+    local teamLimit = tab == 2 and Spring.GetTeamMaxUnits(Spring.GetMyTeamID())
+    if teamLimit then
+        text("Team unit limit  "..teamLimit,16,29,16,nil,ui.muted)
+    else
+        text("Gold marks changes from defaults",16,29,16,nil,ui.muted)
+    end
 end
 
-
-function DrawWindow()
-  local vsx,vsy = Spring.GetViewGeometry()
-  local x = screenX --rightwards
-  local y = screenY --upwards
-	
-	-- background
-	RectRound(x-bgMargin,y-screenHeight-bgMargin,x+screenWidth+bgMargin,y+bgMargin,8, 0,1,1,1)
-	-- content area
-	gl.Color(0.33,0.33,0.33,0.15)
-	RectRound(x,y-screenHeight,x+screenWidth,y,6)
-	
-	-- close button
-	local size = closeButtonSize*0.7
-	local width = size*0.055
-    gl.Color(1,1,1,1)
-	gl.PushMatrix()
-		gl.Translate(screenX+screenWidth-(closeButtonSize/2),screenY-(closeButtonSize/2),0)
-  	gl.Rotate(-45,0,0,1)
-  	gl.Rect(-width,size/2,width,-size/2)
-  	gl.Rotate(90,0,0,1)
-  	gl.Rect(-width,size/2,width,-size/2)
-	gl.PopMatrix()
-	
-	-- title
-    local title = "Game info"
-	local titleFontSize = 18
-    gl.Color(WG["background_opacity_custom"])
-    titleRect = {x-bgMargin, y+bgMargin, x+(glGetTextWidth(title)*titleFontSize)+27-bgMargin, y+37}
-	RectRound(titleRect[1], titleRect[2], titleRect[3], titleRect[4], 8, 1,1,0,0)
-	font:Begin()
-	font:SetTextColor(1,1,1,1)
-	font:SetOutlineColor(0, 0, 0, 1)
-	font:Print(title, x-bgMargin+(titleFontSize*0.75), y+bgMargin+8, titleFontSize, "on")
-	font:End()
-	
-	-- textarea
-	DrawTextarea(x, y-10, screenWidth, screenHeight-24, 1)
+function win.paint()
+    ui.BeginText()
+    text(gameTitle,W-58,H-21,16,"rxn",ui.muted,W-184)
+    for i, name in ipairs(tabs) do
+        local left, right = 1+floor((i-1)*(W-2)/3), 1+floor(i*(W-2)/3)
+        if tab == i then color(0.21,0.20,0.17,1)
+        elseif win.hover == i then color(0.18,0.20,0.21,1)
+        else color(0.11,0.13,0.14,1) end
+        rect(left,371,right,409)
+        if tab == i then
+            color(ui.accent)
+            rect(left,371,right,373)
+        end
+        text(name,(left+right)/2,390,17,"cxn",tab == i and ui.accent or ui.text)
+    end
+    if tab == 1 then drawMap() else drawOptions() end
+    win.button("dismiss","Close",W-124,W-16)
+    ui.EndText()
 end
 
-function widget:DrawScreen()
-  if spIsGUIHidden() then return end
-  if amNewbie then return end
-  
-  -- draw the help
-  if not changelogList then
-      changelogList = gl.CreateList(DrawWindow)
-  end
-  
-  if show or showOnceMore then
-    
-		-- draw the changelog panel
-		glPushMatrix()
-			glTranslate(-(vsx * (widgetScale-1))/2, -(vsy * (widgetScale-1))/2, 0)
-			glScale(widgetScale, widgetScale, 1)
-		    gl.Color(WG["background_opacity_custom"])
-			glCallList(changelogList)
-		glPopMatrix()
-		local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		if show then closeButton.DrawHover(rectX2, rectY1, closeSize*widgetScale, Spring.GetMouseState()) end
-		if (WG['guishader_api'] ~= nil) then
-			local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-			local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-			WG['guishader_api'].InsertRect(rectX1, rectY2, rectX2, rectY1, 'gameinfo')
-			--WG['guishader_api'].setBlurIntensity(0.0017)
-			--WG['guishader_api'].setScreenBlur(true)
-		end
-		showOnceMore = false
-		
-  else
-		if (WG['guishader_api'] ~= nil) then
-			local removed = WG['guishader_api'].RemoveRect('gameinfo')
-			if removed then
-				--WG['guishader_api'].setBlurIntensity()
-				WG['guishader_api'].setScreenBlur(false)
-			end
-		end
-	end
+function win.hit(x,y)
+    if y >= 371 and y <= 409 then return min(3,1+floor(x*3/W)) end
+    if y >= 12 and y <= 46 and x >= W-124 and x <= W-16 then return "dismiss" end
+    if x >= W-20 and y >= BOTTOM and y <= TOP and tab ~= 1 and #pages[tab] > ROWS then
+        return "scroll"
+    end
 end
 
-function widget:KeyPress(key)
-	if key == 27 then	-- ESC
-		show = false
-	end
+local function scrollTo(index)
+    index = max(1,min(index,#pages[tab]-ROWS+1))
+    if first ~= index then first,win.dirty = index,true end
 end
 
-function IsOnRect(x, y, BLcornerX, BLcornerY,TRcornerX,TRcornerY)
-	
-	-- check if the mouse is in a rectangle
-	return x >= BLcornerX and x <= TRcornerX
-	                      and y >= BLcornerY
-	                      and y <= TRcornerY
-end
-
-function widget:IsAbove(x, y)
-	-- on window
-	if show then
-		local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		return IsOnRect(x, y, rectX1, rectY2, rectX2, rectY1)
-	else
-		return false
-	end
-end
-
-function widget:GetTooltip(mx, my)
-	if show and widget:IsAbove(mx,my) then
-		return string.format(
-			"\255\255\255\1Left mouse\255\255\255\255 on textarea to scroll down.\n"..
-			"\255\255\255\1Right mouse\255\255\255\255 on textarea  to scroll up.\n\n"..
-			"Add CTRL or SHIFT to scroll faster, or combine CTRL+SHIFT (+ALT).")
-	end
-end
-
-function widget:MouseWheel(up, value)
-	
-	if show then	
-		local addLines = value*-3 -- direction is retarded
-		
-		startLine = startLine + addLines
-		if startLine < 1 then startLine = 1 end
-		if startLine > totalChangelogLines - textareaMinLines then startLine = totalChangelogLines - textareaMinLines end
-		
-		if changelogList then
-			glDeleteList(changelogList)
-		end
-		
-		changelogList = gl.CreateList(DrawWindow)
-		return true
-	else
-		return false
-	end
-end
-
-function widget:MouseMove(x, y)
-  if show then
-		-- on window
-		local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		if not IsOnRect(x, y, rectX1, rectY2, rectX2, rectY1) then
-			
-		end
-	end
-end
-
-function widget:MousePress(x, y, button)
-	return mouseEvent(x, y, button, false)
-end
-
-function widget:MouseRelease(x, y, button)
-	return mouseEvent(x, y, button, true)
-end
-
-function mouseEvent(x, y, button, release)
-  if spIsGUIHidden() then return false end
-  
-  if show then 
-		-- on window
-		local rectX1 = ((screenX-bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY1 = ((screenY+bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		local rectX2 = ((screenX+screenWidth+bgMargin) * widgetScale) - ((vsx * (widgetScale-1))/2)
-		local rectY2 = ((screenY-screenHeight-bgMargin) * widgetScale) - ((vsy * (widgetScale-1))/2)
-		if IsOnRect(x, y, rectX1, rectY2, rectX2, rectY1) then
-		
-			-- on close button
-			if closeButton.IsOver(rectX2, rectY1, closeSize*widgetScale, x, y) then
-				if release then
-					showOnceMore = true		-- show once more because the guishader lags behind, though this will not fully fix it
-					show = not show
-					DisableCallIns()
-				end
-				return true
-			end
-			
-			if button == 1 or button == 3 then
-				if button == 3 and release then
-					show = not show
-				end
-				return true
-			end
-		elseif titleRect == nil or not IsOnRect(x, y, (titleRect[1] * widgetScale) - ((vsx * (widgetScale-1))/2), (titleRect[2] * widgetScale) - ((vsy * (widgetScale-1))/2), (titleRect[3] * widgetScale) - ((vsx * (widgetScale-1))/2), (titleRect[4] * widgetScale) - ((vsy * (widgetScale-1))/2)) then
-			if release then
-				showOnceMore = true		-- show once more because the guishader lags behind, though this will not fully fix it
-				show = false
-				DisableCallIns()
-			end
-			return true
-		end
-	end
-end
-
-function lines(str)
-  local t = {}
-  local function helper(line) table.insert(t, line) return "" end
-  helper((str:gsub("(.-)\r?\n", helper)))
-  return t
-end
-
-
-local function hideWindows()
-	if (WG['options'] ~= nil) then
-		WG['options'].toggle(false)
-	end
-	if (WG['changelog'] ~= nil) then
-		WG['changelog'].toggle(false)
-	end
-	if (WG['keybinds'] ~= nil) then
-		WG['keybinds'].toggle(false)
-	end
-	if (WG['commands'] ~= nil) then
-		WG['commands'].toggle(false)
-	end
-	if (WG['teamstats'] ~= nil) then
-		WG['teamstats'].toggle(false)
-	end
-end
-
-function toggle()
-	show = not show
-	if show then
-		hideWindows()
-			UpdateCallIns()
-	else
-			DisableCallIns()
-	end
+local function scrollDrag(y)
+    local _,_,travel = scrollbar()
+    scrollTo(1+floor((TOP-y-dragOffset)*(#pages[tab]-ROWS)/travel+0.5))
 end
 
 function widget:Initialize()
-		DisableCallIns()
-    if not WG["background_opacity_custom"] then
-        WG["background_opacity_custom"] = {0,0,0,0.5}
-    end
-	if changelogFile then
-	
-  	widgetHandler:AddAction("customgameinfo", toggle)
-		Spring.SendCommands("unbind any+i gameinfo")
-		Spring.SendCommands("unbind i gameinfo")
-		Spring.SendCommands("bind i customgameinfo")
-
-		WG['gameinfo'] = {}
-		WG['gameinfo'].toggle = function(state)
-			if state ~= nil then
-				show = state
-			else
-				show = not show
-			end
-			if show then
-				hideWindows()
-			end
-		end
-		
-		-- somehow there are a few characters added at the start that we need to remove
-		--changelogFile = string.sub(changelogFile, 4)
-		
-		-- store changelog into array
-		changelogLines = lines(changelogFile)
-		
-		for i, line in ipairs(changelogLines) do
-			totalChangelogLines = i
-		end
-		
-	else
-		--Spring.Echo("Commands info: couldn't load the commandslist file")
-		widgetHandler:RemoveWidget(self)
-	end
+    win.show(false)
+    WG.gameinfo = {toggle = toggle}
+    widgetHandler:AddAction("customgameinfo", function() toggle() return true end, nil, "t")
 end
 
 function widget:Shutdown()
-		Spring.SendCommands("unbind i customgameinfo")
-		Spring.SendCommands("bind any+i gameinfo")
-		Spring.SendCommands("bind i gameinfo")
-  	widgetHandler:RemoveAction("customgameinfo", toggle)
-  	
-    if buttonGL then
-        glDeleteList(buttonGL)
-        buttonGL = nil
+    WG.gameinfo = nil
+    widgetHandler:RemoveAction("customgameinfo")
+    ui.Release(win.cache)
+end
+
+function widget:ViewResize()
+    if win.visible then win.resize(W,H) end
+end
+
+function widget:KeyPress(key,mods,repeated)
+    if key ~= infoKey and (key ~= escape or not win.visible) then return false end
+    if Spring.IsUserWriting() or Spring.IsGUIHidden() then return false end
+    if key == infoKey and (mods.alt or mods.ctrl or mods.meta or mods.shift) then return false end
+    if not repeated then toggle(key == infoKey and not win.visible) end
+    return true
+end
+
+function widget:DrawScreen() win.draw() end
+function widget:IsAbove(x,y) return win.contains(x,y) end
+
+function widget:MouseWheel(up)
+    if not win.contains(Spring.GetMouseState()) then return false end
+    if tab ~= 1 then scrollTo(first+(up and -3 or 3)) end
+    return true
+end
+
+function widget:MousePress(x,y,button)
+    if not win.press(x,y,button) then return false end
+    if button == 1 and win.pressed == "scroll" then
+        local _,sy = win.coords(x,y)
+        local top,height = scrollbar()
+        dragOffset = (sy <= top and sy >= top-height) and top-sy or height/2
+        scrollDrag(sy)
+        win.dirty = true
     end
-    if changelogList then
-        glDeleteList(changelogList)
-        changelogList = nil
+    return true
+end
+
+function widget:MouseMove(x,y)
+    if dragOffset then
+        local _,sy = win.coords(x,y)
+        scrollDrag(sy)
+    else
+        win.position:Move(x,y)
     end
+end
+
+function widget:MouseRelease(x,y,button)
+    local action = win.release(x,y,button)
+    if button == 1 and dragOffset then dragOffset,win.dirty = nil,true end
+    if action == "close" or action == "dismiss" then
+        toggle(false)
+    elseif type(action) == "number" and tab ~= action then
+        tab,first,win.dirty = action,1,true
+    end
+    return -1
 end
