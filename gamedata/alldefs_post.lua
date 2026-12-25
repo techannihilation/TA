@@ -14,8 +14,7 @@
 -- Switch for when we want to save defs into customparams as strings (so as a widget can then write them to file)
 -- The widget to do so can be found in 'etc/Lua/bake_unitdefs_post'
 --Configs for TA alldefs
---VFS.Include("gamedata/alldefs_config.lua")
-iswater, WTimeUnits, Nanos, cons, turninplacebots, pplants, unitheight = VFS.Include("gamedata/alldefs_config.lua")
+local Nanos = VFS.Include("gamedata/alldefs_config.lua")
 SaveDefsToCustomParams = false
 FixUnitStats = false
 FixWeaponStats = false
@@ -28,6 +27,12 @@ local usable = {}
 -- process unitdef
 function UnitDef_Post(name, uDef)
 	uDef.canrestore = false
+
+	-- Remember spotted nano turrets like labs without a yardMap, which
+	-- would make these stationary builders default to factory behaviour.
+	if Nanos[name] then
+		uDef.leavesghost = true
+	end
 
 	-- Batch Processing of unitdefs leave alone
 	if FixUnitStats == true then

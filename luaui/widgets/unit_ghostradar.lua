@@ -15,6 +15,8 @@ local spGetGameFrame = Spring.GetGameFrame
 local spGetCameraPosition = Spring.GetCameraPosition
 local spGetCameraRotation = Spring.GetCameraRotation
 local spGetCameraFOV = Spring.GetCameraFOV
+local spIsUnitIcon = Spring.IsUnitIcon
+local spUnitIconGetDraw = Spring.UnitIconGetDraw
 
 local known, active = {}, {}
 local byDef, byTexture, visible = {}, {}, {}
@@ -38,6 +40,9 @@ local function activate(contact)
 	if contact.slot or contact.los then return end
 	contact.slot = #active + 1
 	contact.frame = nil
+	-- A reacquired contact can have a generic dot instead of its original icon.
+	contact.iconLimits = nil
+	contact.coveragePass = nil
 	active[contact.slot] = contact
 	lastFrame = nil
 end
@@ -54,7 +59,8 @@ local function batchFor(defID)
 	local batch = byDef[defID]
 	if batch ~= nil then return batch end
 	local def = UnitDefs[defID]
-	if not def or def.isBuilding or def.isFactory or tonumber(def.customParams.los_only) == 1 then
+	-- Recoil draws its own ghosts for e.g. nano turrets without a yardMap.
+	if not def or def.leavesGhost or def.isBuilding or def.isFactory or tonumber(def.customParams.los_only) == 1 then
 		byDef[defID] = false
 		return false
 	end
@@ -194,7 +200,83 @@ local function upload(batch)
 	end
 end
 
+local camX, camY, camZ, rotX, rotY, rotZ, fov, aspectFov
+local dirX, dirY, dirZ, screenScale
+local coverageX, coverageZ, coveragePass = 0, 0, 0
+local PAN_STEP_SQ = 8 * 8
+
+-- Approximate opaque inner radii of TA's common icons. Keep models under
+-- unfamiliar or open silhouettes, even if the whole icon quad is large.
+local coverage = {
+	["bitmaps/defaultradardot.png"] = 0.96,
+	["icons/sphere.png"] = 0.90,
+	["icons/cross.png"] = 0.54,
+	["icons/diamond.png"] = 0.70,
+	["icons/tri-up.png"] = 0.49,
+}
+
+local limitsByDef = {}
+local function iconLimits(contact)
+	local icon = Spring.GetUnitIconData(contact.id, true)
+	if not icon then return end
+	local fill = coverage[icon.fileName]
+	if not fill or icon.size <= 0 then return false end
+
+	local defID = contact.defID
+	local limits = limitsByDef[defID]
+	if not limits then
+		local d = Spring.GetUnitDefDimensions(defID)
+		if not d or d.radius <= 0 then return false end
+		-- The ghost uses the static pose. From above, tall units occupy
+		-- only their XZ footprint, not the entire bounding sphere.
+		local x = math.max(-d.minx, d.maxx)
+		local z = math.max(-d.minz, d.maxz)
+		limits = {radius = d.radius, footprintSq = math.min(d.radius ^ 2, x * x + z * z)}
+		limitsByDef[defID] = limits
+	end
+	if not limits[icon.name] then
+		-- Recoil draws radar contacts as icons regardless of UnitIconDist.
+		-- World icon half-width = 0.4 * size * sqrt(min(distance, 8000)).
+		local size = icon.size
+		if icon.radiusAdjust and icon.name ~= "default" then size = size * limits.radius / 30 end
+		local factor = (0.4 * size * fill) ^ 2
+		limits[icon.name] = {
+			top = limits.footprintSq / factor,
+			tilt = (limits.radius ^ 2 - limits.footprintSq) / factor,
+			screen = limits.radius / ((0.75 * size + 0.25) * fill),
+		}
+	end
+	return limits[icon.name]
+end
+
+local function coveredByIcon(contact)
+	if contact.iconLimits == nil then contact.iconLimits = iconLimits(contact) end
+	local limits = contact.iconLimits
+	if not limits then return false end
+	local dx, dy, dz = contact.x - camX, contact.y - camY, contact.z - camZ
+	if screenScale then
+		local depth = dx * dirX + dy * dirY + dz * dirZ
+		if depth * screenScale < limits.screen then return false end
+	else
+		-- Raised world icons can expose the model at shallow angles.
+		local horizontalSq = dx * dx + dz * dz
+		local verticalSq = dy * dy
+		if horizontalSq >= verticalSq then return false end
+		local distSq = horizontalSq + verticalSq
+		local limit = limits.top + limits.tilt * (horizontalSq / distSq)
+		if limit > 8000 or distSq < limit * limit then return false end
+	end
+	return spIsUnitIcon(contact.id) and spUnitIconGetDraw(contact.id)
+end
+
 local function refresh(frame)
+	-- Reuse coverage during small pans within a tick. Always refresh the
+	-- frustum for exposed ghosts and check newly visible contacts.
+	local dx, dz = camX - coverageX, camZ - coverageZ
+	if frame ~= lastFrame or dx * dx + dz * dz >= PAN_STEP_SQ then
+		coverageX, coverageZ = camX, camZ
+		coveragePass = coveragePass + 1
+	end
 	for i = #visible, 1, -1 do
 		visible[i].count = 0
 		visible[i] = nil
@@ -202,13 +284,18 @@ local function refresh(frame)
 	for i = 1, #active do
 		local contact = active[i]
 		local id = contact.id
-		if spIsUnitInView(id) then
+		local checkCoverage = contact.coveragePass ~= coveragePass
+		if (checkCoverage or not contact.covered) and spIsUnitInView(id) then
 			if contact.frame ~= frame then
 				-- GetUnitPosition includes the radar error for enemy contacts.
 				contact.x, contact.y, contact.z = spGetUnitPosition(id)
 				contact.frame = frame
 			end
-			if contact.x then
+			if checkCoverage then
+				contact.covered = contact.x and coveredByIcon(contact)
+				contact.coveragePass = coveragePass
+			end
+			if contact.x and not contact.covered then
 				local batch = contact.batch
 				local n = batch.count + 1
 				if n == 1 then visible[#visible + 1] = batch end
@@ -229,13 +316,24 @@ local function refresh(frame)
 	for i = 1, #visible do upload(visible[i]) end
 end
 
-local camX, camY, camZ, rotX, rotY, rotZ, fov, aspectFov
 local function viewChanged()
 	local x, y, z = spGetCameraPosition()
 	local rx, ry, rz = spGetCameraRotation()
 	local v, h = spGetCameraFOV()
+	local scale
+	if Spring.GetConfigInt("UnitIconsAsUI", 0) == 1 then
+		local w, height = Spring.GetViewGeometry()
+		local pixels = math.max(1, math.max(w, height) * 0.005 * Spring.GetConfigFloat("UnitIconScaleUI", 1))
+		scale = pixels * math.tan(math.rad(v) * 0.5) / height
+		if Spring.IsGUIHidden() and Spring.GetConfigInt("UnitIconsHideWithUI", 0) == 1 then scale = 0 end
+	end
 	if x == camX and y == camY and z == camZ and rx == rotX and ry == rotY and rz == rotZ
-		and v == fov and h == aspectFov then return false end
+		and v == fov and h == aspectFov and scale == screenScale then return false end
+	if scale ~= screenScale or rx ~= rotX or ry ~= rotY or rz ~= rotZ or y ~= camY then
+		lastFrame = nil
+	end
+	screenScale = scale
+	if screenScale then dirX, dirY, dirZ = Spring.GetCameraDirection() end
 	camX, camY, camZ, rotX, rotY, rotZ, fov, aspectFov = x, y, z, rx, ry, rz, v, h
 	return true
 end
