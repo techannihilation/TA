@@ -75,33 +75,26 @@ local Spring_GetTeamUnitCount    = Spring.GetTeamUnitCount
 local Echo                       = Spring.Echo
 local Spring_GetTeamResources    = Spring.GetTeamResources
 local Spring_SendCommands        = Spring.SendCommands
-local Spring_GetConfigInt        = Spring.GetConfigInt
 local Spring_GetMouseState       = Spring.GetMouseState
 local Spring_GetAIInfo           = Spring.GetAIInfo
 local Spring_GetTeamRulesParam   = Spring.GetTeamRulesParam
 local Spring_IsGUIHidden		 = Spring.IsGUIHidden
-local Spring_GetTeamColor		 = Spring.GetTeamColor
 local Spring_GetMyTeamID		 = Spring.GetMyTeamID
 local Spring_AreTeamsAllied		 = Spring.AreTeamsAllied
 
 local GetCameraState = Spring.GetCameraState
 local SetCameraState = Spring.SetCameraState
-local GetCameraNames = Spring.GetCameraNames
 
 local gl_Texture          = gl.Texture
 local gl_Rect             = gl.Rect
-local gl_TexRect          = gl.TexRect
 local gl_Color            = gl.Color
 local gl_CreateList	      = gl.CreateList
-local gl_BeginEnd         = gl.BeginEnd
 local gl_DeleteList	      = gl.DeleteList
 local gl_CallList         = gl.CallList
 local MainList, Background
 local roster = { dirty = true }
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local gl_Text = ui.Text
-local gl_GetTextWidth	  = gl.GetTextWidth
-local gl_GetTextHeight  = gl.GetTextHeight
 
 --------------------------------------------------------------------------------
 -- IMAGES
@@ -120,32 +113,19 @@ local pics = {
 	energyPic       = imageDirectory.."energy.dds",
 	metalPic        = imageDirectory.."metal.dds",
 	notFirstPic     = imageDirectory.."notfirst.dds",
-	notFirstPicWO   = imageDirectory.."notfirstwo.png",
 	pingPic         = imageDirectory.."ping.dds",
 	cpuPic          = imageDirectory.."cpu.dds",
-	selectPic       = imageDirectory.."select.png",
 	barPic          = imageDirectory.."bar.png",
 	pointPic        = imageDirectory.."point.dds",
 	lowPic          = imageDirectory.."low.dds",
 	arrowPic        = imageDirectory.."arrow.dds",
 	takePic         = imageDirectory.."take.dds",
-	takebPic        = imageDirectory.."takeb.png",
 	cameraPic       = imageDirectory.."camera.dds",
-	readyTexture    = imageDirectory.."indicator.dds",
-	drawPic         = imageDirectory.."draw.dds",
-	allyPic         = imageDirectory.."ally.dds",
-	specPic         = imageDirectory.."spec.png",
-	
-	rank0      = imageDirectory.."ranks/rank0.dds",
-	rank1      = imageDirectory.."ranks/rank1.dds",
-	rank2      = imageDirectory.."ranks/rank2.dds",
-	rank3      = imageDirectory.."ranks/rank3.dds",
-	rank4      = imageDirectory.."ranks/rank4.dds",
-	rank5      = imageDirectory.."ranks/rank5.dds",
-	rank6      = imageDirectory.."ranks/rank6.dds",
-	rank7      = imageDirectory.."ranks/rank7.dds",
-	rank8      = imageDirectory.."ranks/rank_unknown.dds",
 }
+local rankIcons = {}
+for rank = 0, 7 do
+	rankIcons[rank] = imageDirectory .. "ranks/rank" .. rank .. ".dds"
+end
 
 local sidePics        = {}  -- loaded in SetSidePics function
 local originalColourNames = {} -- loaded in SetOriginalColourNames, format is originalColourNames['name'] = colourString
@@ -168,7 +148,6 @@ local pingCpuColors   = {
 
 local blink           = true
 local lastTime        = 0
-local blinkTime       = 0
 local now             = 0
 
 --------------------------------------------------------------------------------
@@ -197,7 +176,6 @@ local myLastCameraState
 --------------------------------------------------------------------------------
 
 local playSounds = true
-local buttonclick = 'LuaUI/Sounds/buildbar_waypoint.wav'
 local sliderdrag = 'LuaUI/Sounds/buildbar_rem.wav'
 
 local lastActivity = {}
@@ -259,7 +237,6 @@ local widgetRelRight = 0
 
 local vsx,vsy  			= gl.GetViewSizes()
 
-local openClose     	= 0
 local widgetTop     	= 0
 local widgetRight   	= 1
 local widgetHeight  	= 0
@@ -272,7 +249,6 @@ local expandDown    	= false
 local expandLeft    	= true
 local right
 
-local activePlayers  	= {}
 local labelOffset    	= 18
 local separatorOffset	= 4
 local playerOffset   	= 17
@@ -291,168 +267,25 @@ local specListShow = true
 --------------------------------------------------
 
 
-local m_indent, m_rank, m_side, m_ID, m_name, m_share, m_cpuping
-local position = 1
-m_indent = {
-	name	  = "indent",
-	spec      = true, --display for specs?
-	play      = true, --display for players?
-	active    = true, --display? (overrides above)
-	default   = true, --display by default?
-	width     = 2,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_ID = {
-	name	  = "id",
-	spec      = true,
-	play      = true,
-	active    = false,
-	width     = 14,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_rank = {
-	name	  = "rank",
-	spec      = true, --display for specs?
-	play      = true, --display for players?
-	active    = true, --display? (overrides above)
-	default   = false, --display by default?
-	width     = 16,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_country = {
-	name	  = "country",
-	spec      = true,
-	play      = true,
-	active    = true,
-	default   = true,
-	width     = 16,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_side = {
-	name	  = "side",
-	spec      = true,
-	play      = true,
-	active    = false,
-	width     = 18,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_skill = {
-	name	  = "skill",
-	spec      = true,
-	play      = true,
-	active    = true,
-	width     = 16,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_name = {
-	name      = "name",
-	spec      = true,
-	play      = true,
-	active    = true,
-	width     = 10,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_cpuping = {
-	name 	  = "cpuping",
-	spec      = true,
-	play      = true,
-	active    = true,
-	width     = 33,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_resources = {
-	name 	    = "resources",
-	spec      = true,
-	play      = true,
-	active    = true,
-	width     = 20,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-m_share = {
-	name 	  = "share",
-	spec      = false,
-	play      = true,
-	active    = true,
-	width     = 50,
-	position  = position,
-	posX      = 0,
-}
-position = position + 1
-
-local fixedallies = tonumber(Spring.GetModOptions().fixedallies)
-local drawAllyButton = false --(not fixedallies or fixedallies == 0)
-m_alliance = {
-	name 	  = "ally",
-	spec      = false,
-	play      = true,
-	active    = true,
-	width     = 16,
-	position  = position,
-	posX      = 0,
-}
-if not drawAllyButton then
-	m_alliance.width = 0
-end
-
+-- Layout order is fixed. Only named columns have a saved visibility preference.
+local m_indent    = {name = "indent",    active = true,  width = 2}
+local m_teamID    = {width = 14}
+local m_rank      = {name = "rank",      active = true,  width = 16}
+local m_country   = {name = "country",   active = true,  width = 16}
+local m_side      = {name = "side",      active = false, width = 18}
+local m_skill     = {name = "skill",     active = true,  width = 16}
+local m_name      = {name = "name",      active = true,  width = 10}
+local m_cpuping   = {name = "cpuping",   active = true,  width = 33}
+local m_resources = {name = "resources", active = true,  width = 20}
+local m_share     = {name = "share",     active = true,  width = 50}
 local modules = {
-	m_indent,
-	m_rank,
-	m_country,
-	m_ID,
-	m_side,
-	m_name,
-	m_skill,
-	m_resources,
-	m_cpuping,
-	m_alliance,
-	m_share,
+	m_indent, m_teamID, m_rank, m_country, m_side, m_skill, m_name,
+	m_cpuping, m_resources, m_share,
 }
 
-local m_point = {
-	active = true,
-	defaut = true,			-- defaults dont seem to be accesible on widget data load
-}
-
-local m_take = {
-	active = true,
-	default = true,
-}
-
-local m_seespec = {
-	active = true,
-	default = true,
-}
-
+local showPoints, showTake = true, true
 
 local specsLabelOffset = 0
-local teamsizeVersusText = ""
 
 ---------------------------------------------------------------------------------------------------
 --  Geometry
@@ -465,10 +298,9 @@ local function showUnitCount(data)
 	return gameStarted and not mySpecStatus and data.team == myTeamID
 end
 
-table.sort(modules, function(a, b) return a.position < b.position end)
-
 local function SetModulesPositionX()
 	local nameWidth = 56
+	m_teamID.width = 14
 	-- Keep the columns fixed while the unit count gains digits.
 	if gameStarted and not mySpecStatus then
 		local limit = Spring.GetTeamMaxUnits(myTeamID)
@@ -481,6 +313,9 @@ local function SetModulesPositionX()
 			if data.spec then
 				nameWidth = math.max(nameWidth, ui.Width(data.name, statSize) + 4)
 			else
+				if data.team and data.team >= 10 then
+					m_teamID.width = math.max(m_teamID.width, math.ceil(ui.Width(tostring(data.team), statSize)) + 4)
+				end
 				hasCountry = hasCountry or (data.country and data.country ~= "" and data.country ~= "??")
 				hasRank = hasRank or (data.rank and data.rank >= 0 and data.rank <= 7)
 				hasSkill = hasSkill or (data.skill and data.skill ~= "")
@@ -498,7 +333,7 @@ local function SetModulesPositionX()
 	m_indent.width = mySpecStatus and 9 or 2
 	local width = 2
 	for _, module in ipairs(modules) do
-		local enabled = module.active and ((mySpecStatus and module.spec) or (not mySpecStatus and module.play))
+		local enabled = module == m_teamID or (module.active and (module ~= m_share or not mySpecStatus))
 		if module == m_country or module == m_rank or module == m_skill then enabled = module.visible end
 		module.span = enabled and module.width or 0
 		if module ~= m_name then width = width + module.span end
@@ -849,7 +684,6 @@ function InitializePlayers()
 end
 
 function GetAllPlayers()
-	local noplayer
 	local allteams   = Spring_GetTeamList()
 	teamN = table.maxn(allteams) - 1               --remove gaia
 	for i = 0,teamN-1 do
@@ -961,7 +795,6 @@ function CreatePlayer(playerID)
 		red              = tred,
 		green            = tgreen,
 		blue             = tblue,
-		dark             = GetDark(tred,tgreen,tblue),
 		side             = tside,
 		pingLvl          = tpingLvl,
 		cpuLvl           = tcpuLvl,
@@ -1035,7 +868,6 @@ function CreatePlayerFromTeam(teamID) -- for when we don't have a human player o
 		red              = tred,
 		green            = tgreen,
 		blue             = tblue,
-		dark             = GetDark(tred, tgreen, tblue),
 		side             = tside,
 		totake           = ttotake,
 		dead             = tdead,
@@ -1086,13 +918,6 @@ function UpdatePlayerResources()
 	end
 	return changed
 end
-
-function GetDark(red,green,blue)                  	
-	-- Determines if the player color is dark (i.e. if a white outline for the sidePic is needed)
-	if red + green*1.2 + blue*0.4 < 0.8 then return true end
-	return false
-end
-
 
 function SetOriginalColourNames()
 	-- Saves the original team colours associated to team teamID
@@ -1176,7 +1001,6 @@ function SortAllyTeams(vOffset)
 	local allyTeamID
 	local allyTeamList = Spring_GetAllyTeamList()
 	local firstenemy = true
-	local isFirstDrawnTeam = true
 	allyTeamsCount = table.maxn(allyTeamList)-1
     
 	--find own ally team
@@ -1350,9 +1174,8 @@ local function updateTip(mouseX, mouseY)
 			local ally = data.allyteam == myAllyTeamID
 			if not data.spec then
 				if drawList[i - 1] == -1 and not mySpecStatus then
-					if ally and m_take.active and data.totake and data.team ~= myTeamID then TakeTip(mouseX) end
+					if ally and showTake and data.totake and data.team ~= myTeamID then TakeTip(mouseX) end
 					if ally and m_share.active and not data.dead then ShareTip(mouseX, data.team) end
-					if drawAllyButton and not data.dead then AllyTip(mouseX, id) end
 				end
 				if m_resources.active and (mySpecStatus or ally) and aliveAllyTeams[data.allyteam]
 					and data.energyStorage and data.energyStorage > 0 then
@@ -1363,7 +1186,7 @@ local function updateTip(mouseX, mouseY)
 			if m_cpuping.active and data.cpuLvl then
 				PingCpuTip(mouseX, data.ping, data.cpu, lastFpsData[id], lastGpuMemData[id], lastSystemData[id], data.name)
 			end
-			if m_point.active and data.pointTime and (ally or mySpecStatus) then PointTip(mouseX) end
+			if showPoints and data.pointTime and (ally or mySpecStatus) then PointTip(mouseX) end
 			return
 		end
 	end
@@ -1644,165 +1467,53 @@ function DrawSeparator(vOffset)
 	gl_Color(1,1,1)
 end
 
-function DrawLabelRightside(text, vOffset)
-	local textLength = (gl_GetTextWidth(text)*12)*widgetScale
-	gl_Text(text, widgetRight - textLength, widgetPosY + widgetHeight -vOffset+7.5, 12, "n", 1,1,1,0.13)
-end
-
-
-function RecvPlayerBetList(newPlayerBetList)
-	playerBetList = newPlayerBetList or {}
-end
-
 function DrawPlayer(playerID, leader, vOffset)
-	local rank           = player[playerID].rank
-	local skill	         = player[playerID].skill
-	local name           = player[playerID].name
-	local team           = player[playerID].team
-	local allyteam       = player[playerID].allyteam
-	local red            = player[playerID].red
-	local green          = player[playerID].green
-	local blue           = player[playerID].blue
-	local dark           = player[playerID].dark
-	local pingLvl        = player[playerID].pingLvl
-	local cpuLvl         = player[playerID].cpuLvl
-	local cpu            = player[playerID].cpu
-	local country        = player[playerID].country
-	local spec           = player[playerID].spec
-	local totake         = player[playerID].totake
-	local needm          = player[playerID].needm
-	local neede          = player[playerID].neede
-	local dead           = player[playerID].dead
-	local alliances      = player[playerID].alliances
-	local posY           = widgetPosY + widgetHeight - vOffset
-	
-	local alpha = 0.44-- alpha used to show inactivity for specs
-	
-	if WG['betfrontend'] ~= nil then
-		--playerScores = WG['betfrontend'].GetPlayerScores()
-	end
-	
-	--if mySpecStatus then
-		alpha = 0.33
-		local alphaActivity = 0
-		-- keyboard/mouse activity
-		if lastActivity[playerID] ~= nil and type(lastActivity[playerID]) == "number" then
-				alphaActivity = (8 - math.floor(now-lastActivity[playerID])) / 5.5
-				if alphaActivity > 1 then alphaActivity = 1 end
-				if alphaActivity < 0 then alphaActivity = 0 end
-				alphaActivity = 0.33 + (alphaActivity*0.21)
-				alpha = alphaActivity
-		end
-		-- camera activity
-		if recentBroadcasters[playerID] ~= nil and type(recentBroadcasters[playerID]) == "number" then
-			local alphaCam = (13 - math.floor(recentBroadcasters[playerID])) / 8.5
-			if alphaCam > 1 then alphaCam = 1 end
-			if alphaCam < 0 then alphaCam = 0 end
-			alpha = 0.33 + (alphaCam*0.42)
-			if alpha < alphaActivity then alpha = alphaActivity end
-		end
-	--else
-	--	alpha = 0.44
-	--end
+	local data = player[playerID]
+	local team, allyteam = data.team, data.allyteam
+	local posY = widgetPosY + widgetHeight - vOffset
+	local locked = lockPlayerID == playerID
+	if locked then DrawCamera(posY, true) end
 
-	if (lockPlayerID ~= nil and lockPlayerID == playerID) then -- active
-		DrawCamera(posY, true)
+	if not data.spec then
+		if not data.dead and data.alliances and #data.alliances > 0 then
+			DrawAlliances(data.alliances, posY)
+		end
+		if leader then
+			if mySpecStatus then
+				if m_indent.active and Spring_GetMyTeamID() == team then DrawDot(posY) end
+			elseif allyteam == myAllyTeamID then
+				if showTake and data.totake and team ~= myTeamID then DrawTakeSignal(posY) end
+				if m_share.active and not data.dead then DrawShareButtons(posY, data.needm, data.neede) end
+			end
+			if m_skill.visible and data.skill and data.skill ~= "" then
+				DrawSkill(data.skill, posY, data.red, data.green, data.blue)
+			end
+		end
+
+		-- Every co-op player shares the same team ID. AI row keys are synthetic.
+		DrawTeamID(team, posY, data.dead)
+		if m_rank.visible then DrawRank(data.rank, posY) end
+		if m_country.visible and data.country ~= "" then DrawCountry(data.country, posY) end
+		if data.name ~= absentName and m_side.active then DrawSidePic(team, playerID, posY, leader) end
+		if m_name.active then DrawName(data.name, team, posY, playerID) end
+		if m_resources.active and aliveAllyTeams[allyteam] and (mySpecStatus or myAllyTeamID == allyteam)
+			and data.energy and data.energyStorage and data.energyStorage > 0 then
+			DrawResources(data.energy, data.energyStorage, data.metal, data.metalStorage, posY, data.dead)
+		end
+	elseif specListShow and m_name.active then
+		if playerSpecs[playerID] and not locked and type(recentBroadcasters[playerID]) == "number" then
+			DrawCamera(posY, false)
+		end
+		if playerScores[playerID] then DrawChips(playerID, posY) end
+		DrawSmallName(data.name, team, posY, playerID)
 	end
 
-	if spec == false then --player
-		if not dead and alliances ~= nil and #alliances > 0 then
-			DrawAlliances(alliances, posY)
-		end
-		if leader == true then                              -- take / share buttons
-			if mySpecStatus == false then
-				if allyteam == myAllyTeamID then
-					if m_take.active == true then
-						if totake == true and team ~= myTeamID then
-							DrawTakeSignal(posY)
-						end
-					end
-					if m_share.active == true and dead ~= true then
-						DrawShareButtons(posY, needm, neede)
-					end
-				end
-			else
-				if m_indent.active == true and Spring_GetMyTeamID() == team then
-					DrawDot(posY)
-				end
-			end
-			gl_Color(red,green,blue,1)
-			if m_ID.active == true then
-				DrawID(team, posY, dark, dead)
-			end
-			if m_skill.visible and skill and skill ~= "" then
-				DrawSkill(skill, posY, red, green, blue)
-			end
-		end
-		gl_Color(red,green,blue,1)
-		if m_rank.visible then
-			DrawRank(rank, posY)
-		end
-		if m_country.visible and country ~= "" then
-			DrawCountry(country, posY)
-		end
-		if name ~= absentName and m_side.active then
-			DrawSidePic(team, playerID, posY, leader)
-		end
-		gl_Color(red,green,blue,1)
-		if m_name.active == true then
-			DrawName(name, team, posY, dark, playerID)
-		end
-		if m_alliance.active == true and drawAllyButton and not mySpecStatus and not dead and team ~= myTeamID then
-			DrawAlly(posY, player[playerID].team)
-		end
-		
-		if m_resources.active and aliveAllyTeams[allyteam] ~= nil and player[playerID].energy ~= nil then
-			if mySpecStatus or myAllyTeamID == allyteam then
-				local e = player[playerID].energy
-				local es = player[playerID].energyStorage
-				local m = player[playerID].metal
-				local ms = player[playerID].metalStorage
-				if es and es > 0 then
-					DrawResources(e, es, m, ms, posY, dead)
-				end
-			end
-		end
-	else -- spectator
-		gl_Color(1,1,1,1)
-		if specListShow == true and m_name.active == true then
-		
-			if playerSpecs[playerID] ~= nil and (lockPlayerID ~= nil and lockPlayerID ~= playerID or lockPlayerID == nil) then 
-				if recentBroadcasters[playerID] ~= nil and type(recentBroadcasters[playerID]) == "number" then
-					DrawCamera(posY, false)
-				end
-			end
-			if playerScores[playerID] ~= nil then
-				DrawChips(playerID, posY)
-			end
-			DrawSmallName(name, team, posY, false, playerID, alpha)
-		end		
-		
+	if m_cpuping.active and data.cpuLvl then
+		DrawPingCpu(data.pingLvl, data.cpuLvl, posY, data.spec, data.cpu, lastFpsData[playerID])
 	end
-	
-	if m_cpuping.active == true then
-		if cpuLvl ~= nil then                              -- draws CPU usage and ping icons (except AI and ghost teams)
-			DrawPingCpu(pingLvl,cpuLvl,posY,spec,cpu,lastFpsData[playerID])
-		end
-	end
-	
 	gl_Color(1,1,1,1)
-	if playerID < 64 then
-	
-		if m_point.active then
-			if player[playerID].pointTime ~= nil then
-				if player[playerID].allyteam == myAllyTeamID or mySpecStatus == true then
-					--if blink == true then
-						DrawPoint(posY, player[playerID].pointTime-now)
-					--end
-				end
-			end
-		end
-		
+	if showPoints and playerID < 64 and data.pointTime and (allyteam == myAllyTeamID or mySpecStatus) then
+		DrawPoint(posY, data.pointTime - now)
 	end
 	gl_Texture(false)
 end
@@ -1886,29 +1597,8 @@ function DrawSidePic(team, playerID, posY, leader)
 end
 
 function DrawRank(rank, posY)
-	if rank == 0 then
-		DrawRankImage(pics["rank0"], posY)
-	elseif rank == 1 then
-		DrawRankImage(pics["rank1"], posY)
-	elseif rank == 2 then
-		DrawRankImage(pics["rank2"], posY)
-	elseif rank == 3 then
-		DrawRankImage(pics["rank3"], posY)
-	elseif rank == 4 then
-		DrawRankImage(pics["rank4"], posY)
-	elseif rank == 5 then
-		DrawRankImage(pics["rank5"], posY)
-	elseif rank == 6 then
-		DrawRankImage(pics["rank6"], posY)
-	elseif rank == 7 then
-		DrawRankImage(pics["rank7"], posY)
-	else
-		--DrawRankImage(rank8, posY)
-	end
-	gl_Color(1,1,1,1)
-end
-
-function DrawRankImage(rankImage, posY)
+	local rankImage = rankIcons[rank]
+	if not rankImage then return end
 	gl_Color(1,1,1)
 	gl_Texture(rankImage)
 	DrawRect(m_rank.posX + widgetPosX + 1, posY+1, m_rank.posX + widgetPosX + 15, posY + 15)
@@ -1930,16 +1620,6 @@ end
 function DrawRect(px,py,sx,sy)
 	--local px,py,sx,sy,cs = math.floor(px),math.floor(py),math.ceil(sx),math.ceil(sy),math.floor(cs)
 	gl.BeginEnd(GL.QUADS, RectQuad, px,py,sx,sy)
-end
-
-function DrawAlly(posY, team)
-	if Spring_AreTeamsAllied(team, myTeamID) then
-		gl_Color(0,1,0, 0.44)
-	else
-		gl_Color(1,0,0, 0.44)
-	end
-	gl_Texture(pics["allyPic"])
-	DrawRect(m_alliance.posX + widgetPosX + 3, posY+1, m_alliance.posX + widgetPosX + 17, posY + 15)
 end
 
 function DrawCountry(country, posY)
@@ -2001,7 +1681,7 @@ function DrawState(playerID, posX, posY)
 			end
 		end
 	end
-	gl_Texture(pics["readyTexture"])
+	gl_Texture(pics.currentPic)
 	DrawRect(posX, posY, posX + 16, posY + 16)
 	gl_Color(1,1,1,1)
 end
@@ -2021,7 +1701,7 @@ function DrawAlliances(alliances, posY)		-- still a problem is that teams with t
 	gl_Color(1,1,1,1)
 end
 
-function DrawName(name, team, posY, dark, playerID)
+function DrawName(name, team, posY, playerID)
 	local data = player[playerID]
 	local x = m_name.posX + widgetPosX
 	local edge = x + m_name.width - 2
@@ -2049,11 +1729,23 @@ function DrawName(name, team, posY, dark, playerID)
 	gl_Color(1,1,1,1)
 end
 
-function DrawSmallName(name, team, posY, dark, playerID, alpha)
+local function spectatorAlpha(playerID)
+	local activity, camera = lastActivity[playerID], recentBroadcasters[playerID]
+	local alpha = 0.33
+	if type(activity) == "number" then
+		alpha = alpha + 0.21 * math.max(0, math.min(1, (8 - math.floor(now - activity)) / 5.5))
+	end
+	if type(camera) == "number" then
+		alpha = math.max(alpha, 0.33 + 0.42 * math.max(0, math.min(1, (13 - math.floor(camera)) / 8.5)))
+	end
+	return math.min(1, alpha + 0.2)
+end
+
+function DrawSmallName(name, team, posY, playerID)
 	if team == nil then return end
 	local size = math.min(statSize, (m_name.width - 4) / math.max(ui.Width(name, 1), 1))
 	if originalColourNames[playerID] then name = originalColourNames[playerID] .. name end
-	local r, g, b, a = 1, 1, 1, math.min(1, alpha + 0.2)
+	local r, g, b, a = 1, 1, 1, spectatorAlpha(playerID)
 	if playerSpecs[playerID] then
 		r, g, b = Spring_GetTeamColor(team)
 		r, g, b, a = 0.18 + r * 0.82, 0.18 + g * 0.82, 0.18 + b * 0.82, 0.85
@@ -2062,8 +1754,9 @@ function DrawSmallName(name, team, posY, dark, playerID, alpha)
 	gl_Color(1, 1, 1, 1)
 end
 
-function DrawID(playerID, posY, dark, dead)
-	gl_Text(playerID, m_ID.posX + widgetPosX + m_ID.width / 2, ui.TextBaseline(posY + 8, statSize), statSize, "cxn", 1, 1, 1, dead and 0.4 or 0.64)
+function DrawTeamID(teamID, posY, dead)
+	local x = widgetPosX + m_teamID.posX + m_teamID.width / 2
+	gl_Text(teamID, x, ui.TextBaseline(posY + 8, statSize), statSize, "cxn", 1, 1, 1, dead and 0.65 or 1)
 	gl_Color(1, 1, 1, 1)
 end
 
@@ -2151,17 +1844,6 @@ function ShareTip(mouseX, team)
 		tipText = action .. (dx <= 33 and "Energy" or "Metal")
 	end
 end
-
-function AllyTip(mouseX, playerID)
-	if mouseX >= widgetPosX + (m_alliance.posX  + 1) * widgetScale and mouseX <=  widgetPosX + (m_alliance.posX + 11) * widgetScale then		
-		if Spring_AreTeamsAllied(player[playerID].team, myTeamID) then
-			tipText = "Click to become enemy"
-		else
-			tipText = "Click to become ally"
-		end
-	end
-end
-
 
 function ResourcesTip(mouseX, e, es, ei, m, ms, mi)
 	if mouseX >= widgetPosX + (m_resources.posX  + 1) * widgetScale and mouseX <=  widgetPosX + (m_resources.posX + m_resources.width) * widgetScale then	
@@ -2372,7 +2054,7 @@ function widget:MousePress(x,y,button) --super ugly code here
 	local posY
 	local clickTime = totalTime
 	if button == 1 then
-		local alt,ctrl,meta,shift = Spring.GetModKeyState() 
+		local _, ctrl = Spring.GetModKeyState()
 		local doubleClickTeam = unitClickTeam
 		unitClickTeam = nil
 		-- spectators label onclick
@@ -2387,7 +2069,6 @@ function widget:MousePress(x,y,button) --super ugly code here
 		for _,i in ipairs(drawList) do  -- i = object #
 			if i > -1 then
 				clickedPlayer = player[i]
-				clickedPlayer.id = i
 				clickedName = clickedPlayer.name
 				posY = widgetPosY + widgetHeight - clickedPlayer.posY
 			end
@@ -2398,7 +2079,7 @@ function widget:MousePress(x,y,button) --super ugly code here
 					t = true
 				else
 					t = false
-					if m_point.active  then
+					if showPoints then
 						if i > -1 and i < 64 then
 							if clickedPlayer.pointTime ~= nil then
 								if right == true then
@@ -2440,7 +2121,7 @@ function widget:MousePress(x,y,button) --super ugly code here
 			else
 				if t == true then
 					if clickedPlayer.allyteam == myAllyTeamID then
-						if m_take.active == true then
+						if showTake then
 							if clickedPlayer.totake == true then
 								if right == true then
 									if IsOnRect(x,y, widgetPosX - 57, posY ,widgetPosX - 12, posY + 17) then                            --take button
@@ -2489,19 +2170,8 @@ function widget:MousePress(x,y,button) --super ugly code here
 				else
 					t = false
 					if i > -1 and i < 64 then
-						--ally button
-						if m_alliance.active == true and drawAllyButton and not mySpecStatus and player[i] ~= nil and player[i].dead ~= true and i ~= myPlayerID then    
-							if IsOnRect(x, y, m_alliance.posX + widgetPosX +1, posY, m_alliance.posX + widgetPosX + m_alliance.width,posY+16) then
-								if Spring_AreTeamsAllied(player[i].team, myTeamID) then
-									Spring_SendCommands("ally "..player[i].allyteam.." 0")
-								else
-									Spring_SendCommands("ally "..player[i].allyteam.." 1")
-								end
-								return true 
-							end
-						end
 						--point
-						if m_point.active then
+						if showPoints then
 							if clickedPlayer.pointTime ~= nil then
 								if clickedPlayer.allyteam == myAllyTeamID then
 									if right == true then
@@ -2603,45 +2273,33 @@ end
 --  Save/load
 ---------------------------------------------------------------------------------------------------
 
-function widget:GetConfigData(data)      -- save
-	if m_side ~= nil then
-		
-		--put module.active into a table
-		local m_active_Table = {}
-		for n,module in pairs(modules) do
-			m_active_Table[module.name] = module.active
-		end
-	
-		local settings = {
-			--view
-			customScale        = customScale,
-			widgetScale        = widgetScale,
-			vsx                = vsx,
-			vsy                = vsy,
-			widgetRelRight	   = widgetRelRight, 
-			widgetPosX         = widgetPosX,
-			widgetPosY         = widgetPosY,
-			widgetRight        = widgetRight,
-			widgetTop          = widgetTop,
-			expandDown         = expandDown,
-			expandLeft         = expandLeft,
-			specListShow       = specListShow,
-			m_pointActive      = m_point.active,
-			m_takeActive       = m_take.active,
-			m_seespecActive    = m_seespec.active,
-			m_active_Table	   = m_active_Table,
-			cpuText            = cpuText,
-			lockPlayerID       = lockPlayerID,
-			specListShow       = specListShow,
-			gameFrame          = Spring.GetGameFrame(),
-			lastSystemData     = lastSystemData,
-			alwaysHideSpecs    = alwaysHideSpecs,
-			--lockcameraHideEnemies = lockcameraHideEnemies,
-			--lockcameraLos      = lockcameraLos,
-		}
-		
-		return settings
+function widget:GetConfigData()
+	local active = {}
+	for _, module in ipairs(modules) do
+		if module.name then active[module.name] = module.active end
 	end
+	return {
+		alwaysHideSpecs = alwaysHideSpecs,
+		customScale = customScale,
+		widgetScale = widgetScale,
+		vsx = vsx,
+		vsy = vsy,
+		widgetRelRight = widgetRelRight,
+		widgetPosX = widgetPosX,
+		widgetPosY = widgetPosY,
+		widgetRight = widgetRight,
+		widgetTop = widgetTop,
+		expandDown = expandDown,
+		expandLeft = expandLeft,
+		specListShow = specListShow,
+		m_pointActive = showPoints,
+		m_takeActive = showTake,
+		m_active_Table = active,
+		cpuText = cpuText,
+		lockPlayerID = lockPlayerID,
+		gameFrame = Spring.GetGameFrame(),
+		lastSystemData = lastSystemData,
+	}
 end
 
 function widget:SetConfigData(data)      -- load
@@ -2657,19 +2315,10 @@ function widget:SetConfigData(data)      -- load
 		alwaysHideSpecs = data.alwaysHideSpecs
 	end
 
-	if data.lockcameraHideEnemies ~= nil then
-		--lockcameraHideEnemies = data.lockcameraHideEnemies
-	end
-
-	if data.lockcameraLos ~= nil then
-		--lockcameraLos = data.lockcameraLos
-	end
-
 	--view
 	if data.expandDown ~= nil and data.widgetRight ~= nil then
 		expandDown   = data.expandDown
 		expandLeft   = data.expandLeft
-		specListShow = data.specListShow
 		-- Old saves stored the inside edge including a scaled margin.
 		-- Dock near-edge positions again, leaving manually moved panels alone.
 		local previousHeight = data.vsy or vsy
@@ -2712,37 +2361,15 @@ function widget:SetConfigData(data)      -- load
 		cpuText = data.cpuText
 	end
 	
-	--not technically modules
-	m_point.active = true -- m_point.default doesnt work
-	if data.m_pointActive ~= nil then
-		m_point.active = data.m_pointActive
-	end
-	m_take.active = true -- m_take.default doesnt work
-	if data.m_takeActive ~= nil then
-		m_take.active = data.m_takeActive
-	end
-	m_seespec.active = true -- m_seespec.default doesnt work
-	if data.m_seespecActive ~= nil then
-		m_seespec.active = data.m_seespecActive
-	end
-	--load module.active from table
-	local m_active_Table = data.m_active_Table or {}
-	for name,active in pairs(m_active_Table) do
-		--find module with matching name 
-		for _,module in pairs(modules) do
-			if module.name == name then
-				if name == "ally" then
-					module.active = true
-				else
-					module.active = module.default
-					if active ~= nil then
-						module.active = active
-					end
-				end
-			end
+	showPoints = data.m_pointActive ~= false
+	showTake = data.m_takeActive ~= false
+	local active = data.m_active_Table or {}
+	for _, module in ipairs(modules) do
+		if module.name and active[module.name] ~= nil then
+			module.active = active[module.name]
 		end
 	end
-	
+
 	if data.lastSystemData ~= nil and data.gameFrame ~= nil and data.gameFrame <= Spring.GetGameFrame() and data.gameFrame > Spring.GetGameFrame()-300 then
 		lastSystemData = data.lastSystemData
 	end
@@ -2800,7 +2427,6 @@ function CheckPlayersChange()
 				end
 				player[i].team = teamID
 				player[i].red, player[i].green, player[i].blue = Spring_GetTeamColor(teamID)
-				player[i].dark = GetDark(player[i].red, player[i].green, player[i].blue)
 				player[i].skill = GetSkill(i)
 				sorting = true
 			end
@@ -3024,19 +2650,10 @@ function widget:ViewResize(viewSizeX, viewSizeY)
 	mainListDirty = true
 end
 
-function widget:MapDrawCmd(playerID, cmdType, px, py, pz)           -- get the points drawn (to display point indicator)
-	if m_point.active then
-		if cmdType == "point" then
-			player[playerID].pointX = px
-			player[playerID].pointY = py
-			player[playerID].pointZ = pz
-			player[playerID].pointTime = now + pointDuration
-		end
-	end
-	
-	local osClock = os.clock()
-	if cmdType == 'line' then
-		--mapDrawNicknameTime[playerID] = osClock
-		--AddCommandSpotter('map_draw', x, y, z, osClock, false, playerID)
+function widget:MapDrawCmd(playerID, cmdType, px, py, pz)
+	if showPoints and cmdType == "point" and player[playerID] then
+		local data = player[playerID]
+		data.pointX, data.pointY, data.pointZ = px, py, pz
+		data.pointTime = now + pointDuration
 	end
 end
