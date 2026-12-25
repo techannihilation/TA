@@ -15,8 +15,10 @@ local origin = {0, 0, 0}
 local layout = {
   {id = 1, name = "offsetSize", size = 4},
   {id = 2, name = "tintPiece", size = 4},
-  {id = 3, name = "instanceData", size = 4, type = GL.UNSIGNED_INT},
+  {id = 3, name = "lightMult", size = 1},
+  {id = 4, name = "instanceData", size = 4, type = GL.UNSIGNED_INT},
 }
+local stride = 13
 
 function EnergyGlow.GetInfo()
   return {name = "EnergyGlow", layer = 16, shader = true}
@@ -29,7 +31,7 @@ function EnergyGlow.Initialize()
       layout(location = 0) in vec2 corner;
       layout(location = 1) in vec4 offsetSize;
       layout(location = 2) in vec4 tintPiece;
-      layout(location = 3) in uvec4 instanceData;
+      layout(location = 4) in uvec4 instanceData;
       vec3 emitterPosition(out float pulse, float seconds) {
         vec3 offset = offsetSize.xyz;
         if (tintPiece.w > 0.0) {
@@ -103,6 +105,7 @@ function EnergyGlow.Create(options)
   return setmetatable({
     unit = options.unit, piecenum = options.piecenum, pos = options.pos or origin,
     size = options.size, color = options.color, onActive = options.onActive,
+    lightMult = options.lightMult or 1.0,
     layer = options.layer or EnergyGlow.pi.layer, priority = options.priority,
     dieGameFrame = math.huge, noIconDraw = true,
   }, EnergyGlow)
@@ -121,10 +124,11 @@ local function rebuild(batch, groups)
       for i = 1, #group do
         local fx = group[i]
         if fx.visible then
-          local p, c, n = fx.pos, fx.color, count * 12
+          local p, c, n = fx.pos, fx.color, count * stride
           data[n+1], data[n+2], data[n+3], data[n+4] = p[1], p[2], p[3], fx.size
           data[n+5], data[n+6], data[n+7], data[n+8] = c[1], c[2], c[3], fx.piecenum or 0
-          data[n+9], data[n+10], data[n+11], data[n+12] = 0, 0, 0, 0
+          data[n+9] = fx.lightMult
+          data[n+10], data[n+11], data[n+12], data[n+13] = 0, 0, 0, 0
           count = count + 1
           ids[count] = unitID
         end
@@ -135,8 +139,8 @@ local function rebuild(batch, groups)
   batch.count, batch.dirty = count, false
   if count == 0 then return end
   batch:Reserve(count)
-  batch.instances:Upload(data, -1, 0, 1, count * 12)
-  batch.instances:InstanceDataFromUnitIDs(ids, 3)
+  batch.instances:Upload(data, -1, 0, 1, count * stride)
+  batch.instances:InstanceDataFromUnitIDs(ids, 4)
 end
 
 function EnergyGlow.DrawLayer(groups, layer)
