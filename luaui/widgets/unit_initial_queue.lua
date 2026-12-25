@@ -423,6 +423,17 @@ function widget:DrawScreen()
 	end
 end
 
+local function BuildAtCursor(mx, my, confirm)
+	local _, pos = Spring.TraceScreenRay(mx, my, true, true)
+	if not pos then return end
+	local facing = Spring.GetBuildFacing()
+	local place = isMex[selDefID] and WG.techa_mex_snap or Spring.Pos2BuildPos
+	local x, y, z, originalX = place(selDefID, pos[1], pos[2], pos[3], facing, confirm)
+	local build = {selDefID, x, y, z, facing}
+	if confirm and originalX then build.snapped = true end
+	return build
+end
+
 function widget:DrawWorld()
 	--don"t draw anything once the game has started; after that engine can draw queues itself
 	if gameStarted then return end
@@ -433,14 +444,7 @@ function widget:DrawWorld()
 
 	if selDefID then
 		local mx, my = Spring.GetMouseState()
-		local _, pos = Spring.TraceScreenRay(mx, my, true)
-
-		if pos then
-			local bx, by, bz = Spring.Pos2BuildPos(selDefID, pos[1], pos[2], pos[3])
-			local buildFacing = Spring.GetBuildFacing()
-
-			selBuildData = {selDefID, bx, by, bz, buildFacing}
-		end
+		selBuildData = BuildAtCursor(mx, my)
 	end
 
 	local myTeamID = Spring.GetMyTeamID()
@@ -503,6 +507,20 @@ end
 ------------------------------------------------------------
 local comGate = tonumber(Spring.GetModOptions().mo_comgate) or 0 --if comgate is on, all orders are blocked before frame 105
 
+-- Some maps create the starting deposits only at GameStart. Keep the
+-- original order if the new position would overlap another planned build.
+local function ResolveStartMex(index)
+	local build = buildQueue[index]
+	if build.snapped or not isMex[build[1]] or not WG.techa_mex_snap then return end
+	local x, y, z, moved = WG.techa_mex_snap(build[1], build[2], build[3], build[4], build[5], true)
+	if not moved then return end
+	local adjusted = {build[1], x, y, z, build[5]}
+	for i = 1, #buildQueue do
+		if i ~= index and DoBuildingsClash(adjusted, buildQueue[i]) then return end
+	end
+	buildQueue[index] = adjusted
+end
+
 function widget:GameFrame(n)
 	if not gameStarted then
 		gameStarted = true
@@ -554,6 +572,7 @@ function widget:GameFrame(n)
 
 		if tasker then
 			for b = 1, #buildQueue do
+				ResolveStartMex(b)
 				local buildData = buildQueue[b]
 
 				Spring.GiveOrderToUnit(tasker, -buildData[1], {buildData[2], buildData[3], buildData[4], buildData[5]}, {"shift"})
@@ -632,19 +651,9 @@ function widget:MousePress(mx, my, mButton)
 	else
 		if selDefID then
 			if mButton == 1 then
-				local _, pos = Spring.TraceScreenRay(mx, my, true)
-				if not pos then return end
-				local bx, by, bz = Spring.Pos2BuildPos(selDefID, pos[1], pos[2], pos[3])
-				local buildFacing = Spring.GetBuildFacing()
-
-				if WG["PreGameMexPos"] and isMex[selDefID] then
-					bx = WG["PreGameMexPos"].bx
-					by = WG["PreGameMexPos"].by
-					bz = WG["PreGameMexPos"].bz
-				end
-
-				if Spring.TestBuildOrder(selDefID, bx, by, bz, buildFacing) ~= 0 then
-					local buildData = {selDefID, bx, by, bz, buildFacing}
+				local buildData = BuildAtCursor(mx, my, true)
+				if not buildData then return end
+				if Spring.TestBuildOrder(unpack(buildData)) ~= 0 then
 
 					local _, _, meta, shift = Spring.GetModKeyState()
 

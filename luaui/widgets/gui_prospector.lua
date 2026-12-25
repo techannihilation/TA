@@ -20,7 +20,7 @@ local textSize = 16
 local GetActiveCommand = Spring.GetActiveCommand
 local GetMouseState = Spring.GetMouseState
 local TraceScreenRay = Spring.TraceScreenRay
-local GetGroundInfo = Spring.GetGroundInfo
+local GetMetalAmount = Spring.GetMetalAmount
 local GetGameFrame = Spring.GetGameFrame
 local GetMapDrawMode = Spring.GetMapDrawMode
 
@@ -42,7 +42,6 @@ local GL_FILL = GL.FILL
 
 local floor = math.floor
 local min, max = math.min, math.max
-local sqrt = math.sqrt
 local strFind = string.find
 local strFormat = string.format
 
@@ -50,29 +49,14 @@ local strFormat = string.format
 --vars
 ------------------------------------------------
 
---unitDefID = {extractsMetal, extractSquare, oddX, oddZ}
-local mexDefInfos = {}
-local defaultDefID
-
-local centerX, centerZ
+local defaultDefID = UnitDefNames.armmex.id
+local centerX, centerZ, lastUnitDefID, refreshAt
 local extraction = 0
-local lastUnitDefID
 
 local TEXT_CORRECT_Y = 1.25
-
-local myTeamID
-local METAL_MAP_SQUARE_SIZE = 16
-local MEX_RADIUS = Game.extractorRadius
-local MAP_SIZE_X = Game.mapSizeX
-local MAP_SIZE_X_SCALED = MAP_SIZE_X / METAL_MAP_SQUARE_SIZE
-local MAP_SIZE_Z = Game.mapSizeZ
-local MAP_SIZE_Z_SCALED = MAP_SIZE_Z / METAL_MAP_SQUARE_SIZE
-
-------------------------------------------------
---H4X
-------------------------------------------------
-local once
-local vsx, vsy
+local cell = Game.metalMapSquareSize
+local radius = Game.extractorRadius
+local width, height = Spring.GetMetalMapSize()
 
 ------------------------------------------------
 --helpers
@@ -101,170 +85,69 @@ local function DrawTextWithBackground(text, x, y, size, opt)
 	
 end
 
-local function SetupMexDefInfos() 
-	local minExtractsMetal
-	
-	local armMexDef = UnitDefNames["armmex"]
-	
-	if armMexDef and armMexDef.extractsMetal > 0 then
-		defaultDefID = UnitDefNames["armmex"].id
-		minExtractsMetal = 0
-	end
-	
-	for unitDefID = 1,#UnitDefs do
-		local unitDef = UnitDefs[unitDefID]
-		local extractsMetal = unitDef.extractsMetal
-		if (extractsMetal > 0) then
-			mexDefInfos[unitDefID] = {}
-			mexDefInfos[unitDefID][1] = extractsMetal
-			--mexDefInfos[unitDefID][2] = unitDef.extractSquare
-			if (unitDef.xsize % 4 == 2) then
-				mexDefInfos[unitDefID][3] = true
-			end
-			if (unitDef.zsize % 4 == 2) then
-				mexDefInfos[unitDefID][4] = true
-			end
-			if not minExtractsMetal or extractsMetal < minExtractsMetal then
-				defaultDefID = unitDefID
-				minExtractsMetal = extractsMetal
-			end
-		end
-	end
-	
-end
+-- The tooltip follows the same grid, facing and snap as the build order.
+-- Refresh even under a stationary cursor when a map adds or moves metal.
+local function UpdateExtraction(defID, coords, placing)
+	local place = placing and WG.techa_mex_snap or Spring.Pos2BuildPos
+	local x, _, z = place(defID, coords[1], coords[2], coords[3], Spring.GetBuildFacing())
+	local now = Spring.GetDrawSeconds()
+	if lastUnitDefID == defID and centerX == x and centerZ == z and now < refreshAt then return end
+	centerX, centerZ, lastUnitDefID, refreshAt = x, z, defID, now + 0.1
 
-local function IntegrateMetal(mexDefInfo, x, z, forceUpdate)
-	local newCenterX, newCenterZ
-	
-	if (mexDefInfo[3]) then
-		newCenterX = (floor( x / METAL_MAP_SQUARE_SIZE) + 0.5) * METAL_MAP_SQUARE_SIZE
-	else
-		newCenterX = floor( x / METAL_MAP_SQUARE_SIZE + 0.5) * METAL_MAP_SQUARE_SIZE
-	end
-	
-	if (mexDefInfo[4]) then
-		newCenterZ = (floor( z / METAL_MAP_SQUARE_SIZE) + 0.5) * METAL_MAP_SQUARE_SIZE
-	else
-		newCenterZ = floor( z / METAL_MAP_SQUARE_SIZE + 0.5) * METAL_MAP_SQUARE_SIZE
-	end
-	
-	if (centerX == newCenterX and centerZ == newCenterZ and not forceUpdate) then return end
-	
-	centerX = newCenterX
-	centerZ = newCenterZ
-	
-	local startX = floor((centerX - MEX_RADIUS) / METAL_MAP_SQUARE_SIZE)
-	local startZ = floor((centerZ - MEX_RADIUS) / METAL_MAP_SQUARE_SIZE)
-	local endX = floor((centerX + MEX_RADIUS) / METAL_MAP_SQUARE_SIZE)
-	local endZ = floor((centerZ + MEX_RADIUS) / METAL_MAP_SQUARE_SIZE)
-	startX, startZ = max(startX, 0), max(startZ, 0)
-	endX, endZ = min(endX, MAP_SIZE_X_SCALED - 1), min(endZ, MAP_SIZE_Z_SCALED - 1)
-	
-	local mult = mexDefInfo[1]
-	local square = mexDefInfo[2]
 	local result = 0
-	
-	if (square) then
-		for i = startX, endX do
-			for j = startZ, endZ do
-				local cx, cz = (i + 0.5) * METAL_MAP_SQUARE_SIZE, (j + 0.5) * METAL_MAP_SQUARE_SIZE
-				local _, _, metal = GetGroundInfo(cx, cz)
-				result = result + metal
-			end
-		end
-	else
-		for i = startX, endX do
-			for j = startZ, endZ do
-				local cx, cz = (i + 0.5) * METAL_MAP_SQUARE_SIZE, (j + 0.5) * METAL_MAP_SQUARE_SIZE
-				local dx, dz = cx - centerX, cz - centerZ
-				local dist = sqrt(dx * dx + dz * dz)
-				
-				if (dist < MEX_RADIUS) then
-					local _, _, metal = GetGroundInfo(cx, cz)
-					result = result + metal
-				end
+	local left, right = max(0, floor((x-radius)/cell)), min(width-1, floor((x+radius)/cell))
+	local top, bottom = max(0, floor((z-radius)/cell)), min(height-1, floor((z+radius)/cell))
+	for cz = top, bottom do
+		local dz = (cz + 0.5) * cell - z
+		for cx = left, right do
+			local dx = (cx + 0.5) * cell - x
+			if dx*dx + dz*dz < radius*radius then
+				result = result + GetMetalAmount(cx, cz)
 			end
 		end
 	end
-	
-	extraction = result * mult
-end
-
-------------------------------------------------
---callins
-------------------------------------------------
-
-function widget:Initialize()
-	SetupMexDefInfos() 
-	myTeamID = Spring.GetMyTeamID()
-  once = true
+	extraction = result * UnitDefs[defID].extractsMetal
 end
 
 function widget:DrawWorld()
-	local drawMode = GetMapDrawMode()
-	if GetGameFrame() < 1 and defaultDefID and drawMode == "metal" then
-		local mx, my = GetMouseState()
-		if WG.IsAboveStartPanel and WG.IsAboveStartPanel(mx,my) then return end
-		local _, coords = TraceScreenRay(mx, my, true, true)
-		
-		if not coords then return end
-		
-		IntegrateMetal(mexDefInfos[defaultDefID], coords[1], coords[3], false)
-		
-		glLineWidth(1)
-		glColor(1, 0, 0, 0.5)
-		glDrawGroundCircle(centerX, 0, centerZ, MEX_RADIUS, 32)
-		if defaultDefID then
-			glPushMatrix()
-				glColor(1, 1, 1, 0.25)
-				glTranslate(centerX, coords[2], centerZ)
-				glUnitShape(defaultDefID, myTeamID, false, true , false)
-			glPopMatrix()
-		end
-		glColor(1, 1, 1, 1)
-	end
-end
-
-function widget:DrawScreen()
-  if (once) then
-		local viewSizeX, viewSizeY = widgetHandler:GetViewSizes()
-		widget:ViewResize(viewSizeX, viewSizeY)
-		once = false
-	end
-	
-	local mexDefInfo
-	
-	if GetGameFrame() < 1 then
-		local drawMode = GetMapDrawMode()
-		if drawMode == "metal" then
-			mexDefInfo = mexDefInfos[defaultDefID]
-		end
-	else
-		local _, cmd_id = GetActiveCommand()
-		if (not cmd_id) then return end
-		local unitDefID = -cmd_id
-		local forceUpdate = false
-		if (unitDefID ~= lastUnitDefID) then 
-			forceUpdate = true
-		end
-		lastUnitDefID = unitDefID
-		mexDefInfo = mexDefInfos[unitDefID]
-	end
-	
-	if (not mexDefInfo) then return end
-	
+	-- Initial Queue already draws the model and its extraction circle.
+	if GetGameFrame() > 0 or WG.PreGameCommand or GetMapDrawMode() ~= "metal" then return end
 	local mx, my = GetMouseState()
 	if WG.IsAboveStartPanel and WG.IsAboveStartPanel(mx,my) then return end
 	local _, coords = TraceScreenRay(mx, my, true, true)
-	
-	if (not coords) then return end
-	
-	IntegrateMetal(mexDefInfo, coords[1], coords[3], forceUpdate)
-	DrawTextWithBackground("\255\255\255\255Metal extraction: " .. strFormat("%.2f", extraction), mx, my, textSize, "do")
+	if not coords then return end
+
+	UpdateExtraction(defaultDefID, coords, false)
+	glLineWidth(1)
+	glColor(1, 0, 0, 0.5)
+	glDrawGroundCircle(centerX, 0, centerZ, radius, 32)
+	glPushMatrix()
+	glColor(1, 1, 1, 0.25)
+	glTranslate(centerX, coords[2], centerZ)
+	glUnitShape(defaultDefID, Spring.GetMyTeamID(), false, true, false)
+	glPopMatrix()
 	glColor(1, 1, 1, 1)
 end
 
-function widget:ViewResize(viewSizeX, viewSizeY)
-	vsx = viewSizeX
-	vsy = viewSizeY
+function widget:DrawScreen()
+	local cmd
+	if GetGameFrame() < 1 then
+		cmd = WG.PreGameCommand and WG.PreGameCommand.cmdID
+		if not cmd and GetMapDrawMode() ~= "metal" then return end
+	else
+		local _, active = GetActiveCommand()
+		if not active then return end
+		cmd = active
+	end
+	local defID = cmd and -cmd or defaultDefID
+	if not UnitDefs[defID] or UnitDefs[defID].extractsMetal <= 0 then return end
+
+	local mx, my = GetMouseState()
+	if WG.IsAboveStartPanel and WG.IsAboveStartPanel(mx,my) then return end
+	local _, coords = TraceScreenRay(mx, my, true, true)
+	if not coords then return end
+
+	UpdateExtraction(defID, coords, cmd ~= nil)
+	DrawTextWithBackground("\255\255\255\255Metal extraction: " .. strFormat("%.2f", extraction), mx, my, textSize, "do")
+	glColor(1, 1, 1, 1)
 end
