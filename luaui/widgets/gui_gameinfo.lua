@@ -81,6 +81,8 @@ local function readOptions()
             end
         end
     end
+    -- Ignore obsolete host settings in saved launch scripts.
+    values.disablemapdamage, values.mo_terraforming = nil, nil
     -- Keep additional host settings visible, without guessing their defaults.
     for key, value in pairs(values) do
         local label, current = key, tostring(value)
@@ -107,8 +109,6 @@ local function prepare()
         {"Tidal strength", number(Game.tidal)},
         {"Extractor radius", number(Game.extractorRadius)},
         {"Gravity", number(Game.gravity)},
-        {"Terrain hardness", number(Game.mapHardness)},
-        {"Terrain deformation", Game.mapDamage and "On" or "Off"},
         {"Water damage", number(Game.waterDamage)},
     }
     description = {}

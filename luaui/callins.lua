@@ -126,7 +126,6 @@ CALLIN_LIST = {
 	"Explosion",
 	"CommandFallback",
 	"MoveCtrlNotify",
-	"TerraformComplete",
 
 	-- synced message callins
 	"GotChatMsg",

@@ -40,7 +40,6 @@ local cmdColorsTbl = {
 	[CMD.LOAD_UNITS]   = {0.3, 1.0, 1.0, 0.55},
 	[CMD.UNLOAD_UNITS] = {1.0, 1.0, 0.0, 0.55},
 	[CMD.RESURRECT]    = {0.2, 0.6, 1.0, 0.55},
-	[CMD.RESTORE]      = {0.0, 1.0, 0.0, 0.55},
 }
 
 local wayPtSelDist = 15
@@ -144,12 +143,6 @@ local function GetCommandWorldPosition(cmd)
 	end
 
 	if (cmdID == CMD.AREA_ATTACK) then
-		if (#cmdPars >= 4) then
-			return cmdPars[1], cmdPars[2], cmdPars[3], cmdPars[4]
-		end
-	end
-
-	if (cmdID == CMD.RESTORE) then
 		if (#cmdPars >= 4) then
 			return cmdPars[1], cmdPars[2], cmdPars[3], cmdPars[4]
 		end

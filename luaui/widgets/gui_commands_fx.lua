@@ -26,7 +26,6 @@ local colors = {
 	[CMD.PATROL] = { 0.10, 0.10, 1.00, 0.25 },
 	[CMD.RECLAIM] = { 1.00, 0.20, 1.00, 0.4 },
 	[CMD.REPAIR] = { 0.30, 1.00, 1.00, 0.4 },
-	[CMD.RESTORE] = { 0.00, 0.50, 0.00, 0.25 },
 	[CMD.RESURRECT] = { 0.20, 0.60, 1.00, 0.25 },
 	[CMD.UNLOAD_UNIT] = { 1.00, 1.00, 0.00, 0.25 },
 	[CMD.UNLOAD_UNITS] = { 1.00, 1.00, 0.00, 0.25 },
@@ -90,7 +89,6 @@ local function setCmdLineColors(alpha)
 	spLoadCmdColorsConfig('capture     1.0  1.0  0.3  ' .. alpha)
 	spLoadCmdColorsConfig('repair      0.3  1.0  1.0  ' .. alpha)
 	spLoadCmdColorsConfig('reclaim     1.0  0.2  1.0  ' .. alpha)
-	spLoadCmdColorsConfig('restore     0.0  1.0  0.0  ' .. alpha)
 	spLoadCmdColorsConfig('resurrect   0.2  0.6  1.0  ' .. alpha)
 	spLoadCmdColorsConfig('load        0.3  1.0  1.0  ' .. alpha)
 	spLoadCmdColorsConfig('unload      1.0  1.0  0.0  ' .. alpha)

@@ -62,7 +62,6 @@ local function weaponStats(w)
     local effects = {}
     if dmg.paralyzeDamageTime > 0 then effects[#effects + 1] = dmg.paralyzeDamageTime .. "s paralysis" end
     if dmg.impulseBoost > 0 then effects[#effects + 1] = number(dmg.impulseBoost * 100) .. " impulse" end
-    if dmg.craterBoost > 0 then effects[#effects + 1] = number(dmg.craterBoost * 100) .. " crater" end
     if #effects > 0 then stats.effects = table.concat(effects, "     ") end
     local area = areas[w.id]
     if area then
