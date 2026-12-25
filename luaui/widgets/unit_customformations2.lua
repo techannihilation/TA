@@ -72,7 +72,6 @@ local positionCmds = {
 	[CMD.MOVE] = true,
 	[CMD.ATTACK] = true,
 	[CMD.RECLAIM] = true,
-	[CMD.RESTORE] = true,
 	[CMD.RESURRECT] = true,
 	[CMD.PATROL] = true,
 	[CMD.CAPTURE] = true,

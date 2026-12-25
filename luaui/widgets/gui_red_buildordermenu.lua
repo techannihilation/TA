@@ -58,10 +58,8 @@ end
 -- Keep engine build order and state buttons first, then the remaining orders.
 -- The hidden IDs are the duplicate load command, self-destruct and special waits.
 local hidden = {[76]=true, [65]=true, [9]=true, [8]=true, [7]=true, [6]=true}
-local terraform = {[39734]=true, [39735]=true, [39736]=true, [39738]=true, [39739]=true}
 local function readCommands()
 	local build, modes, actions = {}, {}, {}
-	local areaMex, firstTerraform
 	for _, cmd in ipairs(Spring.GetActiveCmdDescs() or {}) do
 		local kind, action, id = cmd.type, cmd.action, cmd.id
 		if action and not hidden[id] and kind ~= 21 and kind ~= 18 and kind ~= 17 then
@@ -71,13 +69,8 @@ local function readCommands()
 				modes[#modes+1] = cmd
 			else
 				actions[#actions+1] = cmd
-				if id == 10100 then areaMex = #actions end
-				if terraform[id] and not firstTerraform then firstTerraform = #actions end
 			end
 		end
-	end
-	if areaMex and firstTerraform and areaMex > firstTerraform then
-		table.insert(actions, firstTerraform, table.remove(actions, areaMex))
 	end
 	for i = 1, #actions do modes[#modes+1] = actions[i] end
 	return build, modes

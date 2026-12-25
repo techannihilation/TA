@@ -70,8 +70,7 @@ if (gadgetHandler:IsSyncedCode()) then
         local x,z = nextUnitX,nextUnitZ;
         nextUnitX = nextUnitX+200;
         if (nextUnitX>=Game.mapSizeX) then nextUnitX,nextUnitZ = 100,nextUnitZ+200 end;
-        local y   = Spring.GetGroundHeight(0,0);
-        Spring.LevelHeightMap(x-50,z-50,x+50,z+50,y);
+        local y   = Spring.GetGroundHeight(x,z);
 
         local uid = Spring.CreateUnit(cunit.defname,x,y,z,"south", 0);	-- FIXME needs to be a non-gaia team if gaia doesn't have its unitlimit assigned
         if uid then

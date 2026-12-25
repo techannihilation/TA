@@ -268,118 +268,14 @@ function gadget:UnitDestroyed(unitID)
 	builderSlots[unitID] = nil
 end
 
-local terraformerNanoPieces = VFS.Include("luarules/configs/terraformerNanoPieces.lua") or {}
-
-local function GetTerraformNanoPieces(unitID, unitDefID)
-	local nanoPieces = Spring.GetUnitNanoPieces(unitID)
-	if nanoPieces and #nanoPieces > 0 then
-		return nanoPieces
-	end
-
-	local configuredPieceNames = terraformerNanoPieces[unitDefID]
-	if configuredPieceNames then
-		local pieceMap = Spring.GetUnitPieceMap(unitID) or {}
-		nanoPieces = {}
-		for i = 1, #configuredPieceNames do
-			local pieceName = configuredPieceNames[i]
-			local pieceID = pieceMap[pieceName]
-			if pieceID ~= nil then
-				nanoPieces[#nanoPieces + 1] = pieceID
-			end
-		end
-		if #nanoPieces > 0 then
-			return nanoPieces
-		end
-	end
-
-	local fallbackPiece = Spring.GetUnitRootPiece(unitID)
-	if fallbackPiece ~= nil then
-		nanoPieces = {fallbackPiece}
-		return nanoPieces
-	end
-	return {}
-end
-
-local function AddTerraformNanoEffect(task, frame, totalNanoEmitters, myFullview)
-	if task.state ~= "working" then
-		return totalNanoEmitters
-	end
-
-	local unitID = tonumber(task.unitID)
-	if not unitID or (unitID + frame) % updateFramerate ~= 0 or not Spring.ValidUnitID(unitID) then
-		return totalNanoEmitters
-	end
-
-	local unitDefID = Spring.GetUnitDefID(unitID)
-	local teamID = Spring.GetUnitTeam(unitID)
-	local allyID = Spring.GetUnitAllyTeam(unitID)
-	if not unitDefID or not teamID or not allyID then
-		return totalNanoEmitters
-	end
-	if not myFullview and Spring.GetMyAllyTeamID() ~= allyID then
-		return totalNanoEmitters
-	end
-	if Spring.IsUnitIcon(unitID) then
-		return totalNanoEmitters
-	end
-
-	local cmdTag = GetCmdTag(unitID)
-	if cmdTag == 0 then
-		return totalNanoEmitters
-	end
-
-	local nanoPieces = GetTerraformNanoPieces(unitID, unitDefID)
-	totalNanoEmitters = totalNanoEmitters + #nanoPieces
-	if totalNanoEmitters > maxNewNanoEmitters then
-		return totalNanoEmitters
-	end
-
-	local strength = builderWorkTime[unitDefID] or 1
-	local teamColor = {Spring.GetTeamColor(teamID)}
-	local endpos = {task.anchorX, task.nanoY or task.anchorY, task.anchorZ}
-	for i = 1, #nanoPieces do
-		local nanoPieceID = nanoPieces[i]
-		local nanoParams = {
-			targetID = -1,
-			isFeature = false,
-			unitpiece = nanoPieceID,
-			unitID = unitID,
-			unitDefID = unitDefID,
-			teamID = teamID,
-			allyID = allyID,
-			nanopiece = nanoPieceID,
-			targetpos = endpos,
-			count = strength * updateFramerate,
-			streamThickness = 4 + strength * 0.34,
-			color = teamColor,
-			type = "restore",
-			targetradius = 30,
-			terraform = true,
-			inversed = false,
-			cmdTag = cmdTag,
-		}
-
-		local nanoSettings = CopyMergeTables(NanoFx.default, nanoParams)
-		ExecuteLuaCode(nanoSettings)
-		Lups.AddParticles(nanoSettings.fxtype, nanoSettings)
-	end
-	return totalNanoEmitters
-end
-
 function gadget:GameFrame(frame)
 	if not Lups or currentNanoEffect == NanoFxNone then return end
 
 	local builders = buildersByFrame[frame % updateFramerate]
-	local terraformTasks = SYNCED.terraformPreviewTasks
-	if #builders == 0 and not terraformTasks then return end
+	if #builders == 0 then return end
 
 	local totalNanoEmitters = 0
 	local _, myFullview = Spring.GetSpectatingState()
-	for _, task in pairs(terraformTasks or {}) do
-		totalNanoEmitters = AddTerraformNanoEffect(task, frame, totalNanoEmitters, myFullview)
-		if totalNanoEmitters >= maxNewNanoEmitters then return end
-	end
-
 	for i = 1, #builders do
 		if totalNanoEmitters >= maxNewNanoEmitters then break end
 		local unitID = builders[i]
@@ -393,32 +289,12 @@ function gadget:GameFrame(frame)
 					--Spring.Echo("IsUnitIcon", Spring.IsUnitIcon(unitID), unitID, "   Is Target Icon", Spring.IsUnitIcon(target),target)
                         if not Spring.IsUnitIcon(unitID) and (myFullview or Spring.GetMyAllyTeamID() == Spring.GetUnitAllyTeam(unitID)) or
                         not isFeature and not (Spring.IsUnitIcon(unitID) and Spring.IsUnitIcon(target)) and (myFullview or Spring.GetMyAllyTeamID() == Spring.GetUnitAllyTeam(unitID)) or (myFullview or Spring.GetMyAllyTeamID() == Spring.GetUnitAllyTeam(target)) then
-						local endpos
-						local radius = 30
-						if (type=="restore") then
-							endpos = target
-							radius = target[4]
-							target = -1
-						elseif (not isFeature) then
-							radius = (GetUnitRadius(target) or 1) * 0.80
-						else
+						local radius
+						if isFeature then
 							radius = (GetFeatureRadius(target) or 1) * 0.80
+						else
+							radius = (GetUnitRadius(target) or 1) * 0.80
 						end
-
-						local terraform = false
-						local inversed  = false
-						if (type=="restore") then
-							terraform = true
-						elseif (type=="reclaim") then
-							inversed  = true
-						end
-
-						--[[
-						if (type=="reclaim") and (strength > 0) then
-							--// reclaim is done always at full speed
-							strength = 1
-						end
-						]]--
 
 						local cmdTag = GetCmdTag(unitID)
 						local teamID = Spring.GetUnitTeam(unitID)
@@ -447,14 +323,12 @@ function gadget:GameFrame(frame)
 								teamID       = teamID,
 								allyID       = allyID,
 								nanopiece    = nanoPieceID,
-								targetpos    = endpos,
 								count        = strength*updateFramerate,
 								streamThickness = 4+strength*0.34,
 								color        = teamColor,
 								type         = type,
 								targetradius = radius,
-								terraform    = terraform,
-								inversed     = inversed,
+								inversed     = type == "reclaim",
 								cmdTag       = cmdTag, --//used to end the fx when the command is finished
 							}
 

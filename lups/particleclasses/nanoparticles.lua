@@ -36,11 +36,10 @@ NanoParticles.Default = {
   --// shared options with all nanofx
   pos          = {0,0,0}, --// start pos
   targetpos    = {0,0,0},
-  targetradius = 0,       --// terraform/unit radius
+  targetradius = 0,       --// target radius
   color        = {0, 0, 0, 0},
   count        = 1,
   inversed     = false,   --// reclaim?
-  terraform    = false,   --// for terraform (2d target)
   unit         = -1,
   nanopiece    = -1,
 
@@ -104,28 +103,14 @@ local GL_ONE_MINUS_SRC_ALPHA = GL.ONE_MINUS_SRC_ALPHA
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
-local function CreateParticleAttributes(inversed,terraform)
-  local offX = 0
-  local offY = 0
-  local offZ = 0
-  if (terraform) then
-    local r     = rand()
-    local alpha = rand()*twopi
-
-    offX = 0
-    offY = r*cos(alpha)
-    offZ = r*sin(alpha)
-  else
-    local r     = rand()
-    local alpha = rand()*twopi
-    local beta  = rand()*twopi
-
-    local sin_alpha = sin(alpha)
-
-    offX = r * cos(alpha)
-    offY = r * cos(beta) * sin_alpha
-    offZ = r * sin(beta) * sin_alpha
-  end
+local function CreateParticleAttributes(inversed)
+  local r = rand()
+  local alpha = rand()*twopi
+  local beta = rand()*twopi
+  local sin_alpha = sin(alpha)
+  local offX = r * cos(alpha)
+  local offY = r * cos(beta) * sin_alpha
+  local offZ = r * sin(beta) * sin_alpha
 
   local rot    = rand()*360
   local size   = rand()
@@ -145,21 +130,21 @@ local function DrawParticleForDList(size,delay,rot, offx,offy,offz)
   glVertex(0,1,-0.5, 0.5)
 end
 
-local function CreateParticlesForDList(count, inversed, terraform)
+local function CreateParticlesForDList(count, inversed)
   for i=1,count do
-    local delay,size,rot,offx,offy,offz = CreateParticleAttributes(inversed, terraform)
+    local delay,size,rot,offx,offy,offz = CreateParticleAttributes(inversed)
     DrawParticleForDList(
         size, delay, rot,
         offx,offy,offz) -- offset vector
   end
 end
 
-local buffDLists = {{},{},{}}
+local buffDLists = {{},{}}
 local function GetParticlesDList(self)
-  local idx = (self.inversed and 2) or (self.terraform and 3) or 1
+  local idx = self.inversed and 2 or 1
   local dl = buffDLists[idx][self.count]
   if (not dl) then
-    dl = glCreateList(glBeginEnd,GL_QUADS,CreateParticlesForDList,self.count, self.inversed, self.terraform)
+    dl = glCreateList(glBeginEnd,GL_QUADS,CreateParticlesForDList,self.count, self.inversed)
     buffDLists[idx][self.count] = dl
   end
   return dl

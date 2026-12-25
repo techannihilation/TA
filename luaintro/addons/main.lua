@@ -29,7 +29,6 @@ if metal ~= 1000 or energy ~= 1000 then
     modifiers[1] = ("Starting resources    %g metal    %g energy"):format(metal, energy)
 end
 flag("mo_greenfields", "Metal extraction disabled")
-flag("disablemapdamage", "Map damage and terraforming disabled")
 flag("mo_comgate", "Commander teleport enabled")
 flag("mo_nanoframedecay", "Nanoframe decay disabled")
 flag("mo_superecostart", "Super economy start")

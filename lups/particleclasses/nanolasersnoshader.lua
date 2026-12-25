@@ -36,11 +36,10 @@ NanoLasersNoShader.Default = {
   --// shared options with all nanofx
   dir          = {0,1,0},
   pos          = {0,0,0}, --// start pos
-  radius       = 0,       --// terraform/unit radius
+  radius       = 0,       --// target radius
   color        = {0, 0, 0, 0},
   count        = 1,
   inversed     = false,   --// reclaim?
-  terraform    = false,   --// for terraform (2d target)
   unit         = -1,
   nanopiece    = -1,
   life         = 30,

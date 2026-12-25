@@ -192,7 +192,6 @@ local callInLists = {
   "AllowDirectUnitControl",
   "AllowBuilderHoldFire",
   "MoveCtrlNotify",
-  "TerraformComplete",
   "AllowWeaponTargetCheck",
   "AllowWeaponTarget",
   "AllowWeaponInterceptTarget",
@@ -1464,17 +1463,6 @@ function gadgetHandler:MoveCtrlNotify(unitID, unitDefID, unitTeam, data)
     end
   end
   return state
-end
-
-function gadgetHandler:TerraformComplete(unitID, unitDefID, unitTeam,
-                     buildUnitID, buildUnitDefID, buildUnitTeam)
-  for _, g in ipairs(self.TerraformCompleteList) do
-    local stop = g:TerraformComplete(unitID, unitDefID, unitTeam, buildUnitID, buildUnitDefID, buildUnitTeam)
-    if stop then
-      return true
-    end
-  end
-  return false
 end
 
 function gadgetHandler:AllowWeaponTargetCheck(attackerID, attackerWeaponNum, attackerWeaponDefID)

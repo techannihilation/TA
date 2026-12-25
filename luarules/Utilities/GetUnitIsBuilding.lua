@@ -17,11 +17,6 @@ local function IsFeatureInRange(unitID, featureID, range)
     return ((ux - x)^2 + (uz - z)^2) <= range^2
 end
 
-local function IsGroundPosInRange(unitID, x, z, range)
-    local ux,uy,uz = Spring.GetUnitPosition(unitID)
-    return ((ux - x)^2 + (uz - z)^2) <= range^2
-end
-
 function Spring.Utilities.GetUnitNanoTarget(unitID)
   local type = ""
   local target
@@ -77,13 +72,6 @@ function Spring.Utilities.GetUnitNanoTarget(unitID)
           type   = "repair"
 	      inRange = Spring.GetUnitSeparation(unitID, repairID, true) <= buildRange
         end
-
-      elseif cmdID == CMD.RESTORE then
-        local x = cmd.params[1]
-        local z = cmd.params[3]
-        type   = "restore"
-        target = {x, Spring.GetGroundHeight(x,z)+5, z, cmd.params[4]}
-	    inRange = IsGroundPosInRange(unitID, x, z, buildRange)
 
       elseif cmdID == CMD.CAPTURE then
         if (not cmdParams[2])or(cmdParams[5]) then

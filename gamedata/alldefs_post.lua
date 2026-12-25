@@ -26,7 +26,10 @@ local usable = {}
 
 -- process unitdef
 function UnitDef_Post(name, uDef)
+	-- Disable both manual restoration and the engine's automatic foundation leveling.
 	uDef.canrestore = false
+	uDef.terraformspeed = 0
+	uDef.levelground = false
 
 	-- Remember spotted nano turrets like labs without a yardMap, which
 	-- would make these stationary builders default to factory behaviour.
@@ -175,6 +178,11 @@ local Armtrails = {
 
 -- process weapondef
 function WeaponDef_Post(wname, wd, name)
+	-- Recoil falls back to impulseFactor when craterMult is omitted.
+	-- Keep impulse, damage and the visual scar radius independent of cratering.
+	wd.cratermult = 0
+	wd.craterboost = 0
+
 	-- Keep TechA's smoke ribbon spacing in simulation frames.
 	if wd.smoketrail then
 		wd.smokeperiod = wd.smokeperiod or 8
