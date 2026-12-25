@@ -10,239 +10,73 @@ function widget:GetInfo()
 	}
 end
 
--- future:          hotkey to show all current cmds? (like current shift+space)
---                  handle set target
---					quickfade on cmd cancel
-
 local CMD_RAW_MOVE = 39812
-local CMD_ATTACK = CMD.ATTACK --icon unit or map
-local CMD_CAPTURE = CMD.CAPTURE --icon unit or area
-local CMD_FIGHT = CMD.FIGHT -- icon map
-local CMD_GUARD = CMD.GUARD -- icon unit
-local CMD_INSERT = CMD.INSERT
-local CMD_LOAD_ONTO = CMD.LOAD_ONTO -- icon unit
-local CMD_LOAD_UNITS = CMD.LOAD_UNITS -- icon unit or area
-local CMD_MANUALFIRE = CMD.MANUALFIRE -- icon unit or map (cmdtype edited by gadget)
-local CMD_MOVE = CMD.MOVE -- icon map
-local CMD_PATROL = CMD.PATROL --icon map
-local CMD_RECLAIM = CMD.RECLAIM --icon unit feature or area
-local CMD_REPAIR = CMD.REPAIR -- icon unit or area
-local CMD_RESTORE = CMD.RESTORE -- icon area
-local CMD_RESURRECT = CMD.RESURRECT -- icon unit feature or area
--- local CMD_SET_TARGET = 34923 -- custom command, doesn't go through UnitCommand
-local CMD_UNLOAD_UNIT = CMD.UNLOAD_UNIT -- icon map
-local CMD_UNLOAD_UNITS = CMD.UNLOAD_UNITS -- icon  unit or area
 local BUILD = -1
 
-local diag = math.diag
-local pi = math.pi
-local sin = math.sin
-local cos = math.cos
-local atan = math.atan
+local colors = {
+	[CMD.ATTACK] = { 1.00, 0.20, 0.20, 0.30 },
+	[CMD.CAPTURE] = { 1.00, 1.00, 0.30, 0.30 },
+	[CMD.FIGHT] = { 0.30, 0.50, 1.00, 0.25 },
+	[CMD.GUARD] = { 0.10, 0.10, 0.50, 0.25 },
+	[CMD.LOAD_ONTO] = { 0.30, 1.00, 1.00, 0.25 },
+	[CMD.LOAD_UNITS] = { 0.30, 1.00, 1.00, 0.30 },
+	[CMD.MANUALFIRE] = { 1.00, 0.00, 0.00, 0.30 },
+	[CMD.MOVE] = { 0.00, 1.00, 0.00, 0.25 },
+	[CMD_RAW_MOVE] = { 0.00, 1.00, 0.00, 0.25 },
+	[CMD.PATROL] = { 0.10, 0.10, 1.00, 0.25 },
+	[CMD.RECLAIM] = { 1.00, 0.20, 1.00, 0.4 },
+	[CMD.REPAIR] = { 0.30, 1.00, 1.00, 0.4 },
+	[CMD.RESTORE] = { 0.00, 0.50, 0.00, 0.25 },
+	[CMD.RESURRECT] = { 0.20, 0.60, 1.00, 0.25 },
+	[CMD.UNLOAD_UNIT] = { 1.00, 1.00, 0.00, 0.25 },
+	[CMD.UNLOAD_UNITS] = { 1.00, 1.00, 0.00, 0.25 },
+	[BUILD] = { 0.00, 1.00, 0.00, 0.25 },
+}
 
-local os_clock = os.clock
-
-local glPushMatrix = gl.PushMatrix
-local glUnitShape = gl.UnitShape
-local glRotate = gl.Rotate
-local glTranslate = gl.Translate
-local glPopMatrix = gl.PopMatrix
-local glTexture = gl.Texture
-local glColor = gl.Color
-local glBeginEnd = gl.BeginEnd
-local glVertex = gl.Vertex
-local glTexCoord = gl.TexCoord
-local glUnit = gl.Unit
-local GL_QUADS = GL.QUADS
-
+local enabledTeams = {}
 local GaiaTeamID = Spring.GetGaiaTeamID()
 local myTeamID = Spring.GetMyTeamID()
 local mySpec = Spring.GetSpectatingState()
-
-local chobbyInterface, hidden
-
-local prevTexOffset = 0
-local texOffset = 0
-local prevOsClock = os_clock()
-
-local unprocessedCommands = {}
-local unprocessedCommandsNum = 0
-local newUnitCommands = {}
-
---------------------------------------------------------------------------------
--- Config
---------------------------------------------------------------------------------
-
-local hideBelowGameframe = 100    -- delay to give spawn fx some time
-
-local filterOwn = false
-local filterAIteams = true
-
-local drawBuildQueue = true
-local drawLineTexture = true
-local drawUnitHighlight = false
-local drawUnitHighlightSkipFPS = 13  -- (0 to disable) skip drawing when framerate gets below this value
-
+local filterOwn, filterAIteams = false, true
 local opacity = 1
-local duration = 1.2
-
-local lineWidth = 5.5
-local lineOpacity = 0.85
-local lineDuration = 1        -- set a value <= 1
-local lineWidthEnd = 0.85        -- multiplier
-local lineTextureLength = 4
-local lineTextureSpeed = 2.4
-
--- limit amount of effects to keep performance sane
-local maxCommandCount = 500        -- dont draw more commands than this amount, but keep processing them
-local maxTotalCommandCount = 850        -- dont add more commands above this amount
-local drawUnitHightlightMaxUnits = 70
-
+local hidden, chobbyInterface = false, false
+local duration, lineOpacity = 1.2, 0.85
+local maxEffects, maxLines, maxQueue = 850, 500, 35
 local lineImg = ":n:LuaUI/Images/commandsfx/line.dds"
+local mapX, mapZ = Game.mapSizeX, Game.mapSizeZ
+local featureOffset = Game.maxUnits
+local spGetUnitPosition = Spring.GetUnitPosition
+local spGetUnitCurrentCommand = Spring.GetUnitCurrentCommand
+local spGetFeaturePosition = Spring.GetFeaturePosition
+local spLoadCmdColorsConfig = Spring.LoadCmdColorsConfig
+local glUnitShape = gl.UnitShape
 
-local isCritter = {}
-local ignoreUnits = {}
-for udefID, def in ipairs(UnitDefs) do
-	if string.find(def.name, "critter_") then
-		isCritter[udefID] = true
-	end
-	if def.customParams['nohealthbars'] then
-		ignoreUnits[udefID] = true
-	end
+local isCritter, ignoreUnits = {}, {}
+for id, def in pairs(UnitDefs) do
+	if def.name:find("critter_", 1, true) then isCritter[id] = true end
+	if def.customParams.nohealthbars then ignoreUnits[id] = true end
 end
 
-local mapX = Game.mapSizeX
-local mapZ = Game.mapSizeZ
-
-local CONFIG = {
-	[CMD_ATTACK] = {
-		sizeMult = 1.4,
-		endSize = 0.28,
-		colour = { 1.00, 0.20, 0.20, 0.30 },
-	},
-	[CMD_CAPTURE] = {
-		sizeMult = 1.4,
-		endSize = 0.28,
-		colour = { 1.00, 1.00, 0.30, 0.30 },
-	},
-	[CMD_FIGHT] = {
-		sizeMult = 1.2,
-		endSize = 0.24,
-		colour = { 0.30, 0.50, 1.00, 0.25 },
-	},
-	[CMD_GUARD] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.10, 0.10, 0.50, 0.25 },
-	},
-	[CMD_LOAD_ONTO] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.30, 1.00, 1.00, 0.25 },
-	},
-	[CMD_LOAD_UNITS] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.30, 1.00, 1.00, 0.30 },
-	},
-	[CMD_MANUALFIRE] = {
-		sizeMult = 1.4,
-		endSize = 0.28,
-		colour = { 1.00, 0.00, 0.00, 0.30 },
-	},
-	[CMD_MOVE] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.00, 1.00, 0.00, 0.25 },
-	},
-	[CMD_RAW_MOVE] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.00, 1.00, 0.00, 0.25 },
-	},
-	[CMD_PATROL] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.10, 0.10, 1.00, 0.25 },
-	},
-	[CMD_RECLAIM] = {
-		sizeMult = 1,
-		endSize = 0,
-		colour = { 1.00, 0.20, 1.00, 0.4 },
-	},
-	[CMD_REPAIR] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.30, 1.00, 1.00, 0.4 },
-	},
-	[CMD_RESTORE] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.00, 0.50, 0.00, 0.25 },
-	},
-	[CMD_RESURRECT] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.20, 0.60, 1.00, 0.25 },
-	},
-	--[[
-	[CMD_SET_TARGET] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = {1.00 ,0.75 ,1.00 ,0.25},
-	},
-	]]
-	[CMD_UNLOAD_UNIT] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 1.00, 1.00, 0.00, 0.25 },
-	},
-	[CMD_UNLOAD_UNITS] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 1.00, 1.00, 0.00, 0.25 },
-	},
-	[BUILD] = {
-		sizeMult = 1,
-		endSize = 0.2,
-		colour = { 0.00, 1.00, 0.00, 0.25 },
-	}
-}
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-local enabledTeams = {}
-local commands = {}
-local monitorCommands = {}
-local maxCommand = 0
-local totalCommands = 0
-
-local unitCommand = {} -- most recent key in command table of order for unitID
-local osClock
-
-local spGetUnitPosition = Spring.GetUnitPosition
-local spGetUnitCommands = Spring.GetUnitCommands
-local spIsUnitInView = Spring.IsUnitInView
-local spIsSphereInView = Spring.IsSphereInView
-local spIsUnitIcon = Spring.IsUnitIcon
-local spValidUnitID = Spring.ValidUnitID
-local spValidFeatureID = Spring.ValidFeatureID
-local spGetFeaturePosition = Spring.GetFeaturePosition
-local spIsGUIHidden = Spring.IsGUIHidden
-local spIsUnitSelected = Spring.IsUnitSelected
-local spLoadCmdColorsConfig = Spring.LoadCmdColorsConfig
-local spGetFPS = Spring.GetFPS
-local spGetGameFrame = Spring.GetGameFrame
-
-local GL_SRC_ALPHA = GL.SRC_ALPHA
-local GL_ONE_MINUS_SRC_ALPHA = GL.ONE_MINUS_SRC_ALPHA
-local GL_ONE = GL.ONE
-
-local MAX_UNITS = Game.maxUnits
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
+local lineShader, lineVBO, lineVAO, viewProjection, animation
+local function initLines()
+	local path = "LuaUI/Widgets/Shaders/commandsFX."
+	lineShader = gl.CreateShader({
+		vertex = assert(VFS.LoadFile(path .. "vert.glsl")),
+		fragment = assert(VFS.LoadFile(path .. "frag.glsl")),
+	})
+	if not lineShader then error(gl.GetShaderLog()) end
+	viewProjection = gl.GetUniformLocation(lineShader, "viewProjection")
+	animation = gl.GetUniformLocation(lineShader, "animation")
+	lineVBO = assert(gl.GetVBO(GL.ARRAY_BUFFER, true))
+	-- Finish the last visible queue even when it crosses the line budget.
+	lineVBO:Define(maxLines + maxQueue - 1, {
+		{id = 0, name = "originTime", size = 4},
+		{id = 1, name = "destination", size = 3},
+		{id = 2, name = "lineColor", size = 4},
+	})
+	lineVAO = assert(gl.GetVAO())
+	lineVAO:AttachInstanceBuffer(lineVBO)
+end
 
 local function setCmdLineColors(alpha)
 	spLoadCmdColorsConfig('move        0.5  1.0  0.5  ' .. alpha)
@@ -274,498 +108,322 @@ local function resetEnabledTeams()
 end
 
 function widget:Initialize()
-	--spLoadCmdColorsConfig('useQueueIcons  0 ')
+	local ok, err = pcall(initLines)
+	if not ok then
+		Spring.Echo("Commands FX initialization failed", err)
+		widgetHandler:RemoveWidget(self)
+		return
+	end
 	spLoadCmdColorsConfig('queueIconScale  0.66 ')
 	spLoadCmdColorsConfig('queueIconAlpha  0.5 ')
 
 	setCmdLineColors(0.5)
 	resetEnabledTeams()
 
-	WG['commandsfx'] = {}
-	WG['commandsfx'].getOpacity = function()
+	WG.commandsfx = {}
+	WG.commandsfx.getOpacity = function()
 		return opacity
 	end
-	WG['commandsfx'].setOpacity = function(value)
+	WG.commandsfx.setOpacity = function(value)
 		opacity = value
 	end
-	WG['commandsfx'].getFilterAI = function()
+	WG.commandsfx.getFilterAI = function()
 		return filterAIteams
 	end
-	WG['commandsfx'].setFilterAI = function(value)
+	WG.commandsfx.setFilterAI = function(value)
 		filterAIteams = value
 		resetEnabledTeams()
 	end
 end
 
 function widget:Shutdown()
-	--spLoadCmdColorsConfig('useQueueIcons  1 ')
+	if lineVAO then lineVAO:Delete() end
+	if lineVBO then lineVBO:Delete() end
+	if lineShader then gl.DeleteShader(lineShader) end
+	if not WG.commandsfx then return end
+	WG.commandsfx = nil
 	spLoadCmdColorsConfig('queueIconScale  1 ')
 	spLoadCmdColorsConfig('queueIconAlpha  1 ')
 	setCmdLineColors(0.7)
 end
 
-local function DrawLineEnd(x1, y1, z1, x2, y2, z2, width)
-	y1 = y2
+-- Keep one pending notification per unit. UnitCommand fires before the
+-- engine commits the order, so only read the queue during the next update.
+local pending, pendingIDs = {}, {}
+local active, byUnit = {}, {}
+local now, nextUpdate = 0, 0
+local dirty = false
 
-	local distance = diag(x2 - x1, y2 - y1, z2 - z1)
-
-	-- for 2nd rounding
-	local distanceDivider = distance / (width / 2.25)
-	local x1_2 = x2 - ((x1 - x2) / distanceDivider)
-	local z1_2 = z2 - ((z1 - z2) / distanceDivider)
-
-	-- for first rounding
-	distanceDivider = distance / (width / 4.13)
-	x1 = x2 - ((x1 - x2) / distanceDivider)
-	z1 = z2 - ((z1 - z2) / distanceDivider)
-
-	local theta = (x1 ~= x2) and atan((z2 - z1) / (x2 - x1)) or pi / 2
-	local zOffset = cos(pi - theta) * width / 2
-	local xOffset = sin(pi - theta) * width / 2
-
-	local xOffset2 = xOffset / 1.35
-	local zOffset2 = zOffset / 1.35
-
-	-- first rounding
-	glVertex(x1 + xOffset2, y1, z1 + zOffset2)
-	glVertex(x1 - xOffset2, y1, z1 - zOffset2)
-
-	glVertex(x2 - xOffset, y2, z2 - zOffset)
-	glVertex(x2 + xOffset, y2, z2 + zOffset)
-
-	-- second rounding
-	glVertex(x1 + xOffset2, y1, z1 + zOffset2)
-	glVertex(x1 - xOffset2, y1, z1 - zOffset2)
-
-	xOffset2 = xOffset / 3.22
-	zOffset2 = zOffset / 3.22
-
-	glVertex(x1_2 - xOffset2, y1, z1_2 - zOffset2)
-	glVertex(x1_2 + xOffset2, y1, z1_2 + zOffset2)
-end
-
-local function DrawLineEndTex(x1, y1, z1, x2, y2, z2, width, texLength, texOffset)
-	y1 = y2
-
-	local distance = diag(x2 - x1, y2 - y1, z2 - z1)
-
-	-- for 2nd rounding
-	local distanceDivider = distance / (width / 2.25)
-	local x1_2 = x2 - ((x1 - x2) / distanceDivider)
-	local z1_2 = z2 - ((z1 - z2) / distanceDivider)
-
-	-- for first rounding
-	local distanceDivider2 = distance / (width / 4.13)
-	x1 = x2 - ((x1 - x2) / distanceDivider2)
-	z1 = z2 - ((z1 - z2) / distanceDivider2)
-
-	local theta = (x1 ~= x2) and atan((z2 - z1) / (x2 - x1)) or pi / 2
-	local zOffset = cos(pi - theta) * width / 2
-	local xOffset = sin(pi - theta) * width / 2
-
-	local xOffset2 = xOffset / 1.35
-	local zOffset2 = zOffset / 1.35
-
-	-- first rounding
-	glTexCoord(0.2 - texOffset, 0)
-	glVertex(x1 + xOffset2, y1, z1 + zOffset2)
-	glTexCoord(0.2 - texOffset, 1)
-	glVertex(x1 - xOffset2, y1, z1 - zOffset2)
-
-	glTexCoord(0.55 - texOffset, 0.85)
-	glVertex(x2 - xOffset, y2, z2 - zOffset)
-	glTexCoord(0.55 - texOffset, 0.15)
-	glVertex(x2 + xOffset, y2, z2 + zOffset)
-
-	-- second rounding
-	glTexCoord(0.8 - texOffset, 0.7)
-	glVertex(x1 + xOffset2, y1, z1 + zOffset2)
-	glTexCoord(0.8 - texOffset, 0.3)
-	glVertex(x1 - xOffset2, y1, z1 - zOffset2)
-
-	xOffset2 = xOffset / 3.22
-	zOffset2 = zOffset / 3.22
-
-	glTexCoord(0.55 - texOffset, 0.15)
-	glVertex(x1_2 - xOffset2, y1, z1_2 - zOffset2)
-	glTexCoord(0.55 - texOffset, 0.85)
-	glVertex(x1_2 + xOffset2, y1, z1_2 + zOffset2)
-end
-
-local function DrawLine(x1, y1, z1, x2, y2, z2, width)
-	-- long thin rectangle
-	local theta = (x1 ~= x2) and atan((z2 - z1) / (x2 - x1)) or pi / 2
-	local zOffset = cos(pi - theta) * width / 2
-	local xOffset = sin(pi - theta) * width / 2
-
-	glVertex(x1 + xOffset, y1, z1 + zOffset)
-	glVertex(x1 - xOffset, y1, z1 - zOffset)
-
-	glVertex(x2 - xOffset, y2, z2 - zOffset)
-	glVertex(x2 + xOffset, y2, z2 + zOffset)
-end
-
-local function DrawLineTex(x1, y1, z1, x2, y2, z2, width, texLength, texOffset)
-	-- long thin rectangle
-	local distance = diag(x2 - x1, y2 - y1, z2 - z1)
-
-	local theta = (x1 ~= x2) and atan((z2 - z1) / (x2 - x1)) or pi / 2
-	local zOffset = cos(pi - theta) * width / 2
-	local xOffset = sin(pi - theta) * width / 2
-
-	glTexCoord(((distance / width) / texLength) + 1 - texOffset, 1)
-	glVertex(x1 + xOffset, y1, z1 + zOffset)
-	glTexCoord(((distance / width) / texLength) + 1 - texOffset, 0)
-	glVertex(x1 - xOffset, y1, z1 - zOffset)
-
-	glTexCoord(0 - texOffset, 0)
-	glVertex(x2 - xOffset, y2, z2 - zOffset)
-	glTexCoord(0 - texOffset, 1)
-	glVertex(x2 + xOffset, y2, z2 + zOffset)
-end
-
-local function DrawGroundquad(x, y, z, size)
-	glTexCoord(0, 0)
-	glVertex(x - size, y, z - size)
-	glTexCoord(0, 1)
-	glVertex(x - size, y, z + size)
-	glTexCoord(1, 1)
-	glVertex(x + size, y, z + size)
-	glTexCoord(1, 0)
-	glVertex(x + size, y, z - size)
-end
-
-local function RemovePreviousCommand(unitID)
-	if unitCommand[unitID] and commands[unitCommand[unitID]] then
-		commands[unitCommand[unitID]].draw = false
+local function invalidate(unitID)
+	local order = byUnit[unitID]
+	if order and (order.queue or order.endpoint ~= nil) then
+		order.queue, order.endpoint = nil, nil
+		dirty = true
 	end
 end
 
-local function addUnitCommand(unitID, unitDefID, cmdID)
-	-- record that a command was given (note: cmdID is not used, but useful to record for debugging)
-	if unitID and (CONFIG[cmdID] or cmdID == CMD_INSERT or cmdID < 0) then
-		unprocessedCommandsNum = unprocessedCommandsNum + 1
-		unprocessedCommands[unprocessedCommandsNum] = { ID = cmdID, time = os_clock(), unitID = unitID, draw = false, selected = spIsUnitSelected(unitID), udid = unitDefID } -- command queue is not updated until next gameframe
+function widget:UnitCommand(unitID, unitDefID, teamID, cmdID)
+	if pending[unitID] or #pendingIDs >= maxEffects then return end
+	if cmdID == CMD.STOP or cmdID == CMD.REMOVE then
+		invalidate(unitID)
+		return
+	end
+	if cmdID >= 0 and not colors[cmdID] and cmdID ~= CMD.INSERT then return end
+	if not enabledTeams[teamID] or (filterOwn and not mySpec and teamID == myTeamID)
+		or (teamID == GaiaTeamID and isCritter[unitDefID]) or ignoreUnits[unitDefID] then return end
+	local index = #pendingIDs + 1
+	pending[unitID], pendingIDs[index] = index, unitID
+end
+
+function widget:UnitCmdDone(unitID)
+	invalidate(unitID)
+end
+
+function widget:UnitDestroyed(unitID)
+	pending[unitID] = nil
+	if byUnit[unitID] then
+		byUnit[unitID] = nil
+		dirty = true
 	end
 end
 
-function widget:UnitCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOpts, cmdTag, playerID, fromSynced, fromLua)
-	if enabledTeams[teamID] ~= nil and (not filterOwn or mySpec or teamID ~= myTeamID) then
-		if teamID ~= GaiaTeamID or not isCritter[unitDefID] then
-			if ignoreUnits[unitDefID] == nil then
-				if newUnitCommands[unitID] == nil then
-					-- only process the first in queue, else when super large queue order is given widget will hog memory and crash
-					addUnitCommand(unitID, unitDefID, cmdID)
-					newUnitCommands[unitID] = true
-				else
-					newUnitCommands[unitID] = { unitDefID, cmdID }
-				end
-			end
-		end
-	end
-end
-
-local function ExtractTargetLocation(a, b, c, d, cmdID)
-	-- input is first 4 parts of cmd.params table
-	local x, y, z
-	if c or d then
-		if cmdID == CMD_RECLAIM and a >= MAX_UNITS and spValidFeatureID(a - MAX_UNITS) then
-			--ugh, but needed
-			x, y, z = spGetFeaturePosition(a - MAX_UNITS)
-		elseif cmdID == CMD_REPAIR and spValidUnitID(a) then
-			x, y, z = spGetUnitPosition(a)
+-- Unit and feature orders can also carry an area after their target ID.
+local function endpoint(id, a, b, c, d, radius)
+	if not id or not a then return end
+	local color = colors[id < 0 and BUILD or id]
+	if not color then return end
+	local x, y, z, target = a, b, c, nil
+	if not c or (radius and (id == CMD.RECLAIM or id == CMD.REPAIR or id == CMD.RESURRECT)) then
+		if a >= featureOffset then
+			x, y, z = spGetFeaturePosition(a - featureOffset)
 		else
-			x = a
-			y = b
-			z = c
-		end
-	elseif a then
-		if a >= MAX_UNITS then
-			x, y, z = spGetFeaturePosition(a - MAX_UNITS)
-		else
+			target = a
 			x, y, z = spGetUnitPosition(a)
 		end
 	end
-	return x, y, z
+	if not (x and y and z) or x < 0 or x > mapX or z < 0 or z > mapZ then return end
+	local cmd = {x = x, y = y, z = z, target = target, color = color}
+	if id < 0 then
+		cmd.building, cmd.facing = -id, d or 0
+		cmd.key = table.concat({-id, x, y, z, cmd.facing}, ":")
+	end
+	return cmd
 end
 
-local function getCommandsQueue(unitID)
-	local q = spGetUnitCommands(unitID, 35) or {} --limit to prevent mem leak, hax etc
-	local our_q = {}
-	local our_qCount = 0
-	local cmd
-	for i = 1, #q do
-		if CONFIG[q[i].id] or q[i].id < 0 then
-			if q[i].id < 0 then
-				q[i].buildingID = -q[i].id;
-				q[i].id = BUILD
-				if not q[i].params[4] then
-					q[i].params[4] = 0 --sometimes the facing param is missing (wtf)
-				end
+-- Read scalar parameters instead of asking the engine to allocate nested
+-- command, option and parameter tables for every entry in the queue.
+local function readQueue(unitID)
+	local queue = {}
+	for i = 1, maxQueue do
+		local id, _, _, a, b, c, d, radius = spGetUnitCurrentCommand(unitID, i)
+		if not id then break end
+		local cmd = endpoint(id, a, b, c, d, radius)
+		if cmd then queue[#queue + 1] = cmd end
+	end
+	return queue
+end
+
+local function isVisible(order)
+	if Spring.IsUnitInView(order.unitID) then return true end
+	-- An off-screen ally can still issue a command into the camera view.
+	-- Cache just the final waypoint until either end becomes visible.
+	local last = order.endpoint
+	if order.queue then
+		last = order.queue[#order.queue]
+	elseif last == nil then
+		local id, _, _, a, b, c, d, radius = spGetUnitCurrentCommand(order.unitID, -1)
+		last = endpoint(id, a, b, c, d, radius) or false
+		order.endpoint = last
+	end
+	if not last then return false end
+	local x, y, z = last.x, last.y, last.z
+	if last.target then x, y, z = spGetUnitPosition(last.target) end
+	return x and Spring.IsSphereInView(x, y, z, 1)
+end
+
+local function updateOrders()
+	-- New orders take priority over older effects, even during repeated mass moves.
+	if #pendingIDs > 0 then
+		local list, index = {}, {}
+		for i = 1, #pendingIDs do
+			local id = pendingIDs[i]
+			if pending[id] == i then
+				local order = {unitID = id, start = now}
+				list[#list + 1], index[id] = order, order
 			end
-			our_qCount = our_qCount + 1
-			our_q[our_qCount] = q[i]
+		end
+		for i = 1, #active do
+			if #list >= maxEffects then break end
+			local order = active[i]
+			local id = order.unitID
+			if byUnit[id] and not pending[id] and now - order.start < duration then
+				list[#list + 1], index[id] = order, order
+			end
+		end
+		active, byUnit = list, index
+		pending, pendingIDs = {}, {}
+		dirty = true
+	else
+		-- Oldest effects are at the tail.
+		for i = #active, 1, -1 do
+			local order = active[i]
+			if now - order.start < duration then break end
+			byUnit[order.unitID], active[i] = nil, nil
+			dirty = true
 		end
 	end
-	return our_q
 end
 
-local prevGameframe = 0
-local sec = 0
-local lastUpdate = 0
-local sec2 = 0
-local lastUpdate2 = 0
+local lineData, moving, previews = {}, {}, {}
+local lineCount, movingCount, previewCount = 0, 0, 0
+local stride = 11 -- origin.xyz, start time, destination.xyz, color.rgba
+
+local function trackPosition(id, offset, nextOffset, owner)
+	movingCount = movingCount + 1
+	local point = moving[movingCount] or {}
+	point.id, point.offset, point.nextOffset, point.owner = id, offset, nextOffset, owner
+	moving[movingCount] = point
+end
+
+local function rebuildLines(visible)
+	local groups = {}
+	lineCount, movingCount, previewCount = 0, 0, 0
+	for i = 1, #visible do
+		local order = visible[i]
+		local q = order.queue
+		trackPosition(order.unitID, lineCount * stride)
+		local x, y, z = q[1].x, q[1].y, q[1].z
+		for j = 1, #q do
+			local cmd = q[j]
+			local k = lineCount * stride
+			local color = cmd.color
+			lineData[k+1], lineData[k+2], lineData[k+3], lineData[k+4] = x, y, z, order.start
+			x, y, z = cmd.x, cmd.y, cmd.z
+			lineData[k+5], lineData[k+6], lineData[k+7] = x, y, z
+			lineData[k+8], lineData[k+9], lineData[k+10], lineData[k+11] = color[1], color[2], color[3], color[4]
+			lineCount = lineCount + 1
+			if cmd.target then
+				trackPosition(cmd.target, k + 4, j < #q and k + stride, order.unitID)
+			elseif cmd.building then
+				local preview = groups[cmd.key]
+				if not preview then
+					preview = {cmd = cmd, start = order.start, count = 0}
+					groups[cmd.key] = preview
+					previewCount = previewCount + 1
+					previews[previewCount] = preview
+				end
+				preview.count = preview.count + 1
+			end
+		end
+	end
+	-- Combine overlapping previews once. Cap their peak opacity so the
+	-- terrain stays visible, then apply the normal fade during drawing.
+	for i = 1, previewCount do
+		local preview = previews[i]
+		local alpha = 2 * lineOpacity * preview.cmd.color[4]
+		preview.alpha = math.min(0.85, 1 - (1 - alpha) ^ preview.count)
+	end
+end
+
+local visible = {}
+local function updateVisible()
+	local count, lines = 0, 0
+	for i = 1, #active do
+		local order = active[i]
+		local id = order.unitID
+		if byUnit[id] and isVisible(order) then
+			if not order.queue then
+				order.queue = readQueue(id)
+			end
+			local size = #order.queue
+			if size > 0 then
+				count = count + 1
+				if visible[count] ~= order then dirty = true end
+				visible[count] = order
+				lines = lines + size
+				if lines >= maxLines then break end
+			end
+		end
+	end
+	if #visible ~= count then dirty = true end
+	for i = #visible, count+1, -1 do visible[i] = nil end
+	if dirty then
+		rebuildLines(visible)
+		dirty = false
+	end
+end
+
 function widget:Update(dt)
-
-	sec = sec + dt
-	if sec > lastUpdate + 0.1 then
-		local gf = spGetGameFrame()
-		if not hidden then
-			if gf < hideBelowGameframe then
-				hidden = true
-				spLoadCmdColorsConfig('queueIconAlpha  0 ')
-				setCmdLineColors(0)
-			end
-		elseif gf >= hideBelowGameframe then
-			hidden = nil
-			spLoadCmdColorsConfig('queueIconAlpha  0.5 ')
-			setCmdLineColors(0.5)
-		end
-		lastUpdate = sec
-
-		-- process newly given commands (not done in widgetUnitCommand() because with huge build queue it eats memory and can crash lua)
-		for unitID, v in pairs(newUnitCommands) do
-			if v ~= true and ignoreUnits[v[1]] == nil then
-				addUnitCommand(unitID, v[1], v[2])
-			end
-		end
-		newUnitCommands = {}
-
-		-- process new commands (cant be done directly because at widget:UnitCommand() the queue isnt updated yet)
-		for k = 1, #unprocessedCommands do
-			if totalCommands <= maxTotalCommandCount then
-				maxCommand = maxCommand + 1
-				local i = maxCommand
-				commands[i] = unprocessedCommands[k]
-				totalCommands = totalCommands + 1
-
-				RemovePreviousCommand(unprocessedCommands[k].unitID)
-				unitCommand[unprocessedCommands[k].unitID] = i
-
-				-- get pruned command queue
-				local our_q = getCommandsQueue(unprocessedCommands[k].unitID)
-				local qsize = #our_q
-				commands[i].queue = our_q
-				commands[i].queueSize = qsize
-				if qsize > 1 then
-					monitorCommands[i] = qsize
-				end
-				if qsize > 0 then
-					commands[i].highlight = CONFIG[our_q[1].id].colour
-					commands[i].draw = true
-				end
-
-				-- get location of final command
-				local lastCmd = our_q[#our_q]
-				if lastCmd and lastCmd.params then
-					local x, y, z = ExtractTargetLocation(lastCmd.params[1], lastCmd.params[2], lastCmd.params[3], lastCmd.params[4], lastCmd.id)
-					if x then
-						commands[i].x = x
-						commands[i].y = y
-						commands[i].z = z
-					end
-				end
-				commands[i].time = os_clock()
-			end
-		end
-		unprocessedCommands = {}
-		unprocessedCommandsNum = 0
-
-		if sec2 > lastUpdate2 + 0.3 then
-			lastUpdate2 = sec2
-			if prevGameframe ~= gf then
-				prevGameframe = gf
-				-- update queue (in case unit has reached the nearest queue coordinate)
-				local qsize
-				for i = 1, #monitorCommands do
-					if commands[i] ~= nil then
-						qsize = monitorCommands[i]
-						if commands[i].draw == false then
-							monitorCommands[i] = nil
-						else
-							local q = spGetUnitCommands(commands[i].unitID, 35) or {}
-							if qsize ~= #q then
-								local our_q = getCommandsQueue(commands[i].unitID)
-								commands[i].queue = our_q
-								commands[i].queueSize = #our_q
-								if qsize > 1 then
-									monitorCommands[i] = qsize
-								else
-									monitorCommands[i] = nil
-								end
-							end
-						end
-					end
-				end
-			end
-		end
+	now = now + dt
+	if now < nextUpdate then return end
+	nextUpdate = now + 0.1
+	local hide = Spring.GetGameFrame() < 100
+	if hide ~= hidden then
+		hidden = hide
+		spLoadCmdColorsConfig(hidden and "queueIconAlpha 0" or "queueIconAlpha 0.5")
+		setCmdLineColors(hidden and 0 or 0.5)
 	end
-end
-
-local function IsPointInView(x, y, z)
-	if x and y and z then
-		return spIsSphereInView(x, y, z, 1) --better way of doing this?
-	end
-	return false
+	if #active == 0 and #pendingIDs == 0 then return end
+	updateOrders()
+	updateVisible()
 end
 
 function widget:DrawWorldPreUnit()
-	if totalCommands == 0 or chobbyInterface then return end
-	if hidden then return end
-	if spIsGUIHidden() then return end
+	if lineCount == 0 or hidden or chobbyInterface or Spring.IsGUIHidden() then return end
 
-	osClock = os_clock()
-	if drawLineTexture then
-		texOffset = prevTexOffset - ((osClock - prevOsClock) * lineTextureSpeed)
-		texOffset = texOffset - math.floor(texOffset)
-		prevTexOffset = texOffset
-	end
-	prevOsClock = osClock
-
-	gl.DepthTest(false)
-	gl.Blending(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-
-	local commandCount = 0
-	local textureBound = false
-	for i, v in pairs(commands) do
-		local progress = (osClock - v.time) / duration
-		local unitID = v.unitID
-
-		if progress >= 1 then
-			commands[i] = nil
-			totalCommands = totalCommands - 1
-			monitorCommands[i] = nil
-			if unitCommand[unitID] == i then
-				unitCommand[unitID] = nil
+	-- Only unit endpoints move between updates. Preserve both sides of a
+	-- shared waypoint so that chains follow moving targets without gaps.
+	for i = 1, movingCount do
+		local p = moving[i]
+		local x, y, z = spGetUnitPosition(p.id)
+		if x then
+			local k = p.offset
+			lineData[k+1], lineData[k+2], lineData[k+3] = x, y, z
+			k = p.nextOffset
+			if k then
+				lineData[k+1], lineData[k+2], lineData[k+3] = x, y, z
 			end
-
-		elseif commandCount < maxCommandCount and v.draw and v.queueSize > 0
-			and (spIsUnitInView(unitID) or IsPointInView(v.x, v.y, v.z)) then
-
-			-- draw command queue
-			local prevX, prevY, prevZ = spGetUnitPosition(unitID)
-			if prevX then
-
-				local lineAlphaMultiplier = 1 - (progress / lineDuration)
-				for j = 1, v.queueSize do
-					local cmd = v.queue[j]
-					local params = cmd.params
-					local X, Y, Z = ExtractTargetLocation(params[1], params[2], params[3], params[4], cmd.id)
-					local validCoord = X and Z and X >= 0 and X <= mapX and Z >= 0 and Z <= mapZ
-					-- draw
-					if X and validCoord then
-						commandCount = commandCount + 1
-						-- lines
-						local usedLineWidth = lineWidth - (progress * (lineWidth - (lineWidth * lineWidthEnd)))
-						local lineColour = CONFIG[cmd.id].colour
-						local lineAlpha = opacity * lineOpacity * (lineColour[4] * 2) * lineAlphaMultiplier
-						if lineAlpha > 0 then
-							glColor(lineColour[1], lineColour[2], lineColour[3], lineAlpha)
-							if drawLineTexture then
-
-								-- Consecutive lines share one texture binding.
-								if not textureBound then
-									glTexture(lineImg)
-									textureBound = true
-								end
-								glBeginEnd(GL_QUADS, DrawLineTex, prevX, prevY, prevZ, X, Y, Z, usedLineWidth, lineTextureLength * (lineWidth / usedLineWidth), texOffset)
-							else
-								glBeginEnd(GL_QUADS, DrawLine, prevX, prevY, prevZ, X, Y, Z, usedLineWidth)
-							end
-							-- ghost of build queue
-							if drawBuildQueue and cmd.buildingID then
-								if textureBound then
-									glTexture(false)
-									textureBound = false
-								end
-								glPushMatrix()
-								glTranslate(X, Y + 1, Z)
-								glRotate(90 * cmd.params[4], 0, 1, 0)
-								glUnitShape(cmd.buildingID, myTeamID, true, false, false)
-								glRotate(-90 * cmd.params[4], 0, 1, 0)
-								glTranslate(-X, -Y - 1, -Z)
-								glPopMatrix()
-							end
-							if j == 1 and not drawLineTexture then
-								-- draw startpoint rounding
-								glColor(lineColour[1], lineColour[2], lineColour[3], lineAlpha)
-								glBeginEnd(GL_QUADS, DrawLineEnd, X, Y, Z, prevX, prevY, prevZ, usedLineWidth)
-							end
-						end
-						if j == v.queueSize then
-
-							-- draw endpoint rounding
-							if drawLineTexture == false and lineAlpha > 0 then
-								if drawLineTexture then
-									glTexture(lineImg)
-									glColor(lineColour[1], lineColour[2], lineColour[3], lineAlpha)
-									glBeginEnd(GL_QUADS, DrawLineEndTex, prevX, prevY, prevZ, X, Y, Z, usedLineWidth, lineTextureLength, texOffset)
-									glTexture(false)
-								else
-									glColor(lineColour[1], lineColour[2], lineColour[3], lineAlpha)
-									glBeginEnd(GL_QUADS, DrawLineEnd, prevX, prevY, prevZ, X, Y, Z, usedLineWidth)
-								end
-							end
-						end
-						prevX, prevY, prevZ = X, Y, Z
-					end
-				end
-			end
+		elseif p.owner then
+			invalidate(p.owner)
 		end
 	end
-	if textureBound then glTexture(false) end
-	glColor(1, 1, 1, 1)
-end
 
+	gl.DepthTest(false)
+	gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+	lineVBO:Upload(lineData, -1, 0, 1, lineCount * stride)
+	gl.Texture(0, lineImg)
+	gl.UseShader(lineShader)
+	gl.UniformMatrix(viewProjection, "viewprojection")
+	gl.Uniform(animation, now, 1 / duration, opacity * lineOpacity * 2)
+	lineVAO:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, lineCount)
+	gl.UseShader(0)
+	gl.Texture(0, false)
+
+	for i = 1, previewCount do
+		local preview = previews[i]
+		local cmd = preview.cmd
+		local color = cmd.color
+		local fade = 1 - (now - preview.start) / duration
+		if fade > 0 then
+			gl.Color(color[1], color[2], color[3], preview.alpha * opacity * fade)
+			gl.PushMatrix()
+			gl.Translate(cmd.x, cmd.y + 1, cmd.z)
+			gl.Rotate(90 * cmd.facing, 0, 1, 0)
+			glUnitShape(cmd.building, myTeamID, true, false, false)
+			gl.PopMatrix()
+		end
+	end
+	gl.Color(1, 1, 1, 1)
+end
 
 function widget:PlayerChanged()
 	myTeamID = Spring.GetMyTeamID()
 	mySpec = Spring.GetSpectatingState()
 end
 
-
 function widget:RecvLuaMsg(msg, playerID)
 	if msg:sub(1, 18) == 'LobbyOverlayActive' then
 		chobbyInterface = (msg:sub(1, 19) == 'LobbyOverlayActive1')
-	end
-end
-
-function widget:DrawWorld()
-	if chobbyInterface then return end
-	if hidden then return end
-	if spIsGUIHidden() then return end
-	if drawUnitHighlightSkipFPS > 0 and spGetFPS() < drawUnitHighlightSkipFPS then return end
-
-	-- highlight unit
-	if drawUnitHighlight then
-		gl.DepthTest(true)
-		gl.PolygonOffset(-2, -2)
-		gl.Blending(GL_SRC_ALPHA, GL_ONE)
-		local highlightUnitCounter = 0
-		for i, _ in pairs(commands) do
-			if commands[i].draw and commands[i].highlight and not spIsUnitIcon(commands[i].unitID) then
-				local progress = (osClock - commands[i].time) / duration
-				glColor(commands[i].highlight[1], commands[i].highlight[2], commands[i].highlight[3], 0.08 * (1 - progress))
-				glUnit(commands[i].unitID, true)
-				highlightUnitCounter = highlightUnitCounter + 1
-			end
-			if highlightUnitCounter >= drawUnitHightlightMaxUnits then
-				break
-			end
-		end
-		gl.Blending(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-		gl.PolygonOffset(false)
-		gl.DepthTest(false)
 	end
 end
 
