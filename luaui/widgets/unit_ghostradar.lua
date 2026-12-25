@@ -59,7 +59,8 @@ local function batchFor(defID)
 	local batch = byDef[defID]
 	if batch ~= nil then return batch end
 	local def = UnitDefs[defID]
-	if not def or def.isBuilding or def.isFactory or tonumber(def.customParams.los_only) == 1 then
+	-- Recoil draws its own ghosts for e.g. nano turrets without a yardMap.
+	if not def or def.leavesGhost or def.isBuilding or def.isFactory or tonumber(def.customParams.los_only) == 1 then
 		byDef[defID] = false
 		return false
 	end
