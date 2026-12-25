@@ -69,13 +69,20 @@ void main() {
     if (dot(normal, dir) > 0.02) {
         vec3 viewDir = normalize(cameraViewInv[3].xyz - pos);
         float gloss = max(0.0, dot(reflect(-dir, normal), viewDir));
+#ifdef ENERGY_GLOW
+        specular *= 0.71 * pow(gloss, 8.0);
+#else
         specular *= 0.5 * pow(gloss, 8.0);
+#endif
     } else {
         specular = 0.0;
     }
     float d = sqrt(distSq) / light.w;
     float attenuation = max(0.0, 0.7 - 0.3 * d - d * d);
     float intensity = (diffuse + specular) * attenuation * attenuation;
+#ifdef ENERGY_GLOW
+    intensity *= sqrt(sqrt(attenuation)); // Total falloff exponent 2.25
+#endif
     intensity *= clamp((pos.y + 50.0) * 0.02, 0.0, 1.0);
     fragColor = vec4(tint.rgb * intensity * (model ? 1.5 : 1.0), 1.0);
 }

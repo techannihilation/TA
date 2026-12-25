@@ -1,5 +1,6 @@
 // Recoil supplies the camera and viewport through its uniform buffers.
 #ifdef ENERGY_GLOW
+layout(location = 3) in float lightMult;
 uniform vec4 energyParams; // seconds, brightness, radius multiplier, depth-only mode
 #else
 layout(location = 0) in vec4 positionRadius;
@@ -37,9 +38,9 @@ void main() {
     float pulse;
     vec3 emitter = emitterPosition(pulse, energyParams.x);
     // The light must reach the ground even for small emitters on tall reactors.
-    float radius = 30.0 + max(offsetSize.w * 6.8, abs(offsetSize.y) * 2.7);
-    light = vec4(emitter, radius * energyParams.z);
-    tint = vec4(tintPiece.rgb * (0.36 * energyParams.y * (1.0 + 0.18 * pulse)), 1.0);
+    float radius = 44.0 + max(offsetSize.w * 7.7, abs(offsetSize.y) * 3.0);
+    light = vec4(emitter, radius * (0.93 * energyParams.z));
+    tint = vec4(tintPiece.rgb * (0.43 * lightMult * energyParams.y * (1.0 + 0.18 * pulse)), 1.0);
 #else
     light = positionRadius;
     tint = vec4(colorGlow.rgb, 1.0);
