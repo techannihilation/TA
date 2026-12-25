@@ -1,165 +1,300 @@
-include("colors.h.lua")
-local versionNumber = "1.21"
-
 function widget:GetInfo()
 	return {
-		name      = "Ghost Radar",
-		desc      = "Allows ghosted radar blips [v" .. string.format("%s", versionNumber ) .. "]",
-		author    = "very_bad_soldier",
-		date      = "July 21, 2008",
-		license   = "GNU GPL v2",
-		layer     = 0,
-		enabled   = true
+		name = "Ghost Radar",
+		desc = "Shows previously identified mobile units on radar",
+		author = "very_bad_soldier",
+		license = "GNU GPL v2",
+		layer = 0,
+		enabled = true,
 	}
 end
 
-local lineWidth = 1.0 -- calcs dynamic now
+local spGetUnitPosition = Spring.GetUnitPosition
+local spIsUnitInView = Spring.IsUnitInView
+local spGetGameFrame = Spring.GetGameFrame
+local spGetCameraPosition = Spring.GetCameraPosition
+local spGetCameraRotation = Spring.GetCameraRotation
+local spGetCameraFOV = Spring.GetCameraFOV
 
-local printDebug
+local known, active = {}, {}
+local byDef, byTexture, visible = {}, {}, {}
+local shader, drawParams, vertices, indices
+local allyTeam, lastFrame
+local tooHigh, behind = false, false
 
-local udefTab				= UnitDefs
-local spGetUnitDefID		= Spring.GetUnitDefID
-local spEcho				= Spring.Echo
-local spGetUnitPosition		= Spring.GetUnitPosition
-local spGetGameSeconds		= Spring.GetGameSeconds
-local floor					= math.floor
-local pairs					= pairs
-local spGetMyPlayerID		= Spring.GetMyPlayerID
-local spGetPlayerInfo		= Spring.GetPlayerInfo
-local spIsUnitInView		= Spring.IsUnitInView
-
-local glColor				= gl.Color
-local glDepthTest			= gl.DepthTest
-local glUnitShape			= gl.UnitShape
-local glPopMatrix			= gl.PopMatrix
-local glPushMatrix			= gl.PushMatrix
-local glTranslate			= gl.Translate
-local glLoadIdentity		= gl.LoadIdentity
-----------------------------------------------------------------
-
-local debug = false
-local dots = {}
-local lastTime
-local updateInt = 2 --seconds for the ::update loop
-
-local TooHigh = false
-local HighPing = false
-
-function widget:Initialize()
-	widgetHandler:RegisterGlobal('DrawManager_ghost', DrawStatus)
+-- Keep identification across radar gaps, but only iterate radar-only contacts.
+local function deactivate(contact)
+	local slot = contact.slot
+	if not slot then return end
+	local last = active[#active]
+	active[slot] = last
+	last.slot = slot
+	active[#active] = nil
+	contact.slot = nil
+	lastFrame = nil
 end
 
-function widget:Shutdown()
-	widgetHandler:DeregisterGlobal('DrawManager_ghost', DrawStatus)
+local function activate(contact)
+	if contact.slot or contact.los then return end
+	contact.slot = #active + 1
+	contact.frame = nil
+	active[contact.slot] = contact
+	lastFrame = nil
 end
 
-function DrawStatus(toohigh,fps,ping)
-	--Spring.Echo(toohigh,fps,ping)
-	TooHigh = toohigh
-	HighPing = ping
+local function forget(unitID)
+	local contact = known[unitID]
+	if not contact then return end
+	deactivate(contact)
+	known[unitID] = nil
 end
 
-function widget:UnitEnteredRadar(unitID, allyTeam)
-	if ( dots[unitID] ~= nil ) then
-		dots[unitID]["radar"] = true
+-- Models sharing both textures can use one multi-draw, even across teams.
+local function batchFor(defID)
+	local batch = byDef[defID]
+	if batch ~= nil then return batch end
+	local def = UnitDefs[defID]
+	if not def or def.isBuilding or def.isFactory or tonumber(def.customParams.los_only) == 1 then
+		byDef[defID] = false
+		return false
 	end
+	local model = def.model
+	local textures = model and model.textures
+	if not textures or not textures.tex1 or not textures.tex2 then
+		byDef[defID] = false
+		return false
+	end
+	local key = textures.tex1:lower() .. "|" .. textures.tex2:lower()
+	batch = byTexture[key]
+	if not batch then
+		batch = {
+			diffuse = "%" .. defID .. ":0", material = "%" .. defID .. ":1",
+			defs = {}, data = {}, count = 0, capacity = 0,
+		}
+		byTexture[key] = batch
+	end
+	byDef[defID] = batch
+	return batch
 end
 
-function widget:UnitEnteredLos(unitID, allyTeam )
-	--update unitID info, ID could have been reused already!
-	local udefID = spGetUnitDefID(unitID)
-	local udef = udefTab[udefID]
-		
-	--skip buildings, they get ghosted anyway
-	if ( udef ~= nil and udef.isBuilding == false and udef.isFactory == false
-		and not (udef.customParams and tonumber(udef.customParams.los_only) == 1) ) then 
-		dots[unitID] = {}
-		dots[unitID]["unitDefId"] = udefID
-		dots[unitID]["teamId"] = allyTeam
-		dots[unitID]["radar"] = true
-		dots[unitID]["los"] = true
+local function identify(unitID, teamID, inLos)
+	local defID = Spring.GetUnitDefID(unitID)
+	local batch = defID and batchFor(defID)
+	if not batch or not teamID then
+		forget(unitID)
+		return
+	end
+	local contact = known[unitID] or {id = unitID}
+	deactivate(contact)
+	contact.batch, contact.defID, contact.team, contact.los = batch, defID, teamID, inLos
+	known[unitID] = contact
+	if not inLos then activate(contact) end
+end
+
+function widget:UnitEnteredLos(unitID, teamID)
+	identify(unitID, teamID, true)
+end
+
+function widget:UnitLeftLos(unitID)
+	local contact = known[unitID]
+	if not contact then return end
+	contact.los = false
+	-- The two low bits are LOS and radar. Avoid allocating a table per transition.
+	local state = Spring.GetUnitLosState(unitID, allyTeam, true)
+	if state and state % 4 == 2 then activate(contact) end
+end
+
+function widget:UnitEnteredRadar(unitID)
+	local contact = known[unitID]
+	if contact then activate(contact) end
+end
+
+function widget:UnitLeftRadar(unitID)
+	local contact = known[unitID]
+	if contact then deactivate(contact) end
+end
+
+function widget:UnitCreated(unitID)
+	forget(unitID)
+end
+
+function widget:UnitDestroyed(unitID)
+	forget(unitID)
+end
+
+function widget:UnitGiven(unitID, _, teamID)
+	local contact = known[unitID]
+	if not contact then return end
+	if Spring.IsUnitAllied(unitID) then
+		forget(unitID)
 	else
-		dots[unitID] = nil	
+		contact.team = teamID
+		lastFrame = nil
 	end
 end
 
-function widget:UnitCreated(unitID, allyTeam)
-	--kill the dot info if this unitID gets reused on own team
-	if ( dots[unitID] ~= nil ) then
-		dots[unitID] = nil
+function widget:PlayerChanged()
+	if Spring.GetSpectatingState() then
+		widgetHandler:RemoveWidget(self)
+		return
+	end
+	local current = Spring.GetLocalAllyTeamID()
+	if current == allyTeam then return end
+	allyTeam, lastFrame = current, nil
+	known, active = {}, {}
+	-- A reload must not identify unknown radar blips.
+	for _, id in ipairs(Spring.GetAllUnits()) do
+		if not Spring.IsUnitAllied(id) then
+			local state = Spring.GetUnitLosState(id)
+			if state and state.typed and (state.los or state.radar) then
+				identify(id, Spring.GetUnitTeam(id), state.los)
+			end
+		end
 	end
 end
 
-function widget:UnitDestroyed(unitID, unitDefID, teamID, attackerID, attackerDefID, attackerTeamID)
-	if ( dots[unitID] ~= nil ) then
-		dots[unitID] = nil
+local function releaseBatch(batch)
+	if batch.vao then batch.vao:Delete() end
+	if batch.buffer then batch.buffer:Delete() end
+end
+
+local function upload(batch)
+	local count = batch.count
+	if count > batch.capacity then
+		releaseBatch(batch)
+		local capacity = 8
+		while capacity < count do capacity = capacity * 2 end
+		batch.capacity = capacity
+		local buffer = assert(gl.GetVBO(GL.ARRAY_BUFFER, true))
+		buffer:Define(capacity, {
+			{id = 6, name = "definition", type = GL.UNSIGNED_INT, size = 4},
+			{id = 7, name = "radar", size = 4},
+		})
+		local vao = assert(gl.GetVAO())
+		vao:AttachVertexBuffer(vertices)
+		vao:AttachIndexBuffer(indices)
+		vao:AttachInstanceBuffer(buffer)
+		batch.buffer, batch.vao = buffer, vao
+		batch.rebuild = true
+	end
+
+	-- Only rebuild the draw commands if the visible model sequence changed.
+	local defs = batch.defs
+	if batch.rebuild or #defs ~= count then
+		for i = #defs, count + 1, -1 do defs[i] = nil end
+		batch.vao:ClearSubmission()
+		batch.buffer:InstanceDataFromUnitDefIDs(defs, 6)
+		batch.vao:AddUnitDefsToSubmission(defs)
+		batch.rebuild = false
+		batch.moved = true
+	end
+	if batch.moved then
+		batch.buffer:Upload(batch.data, 7, 0, 1, count * 4)
+		batch.moved = false
 	end
 end
 
-function widget:UnitLeftRadar(unitID, allyTeam)
-	if ( dots[unitID] ~= nil ) then
-		dots[unitID]["radar"] = false
+local function refresh(frame)
+	for i = #visible, 1, -1 do
+		visible[i].count = 0
+		visible[i] = nil
 	end
+	for i = 1, #active do
+		local contact = active[i]
+		local id = contact.id
+		if spIsUnitInView(id) then
+			if contact.frame ~= frame then
+				-- GetUnitPosition includes the radar error for enemy contacts.
+				contact.x, contact.y, contact.z = spGetUnitPosition(id)
+				contact.frame = frame
+			end
+			if contact.x then
+				local batch = contact.batch
+				local n = batch.count + 1
+				if n == 1 then visible[#visible + 1] = batch end
+				batch.count = n
+				if batch.defs[n] ~= contact.defID then
+					batch.defs[n] = contact.defID
+					batch.rebuild = true
+				end
+				local data, j = batch.data, 4 * n
+				local x, y, z = contact.x, contact.y + 5, contact.z
+				if data[j-3] ~= x or data[j-2] ~= y or data[j-1] ~= z or data[j] ~= contact.team then
+					data[j-3], data[j-2], data[j-1], data[j] = x, y, z, contact.team
+					batch.moved = true
+				end
+			end
+		end
+	end
+	for i = 1, #visible do upload(visible[i]) end
 end
 
-function widget:UnitLeftLos(unitID, allyTeam)
-	if ( dots[unitID] ~= nil ) then
-		dots[unitID]["los"] = false
-	end
+local camX, camY, camZ, rotX, rotY, rotZ, fov, aspectFov
+local function viewChanged()
+	local x, y, z = spGetCameraPosition()
+	local rx, ry, rz = spGetCameraRotation()
+	local v, h = spGetCameraFOV()
+	if x == camX and y == camY and z == camZ and rx == rotX and ry == rotY and rz == rotZ
+		and v == fov and h == aspectFov then return false end
+	camX, camY, camZ, rotX, rotY, rotZ, fov, aspectFov = x, y, z, rx, ry, rz, v, h
+	return true
 end
 
 function widget:DrawWorld()
-	--Spring.Echo(TooHigh,HighPing)
-	if TooHigh or HighPing then 
-		return
+	if #active == 0 or tooHigh or behind then return end
+	local frame = spGetGameFrame()
+	if viewChanged() or frame ~= lastFrame then
+		refresh(frame)
+		lastFrame = frame
 	end
-	glColor(1.0, 1.0, 1.0, 0.35 )
-	glDepthTest(true)
-	for unitID, dot in pairs( dots ) do
-		if ( dot["radar"] == true ) and ( dot["los"] == false ) and ( dot["unitDefId"] ~= nil ) then
-			local x, y, z = spGetUnitPosition(unitID)
-			if x and ( spIsUnitInView(unitID) ) then
-				glPushMatrix()
-				glLoadIdentity()
-				glTranslate( x, y + 5 , z)
-				glUnitShape( dot["unitDefId"], dot["teamId"], false, false, false)					      
-				glPopMatrix()
-			end
-		end
+	if #visible == 0 then return end
+
+	gl.PushAttrib(GL.ENABLE_BIT + GL.DEPTH_BUFFER_BIT + GL.COLOR_BUFFER_BIT)
+	gl.DepthTest(true)
+	gl.DepthMask(false)
+	gl.Culling(false)
+	gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+	gl.UseShader(shader)
+	local shadows = Spring.HaveShadows()
+	local opacity = math.max(0.11, math.min(1, 1 - Spring.GetConfigFloat("UnitTransparency", 0.7)))
+	gl.Uniform(drawParams, opacity, shadows and 1 or 0)
+	if shadows then gl.Texture(2, "$shadow") end
+	for i = 1, #visible do
+		local batch = visible[i]
+		gl.Texture(0, batch.diffuse)
+		gl.Texture(1, batch.material)
+		batch.vao:Submit()
 	end
-	glDepthTest(false)
- 	glColor(1, 1, 1, 1)
+	for i = shadows and 2 or 1, 0, -1 do gl.Texture(i, false) end
+	gl.UseShader(0)
+	gl.PopAttrib()
 end
 
-function widget:Update()
-	local timef = spGetGameSeconds()
-	local time = floor(timef)
-	-- update timers once every <updateInt> seconds
-	if (time % updateInt == 0 and time ~= lastTime) then	
-		lastTime = time
-		--do update stuff:
-		local playerID = spGetMyPlayerID()
-		local _, _, spec, _, _, _, _, _ = spGetPlayerInfo(playerID)
-		if ( spec == true ) then
-			spEcho("<GhostRadar> Spectator mode. Widget removed.")
-			widgetHandler:RemoveWidget(self)
-			return false
-		end
-	end
+function widget:Initialize()
+	self:PlayerChanged()
+	if not allyTeam then return end
+	local LuaShader = VFS.Include("LuaUI/Widgets/Include/LuaShader.lua")
+	local header = "#version 430\n" .. LuaShader.GetEngineUniformBufferDefs()
+	local path = "LuaUI/Widgets/Shaders/ghostRadar."
+	shader = gl.CreateShader({
+		vertex = header .. LuaShader.GetQuaternionDefs() .. assert(VFS.LoadFile(path .. "vert.glsl")),
+		fragment = header .. assert(VFS.LoadFile(path .. "frag.glsl")),
+	})
+	if not shader then error(gl.GetShaderLog()) end
+	drawParams = gl.GetUniformLocation(shader, "drawParams")
+	vertices = assert(gl.GetVBO(GL.ARRAY_BUFFER, false))
+	indices = assert(gl.GetVBO(GL.ELEMENT_ARRAY_BUFFER, false))
+	vertices:ModelsVBO()
+	indices:ModelsVBO()
+	widgetHandler:RegisterGlobal("DrawManager_ghost", function(high, _, lagging)
+		tooHigh, behind = high, lagging
+	end)
 end
 
-function printDebug( value )
-	if ( debug ) then
-		if ( type( value ) == "boolean" ) then
-			if ( value == true ) then spEcho( "true" )
-				else spEcho("false") end
-		elseif ( type(value ) == "table" ) then
-			spEcho("Dumping table:")
-			for key,val in pairs(value) do 
-				spEcho(key,val) 
-			end
-		else
-			spEcho( value )
-		end
-	end
+function widget:Shutdown()
+	widgetHandler:DeregisterGlobal("DrawManager_ghost")
+	for _, batch in pairs(byTexture) do releaseBatch(batch) end
+	if vertices then vertices:Delete() end
+	if indices then indices:Delete() end
+	if shader then gl.DeleteShader(shader) end
 end
