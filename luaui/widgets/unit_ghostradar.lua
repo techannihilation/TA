@@ -271,6 +271,10 @@ function widget:DrawWorld()
 end
 
 function widget:Initialize()
+	if not (gl.GetEngineUniformBufferDef and gl.CreateShader and gl.GetVBO and gl.GetVAO) then
+		widgetHandler:RemoveWidget(self)
+		return
+	end
 	self:PlayerChanged()
 	if not allyTeam then return end
 	local LuaShader = VFS.Include("LuaUI/Widgets/Include/LuaShader.lua")
