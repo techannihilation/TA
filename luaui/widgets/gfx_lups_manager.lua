@@ -65,8 +65,6 @@ local function register(definitions)
 end
 
 register(effectUnitDefs)
-local month = os.date("*t").month
-if month == 12 or month == 1 then register(effectUnitDefsXmas) end
 
 local lups, quality
 local tracked = {}
