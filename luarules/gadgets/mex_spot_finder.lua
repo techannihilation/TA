@@ -456,6 +456,16 @@ function gadget:Update()
 	end
 end 
 
+-- Dynamic maps can move both metal deposits and geothermal vents.
+local function OnSpotsUpdate()
+	if Script.LuaUI("MetalSpotsChanged") then
+		Script.LuaUI.MetalSpotsChanged()
+	end
+	if Script.LuaUI("GeoSpotsChanged") then
+		Script.LuaUI.GeoSpotsChanged()
+	end
+end
+
 function gadget:Initialize()
 	
 	if type(SYNCED.metalSpots) == "table" then
@@ -480,6 +490,7 @@ function gadget:Initialize()
 		metalSpotsByPos = false
 	end
 	gadgetHandler:AddSyncAction('SendMetalSpots',WrapToLuaUI)
+	gadgetHandler:AddSyncAction('SpotsUpdate', OnSpotsUpdate)
 end
 
 end

@@ -213,6 +213,7 @@ local callInLists = {
   "DefaultCommand",
   "DrawGenesis",
   "DrawWorld",
+  "DrawPreDecals",
   "DrawWorldPreUnit",
   "DrawWorldShadow",
   "DrawWorldReflection",
@@ -1956,6 +1957,12 @@ function gadgetHandler:DrawWorld()
     g:DrawWorld()
   end
   return
+end
+
+function gadgetHandler:DrawPreDecals()
+  for _, g in ipairs(self.DrawPreDecalsList) do
+    g:DrawPreDecals()
+  end
 end
 
 function gadgetHandler:DrawWorldPreUnit()

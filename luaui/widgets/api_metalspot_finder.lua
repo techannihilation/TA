@@ -44,11 +44,35 @@ local metalHeight = Game.mapSizeZ / gridSize
 ------------------------------------------------------------
 -- Callins
 ------------------------------------------------------------
+-- Coalesce placement updates until a preview needs them. Never scan per frame.
+local dirty = false
+local function CurrentSpots()
+	if dirty then
+		WG.metalSpots = GetSpots()
+		dirty = false
+	end
+	return WG.metalSpots
+end
+
 function widget:Initialize()
 	WG.metalSpots = GetSpots()
+	WG.GetMetalSpots = CurrentSpots
 	WG.GetMexPositions = GetMexPositions
 	WG.IsMexPositionValid = IsMexPositionValid
-	widgetHandler:RemoveWidget(self)
+	widgetHandler:RegisterGlobal("MetalSpotsChanged", function() dirty = true end)
+end
+
+function widget:GameStart()
+	-- LuaRules has now finalized all starts, including automatically placed teams.
+	CurrentSpots()
+end
+
+function widget:Shutdown()
+	widgetHandler:DeregisterGlobal("MetalSpotsChanged")
+	WG.GetMetalSpots = nil
+	WG.GetMexPositions = nil
+	WG.IsMexPositionValid = nil
+	WG.metalSpots = nil
 end
 
 ------------------------------------------------------------
