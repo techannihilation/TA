@@ -1,4 +1,5 @@
 local commands = {
+    FORCE_MOVE                  = 80001,
     ARMORED                     = 34590,
     COBBUTTON                   = 34500,
     COBBUTTON_MAX               = 34500 + 50,

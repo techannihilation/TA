@@ -3,10 +3,13 @@
 local Batch = {}
 Batch.__index = Batch
 
-function Batch.new(vertices, indices, layout)
+function Batch.new(vertices, indices, layout, vertexLayout)
   local self = setmetatable({capacity = 0, count = 0, data = {}, layout = layout}, Batch)
   self.vertices = gl.GetVBO(GL.ARRAY_BUFFER, false)
-  self.vertices:Define(#vertices / 2, {{id = 0, name = "corner", size = 2}})
+  vertexLayout = vertexLayout or {{id = 0, name = "corner", size = 2}}
+  local stride = 0
+  for i = 1, #vertexLayout do stride = stride + vertexLayout[i].size end
+  self.vertices:Define(#vertices / stride, vertexLayout)
   self.vertices:Upload(vertices)
   self.indices = gl.GetVBO(GL.ELEMENT_ARRAY_BUFFER, false)
   self.indices:Define(#indices)

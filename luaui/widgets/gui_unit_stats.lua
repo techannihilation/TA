@@ -485,7 +485,8 @@ end
 function widget:DrawScreen()
     local _, ctrl, meta, shift = Spring.GetModKeyState()
     if not meta or Spring.IsGUIHidden() then return hide() end
-    local mx, my = Spring.GetMouseState()
+    local mx, my, _, _, right = Spring.GetMouseState()
+    if right and Spring.GetKeyState(32) then return hide() end
     local id, unit, isMorph = target(mx, my)
     if not id or not UnitDefs[id] then return hide() end
     local changed = not visible or current.id ~= id or unitID ~= unit or morph ~= isMorph

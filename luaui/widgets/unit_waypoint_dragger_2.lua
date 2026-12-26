@@ -29,7 +29,9 @@ local glTranslate        = gl.Translate
 local glUnitShape        = gl.UnitShape
 local glPopMatrix        = gl.PopMatrix
 
+local CMD_FORCE_MOVE = VFS.Include("LuaRules/Configs/customcmds.lua", nil, VFS.GAME).FORCE_MOVE
 local cmdColorsTbl = {
+	[CMD_FORCE_MOVE]   = {0.5, 0.1, 0.8, 0.55},
 	[CMD.MOVE]         = {0.5, 1.0, 0.5, 0.55},
 	[CMD.PATROL]       = {0.3, 0.3, 1.0, 0.55},
 	[CMD.RECLAIM]      = {1.0, 0.2, 1.0, 0.55},
@@ -107,7 +109,7 @@ local function GetCommandWorldPosition(cmd)
 	local cmdID   = cmd.id
 	local cmdPars = cmd.params
 
-	if (cmdID == CMD.MOVE) then
+	if cmdID == CMD.MOVE or cmdID == CMD_FORCE_MOVE then
 		return cmdPars[1], cmdPars[2], cmdPars[3], 0
 	end
 	if (cmdID == CMD.PATROL) then

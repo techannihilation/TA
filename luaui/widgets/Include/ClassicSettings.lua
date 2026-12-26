@@ -18,27 +18,27 @@ local cameras = {
 
 -- Snow is gated by the widget. Leave its per-map weather overrides intact.
 -- High uses the original light multipliers. Balanced covers fewer pixels.
--- Only Lowest disables shadows. Higher presets leave the player's choice intact.
+-- Only Lowest sets water, grass, ground decals and shadows. Omitting these
+-- keys also keeps manual changes from invalidating the higher presets.
 local profiles = {
     {"Lowest", {shadows=0, lighteffects=false, grounddetail=90, grassdetail=0,
         decals=false, featuredrawdist=8000, water=0, darkenmap=0,
         darkenmap_darkenfeatures=false, snow=false, snowamount=1, snowauto=true,
         particles=0, lupseffectlevel=1, lupsdynamic=false, lups=false,
         lupsnanoeffect=1, nanobeamamount=1, construction=false}},
-    {"Fast", {lighteffects=false, grounddetail=90, grassdetail=0,
-        decals=false, featuredrawdist=8000, water=1, darkenmap=0,
-        darkenmap_darkenfeatures=false, snow=false,
+    {"Fast", {lighteffects=false, grounddetail=90, featuredrawdist=8000,
+        darkenmap=0, darkenmap_darkenfeatures=false, snow=false,
         particles=5000, lupseffectlevel=2, lupsdynamic=true, lups=false,
         lupsnanoeffect=1, nanobeamamount=2, construction=false}},
     {"Balanced", {lighteffects=true, light=1.2, radius=1, laser=1.3, laserradius=0.8,
-        grounddetail=140, grassdetail=0, decals=true, featuredrawdist=12000,
-        water=3, darkenmap=0, darkenmap_darkenfeatures=false,
+        grounddetail=140, featuredrawdist=12000,
+        darkenmap=0, darkenmap_darkenfeatures=false,
         snow=true, snowamount=0.6, snowauto=true,
         particles=15000, lupseffectlevel=3, lupsdynamic=true, lups=true,
         lupsnanoeffect=1, nanobeamamount=3, construction=true, highlight=0.4, shader=true, teamcolor=false}},
     {"High", {lighteffects=true, light=1.3, radius=1.3, laser=1.4, laserradius=0.9,
-        grounddetail=180, grassdetail=5, decals=true, featuredrawdist=16000,
-        water=4, darkenmap=0, darkenmap_darkenfeatures=false,
+        grounddetail=180, featuredrawdist=16000,
+        darkenmap=0, darkenmap_darkenfeatures=false,
         snow=true, snowamount=1, snowauto=true,
         particles=20000, lupseffectlevel=4, lupsdynamic=false, lups=true,
         lupsnanoeffect=1, nanobeamamount=6, construction=true, highlight=0.4, shader=true, teamcolor=false}},
@@ -210,14 +210,12 @@ local function collect(handler, wg, custom, pending)
     toggle("lups", "Extra unit effects", "LupsManager")
     -- Nano spray and particle quality also run in LuaRules. Keep their
     -- settings available when the optional LuaUI effects manager is off.
-    if fields.lups or wg.Lups then
-        slider("nanobeamamount", "New build beams per frame", get("NanoBeamAmount", 6), 1, 10, 1, configure("NanoBeamAmount"))
-        selectOne("lupseffectlevel", "Particle quality", particleQuality(get("LupsPriority", 3)),
-            {{1,"Basic"}, {2,"Low"}, {3,"Standard"}, {4,"High"}}, configure("LupsPriority"))
-        selectOne("lupsnanoeffect", "Build effect", get("LupsNanoEffect", 1),
-            {{1,"Laser"}, {2,"Particles"}, {3,"None"}}, configure("LupsNanoEffect"))
-        add("lupsdynamic", "Adaptive particles", get("DynamicLups", 0) == 1, configure("DynamicLups"))
-    end
+    slider("nanobeamamount", "New build beams per frame", get("NanoBeamAmount", 6), 1, 10, 1, configure("NanoBeamAmount"))
+    selectOne("lupseffectlevel", "Particle quality", particleQuality(get("LupsPriority", 3)),
+        {{1,"Basic"}, {2,"Low"}, {3,"Standard"}, {4,"High"}}, configure("LupsPriority"))
+    selectOne("lupsnanoeffect", "Build effect", get("LupsNanoEffect", 1),
+        {{1,"Laser"}, {2,"Particles"}, {3,"None"}}, configure("LupsNanoEffect"))
+    add("lupsdynamic", "Adaptive particles", get("DynamicLups", 0) == 1, configure("DynamicLups"))
 
     -- Child controls are offered only for providers actually running. Read
     -- their live state each time, not the last LuaUI configuration snapshot.
