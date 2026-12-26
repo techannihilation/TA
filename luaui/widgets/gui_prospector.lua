@@ -202,7 +202,7 @@ end
 
 function widget:DrawWorld()
 	local drawMode = GetMapDrawMode()
-	if GetGameFrame() < 1 and defaultDefID and drawMode == "metal" then
+	if GetGameFrame() < 1 and not WG.InitialQueueMexID and defaultDefID and drawMode == "metal" then
 		local mx, my = GetMouseState()
 		if WG.IsAboveStartPanel and WG.IsAboveStartPanel(mx,my) then return end
 		local _, coords = TraceScreenRay(mx, my, true, true)
@@ -232,35 +232,36 @@ function widget:DrawScreen()
 		once = false
 	end
 	
-	local mexDefInfo
-	
+	local unitDefID
 	if GetGameFrame() < 1 then
-		local drawMode = GetMapDrawMode()
-		if drawMode == "metal" then
-			mexDefInfo = mexDefInfos[defaultDefID]
-		end
+		unitDefID = WG.InitialQueueMexID
+		if not unitDefID and GetMapDrawMode() ~= "metal" then return end
 	else
-		local _, cmd_id = GetActiveCommand()
-		if (not cmd_id) then return end
-		local unitDefID = -cmd_id
-		local forceUpdate = false
-		if (unitDefID ~= lastUnitDefID) then 
-			forceUpdate = true
-		end
-		lastUnitDefID = unitDefID
-		mexDefInfo = mexDefInfos[unitDefID]
+		local _, cmdID = GetActiveCommand()
+		if not cmdID then return end
+		unitDefID = -cmdID
 	end
-	
-	if (not mexDefInfo) then return end
-	
+	local mexDefInfo = mexDefInfos[unitDefID or defaultDefID]
+	if not mexDefInfo then return end
+
 	local mx, my = GetMouseState()
 	if WG.IsAboveStartPanel and WG.IsAboveStartPanel(mx,my) then return end
 	local _, coords = TraceScreenRay(mx, my, true, true)
-	
-	if (not coords) then return end
-	
-	IntegrateMetal(mexDefInfo, coords[1], coords[3], forceUpdate)
-	DrawTextWithBackground("\255\255\255\255Metal extraction: " .. strFormat("%.2f", extraction), mx, my, textSize, "do")
+	if not coords then return end
+
+	-- Report the actual build location, including two deposits covered by one mex.
+	local income
+	if unitDefID and WG.SnapMexPosition then
+		local facing = Spring.GetBuildFacing()
+		local x, _, z = Spring.Pos2BuildPos(unitDefID, coords[1], coords[2], coords[3], facing)
+		income = select(2, WG.SnapMexPosition(unitDefID, x, z, facing))
+	end
+	if not income then
+		IntegrateMetal(mexDefInfo, coords[1], coords[3], unitDefID ~= lastUnitDefID)
+		lastUnitDefID = unitDefID
+		income = extraction
+	end
+	DrawTextWithBackground("\255\255\255\255Metal extraction: " .. strFormat("%.2f", income), mx, my, textSize, "do")
 	glColor(1, 1, 1, 1)
 end
 

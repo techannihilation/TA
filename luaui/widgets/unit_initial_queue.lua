@@ -193,15 +193,8 @@ end
 
 local function SetSelDefID(defID)
 	selDefID = defID
+	WG.InitialQueueMexID = isMex[defID] and defID or nil
 	local MetalWidget = widgetHandler.knownWidgets["Pre Start Metal View"] or {}
-
-	if selDefID then
-		WG["PreGameCommand"] = {
-			cmdID = -selDefID
-		}
-	else
-		WG["PreGameCommand"] = nil
-	end
 
 	if (isMex[selDefID] ~= nil) ~= (Spring.GetMapDrawMode() == "metal") and MetalWidget.active == false then
 		Spring.SendCommands("ShowMetalMap")
@@ -327,7 +320,7 @@ function widget:Shutdown()
 	ui.Release(cache)
 	if WG.guishader_api then WG.guishader_api.RemoveRect("initialqueue") end
 	WG.faction_change = nil
-	WG.PreGameCommand = nil
+	WG.InitialQueueMexID = nil
 end
 
 function widget:GetConfigData()
@@ -423,6 +416,17 @@ function widget:DrawScreen()
 	end
 end
 
+-- Resolve again on click: the cursor or the metal layout can change between draws.
+local function BuildPosition(defID, pos)
+	local facing = Spring.GetBuildFacing()
+	local x, y, z = Spring.Pos2BuildPos(defID, pos[1], pos[2], pos[3], facing)
+	if isMex[defID] and WG.SnapMexPosition then
+		local snapped = WG.SnapMexPosition(defID, x, z, facing)
+		if snapped then return snapped[1], snapped[2], snapped[3], facing end
+	end
+	return x, y, z, facing
+end
+
 function widget:DrawWorld()
 	--don"t draw anything once the game has started; after that engine can draw queues itself
 	if gameStarted then return end
@@ -436,9 +440,7 @@ function widget:DrawWorld()
 		local _, pos = Spring.TraceScreenRay(mx, my, true)
 
 		if pos then
-			local bx, by, bz = Spring.Pos2BuildPos(selDefID, pos[1], pos[2], pos[3])
-			local buildFacing = Spring.GetBuildFacing()
-
+			local bx, by, bz, buildFacing = BuildPosition(selDefID, pos)
 			selBuildData = {selDefID, bx, by, bz, buildFacing}
 		end
 	end
@@ -634,15 +636,7 @@ function widget:MousePress(mx, my, mButton)
 			if mButton == 1 then
 				local _, pos = Spring.TraceScreenRay(mx, my, true)
 				if not pos then return end
-				local bx, by, bz = Spring.Pos2BuildPos(selDefID, pos[1], pos[2], pos[3])
-				local buildFacing = Spring.GetBuildFacing()
-
-				if WG["PreGameMexPos"] and isMex[selDefID] then
-					bx = WG["PreGameMexPos"].bx
-					by = WG["PreGameMexPos"].by
-					bz = WG["PreGameMexPos"].bz
-				end
-
+				local bx, by, bz, buildFacing = BuildPosition(selDefID, pos)
 				if Spring.TestBuildOrder(selDefID, bx, by, bz, buildFacing) ~= 0 then
 					local buildData = {selDefID, bx, by, bz, buildFacing}
 

@@ -135,7 +135,8 @@ end
 
 function widget:CommandNotify(id, params, options)	
 	if (id == CMD_AREA_MEX) then
-	mexes = WG.metalSpots
+		mexes = WG.GetMetalSpots and WG.GetMetalSpots()
+		if not mexes then return end
 
 		local cx, cy, cz, cr = params[1], params[2], params[3], params[4]
 		if (not cr) or (cr < Game.extractorRadius) then

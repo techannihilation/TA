@@ -16,6 +16,7 @@ end
 -- Globals
 ----------------------------------------------------------------
 local geoDisplayList
+local dirty = false
 
 ----------------------------------------------------------------
 -- Speedups
@@ -27,7 +28,6 @@ local glColor = gl.Color
 local glVertex = gl.Vertex
 local glBeginEnd = gl.BeginEnd
 local spGetMapDrawMode = Spring.GetMapDrawMode
-local SpGetSelectedUnits = Spring.GetSelectedUnits
 
 local isGeo = {}
 
@@ -55,9 +55,13 @@ local function HighlightGeos()
 	local features = Spring.GetAllFeatures()
 	for i = 1, #features do
 		local fID = features[i]
-		if FeatureDefs[Spring.GetFeatureDefID(fID)].geoThermal then
+		local def = FeatureDefs[Spring.GetFeatureDefID(fID)]
+		if def and def.geoThermal then
 			local fx, fy, fz = Spring.GetFeaturePosition(fID)
-			glBeginEnd(GL.LINE_STRIP, PillarVerts, fx, fy, fz)
+			-- Removed pre-game vents can remain parked at the origin until frame 1.
+			if fx and (fx ~= 0 or fz ~= 0) then
+				glBeginEnd(GL.LINE_STRIP, PillarVerts, fx, fy, fz)
+			end
 		end
 	end
 end
@@ -66,26 +70,39 @@ end
 -- Callins
 ----------------------------------------------------------------
 
-function widget:DrawWorld()
-
-	local _, cmdID = Spring.GetActiveCommand()
-	if spGetMapDrawMode() == 'metal' or (cmdID and isGeo[-cmdID]) then
-		if not geoDisplayList then
-			geoDisplayList = gl.CreateList(HighlightGeos)
-		end
-	glLineWidth(20)
-	glDepthTest(true)
-	glCallList(geoDisplayList)
-	glColor(1, 1, 1, 1)
-	glLineWidth(1)
-	else
+local function ClearDisplayList()
+	if geoDisplayList then
 		gl.DeleteList(geoDisplayList)
 		geoDisplayList = nil
 	end
 end
 
-function widget:Shutdown()
-	if geoDisplayList then
-		gl.DeleteList(geoDisplayList)
+function widget:Initialize()
+	widgetHandler:RegisterGlobal("GeoSpotsChanged", function() dirty = true end)
+end
+
+function widget:DrawWorld()
+	local _, cmdID = Spring.GetActiveCommand()
+	if spGetMapDrawMode() ~= 'metal' and not (cmdID and isGeo[-cmdID]) then
+		ClearDisplayList()
+		return
 	end
+
+	if dirty then
+		ClearDisplayList()
+		dirty = false
+	end
+	if not geoDisplayList then
+		geoDisplayList = gl.CreateList(HighlightGeos)
+	end
+	glLineWidth(20)
+	glDepthTest(true)
+	glCallList(geoDisplayList)
+	glColor(1, 1, 1, 1)
+	glLineWidth(1)
+end
+
+function widget:Shutdown()
+	widgetHandler:DeregisterGlobal("GeoSpotsChanged")
+	ClearDisplayList()
 end
