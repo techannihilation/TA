@@ -449,11 +449,8 @@ function AirJet:GroupVisibility(unitID, group, blocked, quality, isActive)
   end
 
   if bounds.visible ~= visible then
-    for i = 1, #group do
-      local fx = group[i]
-      if (fx.visible or false) ~= visible then self.batchDirty = true end
-      fx.visible = visible
-    end
+    self.batchChanges[unitID] = true
+    for i = 1, #group do group[i].visible = visible end
     bounds.visible, bounds.partial = visible, nil
   end
   return visible

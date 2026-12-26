@@ -250,7 +250,7 @@ function AirJet:GroupVisibility(unit, group, blocked, quality, isActive)
       and Spring.IsUnitVisible(unit, (Spring.GetUnitRadius(unit) or 0) + 40, true) or false
   if visible ~= state.visible then
     for i=1,#group do group[i].visible = visible end
-    state.visible, self.batchDirty = visible, true
+    state.visible, self.batchChanges[unit] = visible, true
   end
   return visible
 end
