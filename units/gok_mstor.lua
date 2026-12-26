@@ -15,7 +15,7 @@ return {
 		buildtime = 1500,
 		category = "ALL SURFACE UNDERWATER",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "66 45 66",
+		collisionvolumescales = "29 12 29",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		description = "1K Capacity (Amphibious)",

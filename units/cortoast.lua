@@ -16,6 +16,9 @@ return {
 		canattack = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "40 22 40",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		damagemodifier = 0.25,
 		defaultmissiontype = "GUARD_NOMOVE",
@@ -49,8 +52,6 @@ return {
 		turnrate = 0,
 		unitname = "cortoast",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "ooooooooo",
 		customparams = {
 			buildpic = "cortoast.dds",

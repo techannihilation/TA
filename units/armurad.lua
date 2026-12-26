@@ -8,6 +8,7 @@ return {
 		buildpic = "armurad.dds",
 		buildtime = 750000,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "135 150 135",
 		collisionvolumetype = "CylY",
 		corpse = "dead",

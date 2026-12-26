@@ -15,6 +15,9 @@ return {
 		canattack = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "42 84 42",
+		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Tech Level 2",
@@ -43,8 +46,6 @@ return {
 		turnrate = 0,
 		unitname = "armbrtha",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "oooooooooooooooo",
 		customparams = {
 			buildpic = "armbrtha.dds",

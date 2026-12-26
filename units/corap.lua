@@ -16,6 +16,9 @@ return {
 		canpatrol = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 -18",
+		collisionvolumescales = "106 44 58",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		description = "Tech Level 1",
 		explodeas = "LARGE_BUILDINGEX",
@@ -48,8 +51,6 @@ return {
 		turnrate = 0,
 		unitname = "corap",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		workertime = 250,
 		yardmap = "oooooooooooooooooooooooooooooooooooooooooooooooo",
 		buildoptions = {

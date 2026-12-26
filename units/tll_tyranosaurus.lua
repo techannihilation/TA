@@ -15,7 +15,7 @@ return {
 		cantbetransported = true,
 		category = "ALL MAJOR MOBILE SURFACE UNDERWATER",
 		collisionvolumeoffsets = "0 -25 -30",
-		collisionvolumescales = "280 380 460",
+		collisionvolumescales = "460 380 460",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "Standby",

@@ -10,6 +10,9 @@ return {
 		canguard = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "58 80 58",
+		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Long Range Plasma Canon",
@@ -35,8 +38,6 @@ return {
 		sightdistance = 210,
 		standingfireorder = 2,
 		unitname = "tlllrpt",
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "ooooo ooooo ooooo ooooo ooooo",
 		customparams = {
 			buildpic = "tlllrpt.dds",

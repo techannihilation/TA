@@ -9,7 +9,7 @@ return {
 		category = "ALL UNDERWATER SURFACE",
 		corpse = "dead",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "90 115 90",
+		collisionvolumescales = "95 49 95",
 		collisionvolumetype = "CylY",
 		description = "60K Capacity (Amphibious)",
 		downloadable = 1,

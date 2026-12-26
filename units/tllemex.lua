@@ -15,7 +15,7 @@ return {
 		buildtime = 82000,
 		category = "ALL UNDERWATER SURFACE",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "90 60 90",
+		collisionvolumescales = "94 34 94",
 		collisionvolumetype = "CylY",
 		description = "Tech Level 3 (Amphibious)",
 		energyuse = 300,

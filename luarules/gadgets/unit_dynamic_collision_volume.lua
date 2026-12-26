@@ -1,404 +1,218 @@
 function gadget:GetInfo()
 	return {
 		name    = "Dynamic collision volume & Hitsphere Scaledown",
-		desc    =
-		"Adjusts collision volume for pop-up style units & Reduces the diameter of default sphere collision volume for 3DO models",
+		desc    = "Adjusts hit volumes during construction and deployment",
 		author  = "Deadnight Warrior",
 		date    = "Nov 26, 2011",
 		license = "GNU GPL, v2 or later",
 		layer   = 0,
-		enabled = true --  loaded by default?
+		enabled = true,
 	}
 end
 
-local isSub = {}
-local isShip = {}
-local canFly = {}
-local isFlyingTrans = {}
+if not gadgetHandler:IsSyncedCode() then
+	return false
+end
 
-for i = 1, #UnitDefs do
-	if UnitDefs[i].movementclass and (UnitDefs[i].movementclass:find("UBOAT", 1, true)) then
-		--Spring.Echo("Sub Found ",UnitDefs[i].name)
-		isSub[i] = true
+local spGetUnitArmored = Spring.GetUnitArmored
+local spGetUnitIsBeingBuilt = Spring.GetUnitIsBeingBuilt
+local spSetUnitCollisionVolumeData = Spring.SetUnitCollisionVolumeData
+local spSetUnitMidAndAimPos = Spring.SetUnitMidAndAimPos
+local popups = include("LuaRules/Configs/CollisionVolumes.lua")
+local fullVolumes = {}
+local CYLINDER, BOX, SPHERE = 1, 2, 3
+local Y_AXIS = 1
+local FULL_SIZE_PROGRESS = 0.8
+local UPDATE_PERIOD = 15
+
+-- Spread the two checks per simulation second across frames.
+local builds, deployed = {}, {}
+for phase = 0, UPDATE_PERIOD - 1 do
+	builds[phase] = {}
+	deployed[phase] = {}
+end
+
+-- Cache each definition's full shape before any construction or armor changes.
+local function fullVolume(unitID, unitDefID)
+	local v = fullVolumes[unitDefID]
+	if not v then
+		v = {Spring.GetUnitCollisionVolumeData(unitID)}
+		local x, y, z, ox, oy, oz = unpack(v, 1, 6)
+		local states = popups[unitDefID]
+		if states then
+			states.open = v
+			v.aimY = states.openAimY
+		end
+		-- Aim at the hull if the normal midpoint is outside its central half.
+		if not v.aimY and (math.abs(ox) > x * 0.25 or math.abs(oy) > y * 0.25 or math.abs(oz) > z * 0.25) then
+			-- Recoil uses -rightdir for collision transforms and +rightdir for relative aim.
+			v.aimX, v.aimY, v.aimZ = -ox, y * 0.5 + oy, oz
+			if v.aimY <= 0 and y + oy > 0 then
+				v.aimY = math.min(2, (y + oy) * 0.5)
+			end
+		end
+		fullVolumes[unitDefID] = v
 	end
-	if Game.armorTypes[UnitDefs[i].armorType] == "ships" or Game.armorTypes[UnitDefs[i].armorType] == "experimental_ships" then
-		--Spring.Echo("Ship Found ",UnitDefs[i].name)
-		isShip[i] = true
+	return v
+end
+
+local function setAim(unitID, v, scale)
+	local mid = v[2] * 0.5
+	spSetUnitMidAndAimPos(unitID, 0, mid * scale, 0, v.aimX or 0, (v.aimY or mid) * scale, v.aimZ or 0, true)
+end
+
+local function setVolume(unitID, v, scale)
+	local kind, axis = v[7], v[9]
+	if scale < 1 then
+		-- Recoil forces equal radii. Use a short cylinder or box so a
+		-- nanoframe can grow vertically without changing its footprint.
+		if kind == SPHERE then
+			kind, axis = CYLINDER, Y_AXIS
+		elseif kind == CYLINDER and axis ~= Y_AXIS then
+			kind = BOX
+		end
 	end
-	if UnitDefs[i].canFly then
-		canFly[i] = true
-		if UnitDefs[i].transportCapacity > 0 then
-			isFlyingTrans[i] = true
+	spSetUnitCollisionVolumeData(unitID, v[1], v[2] * scale, v[3],
+		v[4], v[5] * scale, v[6], kind, v[8], axis)
+	setAim(unitID, v, scale)
+end
+
+local function updateBuild(unitID, build, progress)
+	local scale = math.max(0.1, math.min(1, progress / FULL_SIZE_PROGRESS))
+	if scale ~= build.scale then
+		build.scale = scale
+		setVolume(unitID, build.volume, scale)
+	end
+end
+
+local function trackBuild(unitID, unitDefID, progress)
+	local build = {volume = fullVolume(unitID, unitDefID)}
+	builds[unitID % UPDATE_PERIOD][unitID] = build
+	updateBuild(unitID, build, progress)
+end
+
+local function updatePopup(unitID, popup)
+	local volume = spGetUnitArmored(unitID) and popup.states.closed or popup.states.open
+	if volume ~= popup.current then
+		popup.current = volume
+		setVolume(unitID, volume, 1)
+	end
+end
+
+function gadget:UnitCreated(unitID, unitDefID)
+	-- Aircraft movement uses model radius separately from the weapon hit volume.
+	local def = UnitDefs[unitDefID]
+	if def.canFly then
+		if def.transportCapacity > 0 then
+			Spring.SetUnitRadiusAndHeight(unitID, 16, 16)
+		else
+			local radius = Spring.GetUnitRadius(unitID)
+			local factor = radius > 120 and 0.25 or radius > 60 and 0.375 or 0.40
+			Spring.SetUnitRadiusAndHeight(unitID, radius * factor, Spring.GetUnitHeight(unitID) * factor)
+		end
+	end
+
+	local beingBuilt, progress = spGetUnitIsBeingBuilt(unitID)
+	if beingBuilt then
+		trackBuild(unitID, unitDefID, progress)
+	end
+end
+
+function gadget:UnitFinished(unitID, unitDefID)
+	local phase = unitID % UPDATE_PERIOD
+	local build = builds[phase][unitID]
+	builds[phase][unitID] = nil
+	local volume = fullVolume(unitID, unitDefID)
+	local states = popups[unitDefID]
+	if states then
+		if spGetUnitArmored(unitID) then
+			volume = states.closed
+		end
+		deployed[phase][unitID] = {states = states, current = volume}
+	end
+	if (states and volume == states.closed) or (build and build.scale ~= 1) then
+		setVolume(unitID, volume, 1)
+	elseif not build then
+		-- Fully built spawns already have their UnitDef volume.
+		setAim(unitID, volume, 1)
+	end
+end
+
+function gadget:UnitReverseBuilt(unitID, unitDefID)
+	deployed[unitID % UPDATE_PERIOD][unitID] = nil
+	local _, progress = spGetUnitIsBeingBuilt(unitID)
+	trackBuild(unitID, unitDefID, progress)
+end
+
+function gadget:UnitDestroyed(unitID)
+	local phase = unitID % UPDATE_PERIOD
+	builds[phase][unitID] = nil
+	deployed[phase][unitID] = nil
+end
+
+function gadget:GameFrame(n)
+	local phase = n % UPDATE_PERIOD
+	for unitID, popup in pairs(deployed[phase]) do
+		updatePopup(unitID, popup)
+	end
+	for unitID, build in pairs(builds[phase]) do
+		local _, progress = spGetUnitIsBeingBuilt(unitID)
+		if progress then
+			updateBuild(unitID, build, progress)
 		end
 	end
 end
 
--- Pop-up style unit and per piece collision volume definitions
-local popupUnits = {}   --list of pop-up style units
-local unitCollisionVolume, pieceCollisionVolume, dynamicPieceCollisionVolume, isTorp = include(
-"LuaRules/Configs/CollisionVolumes.lua")
-local mapFeatures = {}
-
--- Localization and speedups
-local spGetPieceCollisionData = Spring.GetUnitPieceCollisionVolumeData
-local spSetPieceCollisionData = Spring.SetUnitPieceCollisionVolumeData
-local spGetPieceList = Spring.GetUnitPieceList
-local spGetUnitCollisionData = Spring.GetUnitCollisionVolumeData
-local spSetUnitCollisionData = Spring.SetUnitCollisionVolumeData
-local spSetUnitRadiusAndHeight = Spring.SetUnitRadiusAndHeight
-local spGetUnitRadius = Spring.GetUnitRadius
-local spGetUnitHeight = Spring.GetUnitHeight
-local spSetUnitMidAndAimPos = Spring.SetUnitMidAndAimPos
+-- Map features and wrecks retain their own scale rules.
+local mapFeatures
 local spGetFeatureCollisionData = Spring.GetFeatureCollisionVolumeData
 local spSetFeatureCollisionData = Spring.SetFeatureCollisionVolumeData
 local spSetFeatureRadiusAndHeight = Spring.SetFeatureRadiusAndHeight
-local spGetFeatureRadius = Spring.GetFeatureRadius
-local spGetFeatureHeight = Spring.GetFeatureHeight
-local spGetUnitHealth = Spring.GetUnitHealth
-local spValidUnitID = Spring.ValidUnitID
-local spGetGameFrame = Spring.GetGameFrame
 
-local spArmor = Spring.GetUnitArmored
-local spActive = Spring.GetUnitIsActive
-local pairs = pairs
-
-local unitYSizeOffset = {}   -- <unitID,{sizeY,offsetY}>
-local BP_SIZE_LIMIT = 0.8
-local BP_SIZE_MULTIPLIER = 1 / BP_SIZE_LIMIT
-
-if (gadgetHandler:IsSyncedCode()) then
-	--Process all initial map features
-	function gadget:Initialize()
-		local mapConfig = "LuaRules/Configs/DynCVmapCFG/" .. Game.mapName .. ".lua"
-		if VFS.FileExists(mapConfig) then
-			mapFeatures = VFS.Include(mapConfig)
-			for _, featID in pairs(Spring.GetAllFeatures()) do
-				local modelpath = FeatureDefs[Spring.GetFeatureDefID(featID)].modelpath
-				local featureModel = modelpath:lower()
-				if featureModel:len() > 4 then
-					local featureModelTrim = featureModel:match("/.*"):sub(2)
-					if mapFeatures[featureModelTrim] then
-						local p = mapFeatures[featureModelTrim]
-						spSetFeatureCollisionData(featID, p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9])
-						spSetFeatureRadiusAndHeight(featID, math.min(p[1], p[3]) / 2, p[2])
-					elseif featureModel:find(".s3o") then
-						local xs, ys, zs, xo, yo, zo, vtype, htype, axis, _ = spGetFeatureCollisionData(featID)
-						--Spring.Echo(featureModel, xs, ys, zs, xo, yo, zo, vtype, htype, axis)
-						if (vtype >= 3 and xs == ys and ys == zs) then
-							spSetFeatureCollisionData(featID, xs, ys * 0.75, zs, xo, yo - ys * 0.09, zo, 1, htype, 1)
-						end
-					end
-				end
-			end
-		else
-			for _, featID in pairs(Spring.GetAllFeatures()) do
-				local rs, hs
-				if (spGetFeatureRadius(featID) > 47) then
-					rs, hs = 0.68, 0.60
-				else
-					rs, hs = 0.75, 0.67
-				end
-				local xs, ys, zs, xo, yo, zo, vtype, htype, axis, _ = spGetFeatureCollisionData(featID)
-				if (vtype >= 3 and xs == ys and ys == zs) then
-					spSetFeatureCollisionData(featID, xs * rs, ys * hs, zs * rs, xo, yo - ys * 0.1323529 * rs, zo,
-						vtype, htype, axis)
-				end
-				spSetFeatureRadiusAndHeight(featID, spGetFeatureRadius(featID) * rs, spGetFeatureHeight(featID) * hs)
-			end
-		end
+local function scaleFeature(id, initial)
+	local model = (FeatureDefs[Spring.GetFeatureDefID(id)].modelpath or ""):lower()
+	if model == "" and (not initial or mapFeatures) then return end
+	local p = mapFeatures and mapFeatures[model:match("/(.+)")]
+	if p then
+		spSetFeatureCollisionData(id, p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9])
+		spSetFeatureRadiusAndHeight(id, math.min(p[1], p[3]) * 0.5, p[2])
+		return
 	end
 
-	--Reduces the diameter of default (unspecified) collision volume for 3DO models,
-	--for S3O models it's not needed and will in fact result in wrong collision volume
-	--also handles per piece collision volume definitions
-	function gadget:UnitCreated(unitID, unitDefID, unitTeam)
-		--local uDef = UnitDefs[unitDefID]
-		--Spring.Echo("Units Armor Class is : " .. (Game.armorTypes[uDef.armorType] or ""))
-		local perPieceTrunk = {}
-		local trunkIndex = nil
-		if (pieceCollisionVolume[unitDefID]) then
-			local t = pieceCollisionVolume[unitDefID]
-			for pieceIndex = 1, #spGetPieceList(unitID) do
-				local p = t[tostring(pieceIndex)]
-				if pieceIndex == t.trunk then
-					perPieceTrunk = p
-					trunkIndex = t.trunk
-				end
-				spSetPieceCollisionData(unitID, pieceIndex, false, 1, 1, 1, 0, 0, 0, 1, 1)
-			end
-		elseif dynamicPieceCollisionVolume[unitDefID] then
-			local t = dynamicPieceCollisionVolume[unitDefID].off
-			for pieceIndex = 1, #spGetPieceList(unitID) do
-				local p = t[tostring(pieceIndex)]
-				if pieceIndex == t.trunk then
-					perPieceTrunk = p
-					trunkIndex = t.trunk
-				end
-				spSetPieceCollisionData(unitID, pieceIndex, false, 1, 1, 1, 0, 0, 0, 1, 1)
-			end
-		else
-			local rs, hs, ws, ars, ahs
-			if (spGetUnitRadius(unitID) > 47 and not canFly[unitDefID]) then
-				rs, hs, ws = 0.59, 0.59, 0.59
-				ars, ahs = 1, 1
-			elseif (not canFly[unitDefID]) then
-				rs, hs, ws = 0.68, 0.68, 0.68
-				ars, ahs = 1, 1
-			elseif spGetUnitRadius(unitID) > 120 then --Fix hero's not moving in latest engine
-				--Spring.Echo(UnitDefs[unitDefID].name,spGetUnitRadius(unitID))
-				rs, hs, ws = 0.77, 0.18, 0.77
-				ars, ahs = 0.25, 0.25
-			elseif spGetUnitRadius(unitID) > 60 then
-				--Spring.Echo(UnitDefs[unitDefID].name,spGetUnitRadius(unitID))
-				rs, hs, ws = 0.77, 0.18, 0.77
-				ars, ahs = 0.375, 0.375
-			else
-				rs, hs, ws = 0.53, 0.26, 0.53
-				ars, ahs = 0.40, 0.40
-			end
-			local xs, ys, zs, xo, yo, zo, vtype, htype, axis, _ = spGetUnitCollisionData(unitID)
-			if (vtype >= 3 and xs == ys and ys == zs) then
-				if (ys * hs) < 13 and (canFly[unitDefID]) then -- Limit Max V height
-					spSetUnitCollisionData(unitID, xs * ws, 13, zs * rs, xo, yo, zo, 1, htype, 1)
-				elseif (UnitDefs[unitDefID].canFly) then
-					spSetUnitCollisionData(unitID, xs * ws, ys * hs, zs * rs, xo, yo, zo, 1, htype, 1)
-				else
-					spSetUnitCollisionData(unitID, xs * ws, ys * hs, zs * rs, xo, yo, zo, vtype, htype, axis)
-				end
-			end
-			if isFlyingTrans[unitDefID] then
-				spSetUnitRadiusAndHeight(unitID, 16, 16)
-			elseif isSub[unitDefID] then
-				spSetUnitRadiusAndHeight(unitID, spGetUnitRadius(unitID) * 0.65, spGetUnitHeight(unitID) * 0.65)
-			else
-				spSetUnitRadiusAndHeight(unitID, spGetUnitRadius(unitID) * ars, spGetUnitHeight(unitID) * ahs)
-			end
+	local x, y, z, ox, oy, oz, kind, test, axis = spGetFeatureCollisionData(id)
+	if initial and mapFeatures then
+		if model:find(".s3o", 1, true) and kind == SPHERE then
+			spSetFeatureCollisionData(id, x, y * 0.75, z, ox, oy - y * 0.09, oz, CYLINDER, test, Y_AXIS)
 		end
-		if isShip[unitDefID] then
-			local bx, by, bz, mx, my, mz, ax, ay, az = Spring.GetUnitPosition(unitID, true, true) --basepoint,midpoint,aimpoint
-			local h = Spring.GetUnitHeight(unitID)
-			if by <= 0 and by + h >= 0 then
-				--Spring.Echo("Aimpoint Waterline: Set aimpoint of " .. unitID)
-				Spring.SetUnitMidAndAimPos(unitID, mx, my, mz, ax, 2, az)
-			end
-		end
-		if isTorp[unitDefID] then
-			local bx, by, bz, mx, my, mz, ax, ay, az = Spring.GetUnitPosition(unitID, true, true) --basepoint,midpoint,aimpoint
-			--Spring.Echo("Aimpoint Waterline: Set aimpoint of " .. unitID .. " torp ".. ay)
-			Spring.SetUnitMidAndAimPos(unitID, mx, my, mz, ax, 2, az)
-		end
-
-		local xs, ys, zs, xo, yo, zo, vtype, htype, axis, _ = spGetUnitCollisionData(unitID)
-		if pieceCollisionVolume[unitDefID] then
-			local t = pieceCollisionVolume[unitDefID]
-			unitYSizeOffset[unitID] = { perPieceTrunk[2], perPieceTrunk[5], t.trunk }
-		elseif dynamicPieceCollisionVolume[unitDefID] then
-			local t = dynamicPieceCollisionVolume[unitDefID].off
-			unitYSizeOffset[unitID] = { perPieceTrunk[2], perPieceTrunk[5], t.trunk }
-		else
-			unitYSizeOffset[unitID] = { ys, yo }
-		end
-		-- reduce size of unit under construction
-		local _, _, _, _, bp = spGetUnitHealth(unitID)
-		local val        = 1
-		-- only affect units under construction
-		if bp and (bp < BP_SIZE_LIMIT) then
-			val = math.max(bp * BP_SIZE_MULTIPLIER, 0.1)
-			ys = ys * val
-			yo = yo * val
-			if pieceCollisionVolume[unitDefID] or dynamicPieceCollisionVolume[unitDefID] then
-				spSetPieceCollisionData(unitID, trunkIndex, true, perPieceTrunk[1], ys, perPieceTrunk[3],
-					perPieceTrunk[4], yo, perPieceTrunk[6], perPieceTrunk[7], perPieceTrunk[8])
-				spSetUnitMidAndAimPos(unitID, 0, perPieceTrunk[2] * 0.5, 0, 0, perPieceTrunk[2] * 0.5, 0, true)
-			else
-				spSetUnitCollisionData(unitID, xs, ys, zs, xo, yo, zo, vtype, htype, axis)
-				spSetUnitMidAndAimPos(unitID, 0, ys * 0.5, 0, 0, ys * 0.5, 0, true)
-			end
-		end
+		return
 	end
 
-	-- Same as for 3DO units, but for features
-	function gadget:FeatureCreated(featureID, allyTeam)
-		local modelpath = FeatureDefs[Spring.GetFeatureDefID(featureID)].modelpath
-		local featureModel = modelpath:lower()
-		if featureModel == "" or nil then return end --geovents or engine trees have no models
-		local featureModelTrim = featureModel:match("/.*"):sub(2)
-		if mapFeatures[featureModelTrim] then    -- it just might happen that some map features can have corpses
-			local p = mapFeatures[featureModelTrim]
-			spSetFeatureCollisionData(featureID, p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9])
-			spSetFeatureRadiusAndHeight(featureID, min(p[1], p[3]) * 0.5, p[2])
-		else
-			local rs, hs
-			if (spGetFeatureRadius(featureID) > 47) then
-				rs, hs = 0.68, 0.68
-			else
-				rs, hs = 0.50, 0.50
-			end
-			local xs, ys, zs, xo, yo, zo, vtype, htype, axis, _ = spGetFeatureCollisionData(featureID)
-			if (vtype >= 3 and xs == ys and ys == zs) then
-				spSetFeatureCollisionData(featureID, xs * rs, ys * hs, zs * rs, xo, yo - ys * 0.08, zo, vtype, htype,
-					axis)
-			end
-			spSetFeatureRadiusAndHeight(featureID, spGetFeatureRadius(featureID) * rs, spGetFeatureHeight(featureID) * hs)
-		end
+	local radius = Spring.GetFeatureRadius(id)
+	local rs, hs, shift
+	if initial then
+		rs = radius > 47 and 0.68 or 0.75
+		hs = radius > 47 and 0.60 or 0.67
+		shift = 0.1323529 * rs
+	else
+		rs = radius > 47 and 0.68 or 0.50
+		hs, shift = rs, 0.08
 	end
-
-	-- Check if a unit is pop-up type (the list must be entered manually)
-	-- If a building was constructed add it to the list for later radius and height scaling
-	function gadget:UnitFinished(unitID, unitDefID, unitTeam)
-		--local un = UnitDefs[unitDefID].name
-		if unitCollisionVolume[unitDefID] then
-			popupUnits[unitID] = { id = unitDefID, state = -1, perPiece = false }
-		elseif dynamicPieceCollisionVolume[unitDefID] then
-			popupUnits[unitID] = { id = unitDefID, state = -1, perPiece = true, numPieces = #spGetPieceList(unitID) }
-		end
-
-		-- set height to expected value for fully built unit
-		if unitYSizeOffset[unitID] and not pieceCollisionVolume[unitDefID] or dynamicPieceCollisionVolume[unitDefID] then
-			local xs, ys, zs, xo, yo, zo, vtype, htype, axis, _ = spGetUnitCollisionData(unitID)
-			local data = unitYSizeOffset[unitID]
-			ys = data[1]
-			yo = data[2]
-
-			spSetUnitCollisionData(unitID, xs, ys, zs, xo, yo, zo, vtype, htype, axis)
-			spSetUnitMidAndAimPos(unitID, 0, ys * 0.5, 0, 0, ys * 0.5, 0, true)
-		elseif (pieceCollisionVolume[unitDefID]) then
-			local t = pieceCollisionVolume[unitDefID]
-			for pieceIndex = 1, #spGetPieceList(unitID) do
-				local p = t[tostring(pieceIndex)]
-				if p then
-					spSetPieceCollisionData(unitID, pieceIndex, true, p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8])
-				else
-					spSetPieceCollisionData(unitID, pieceIndex, false, 1, 1, 1, 0, 0, 0, 1, 1)
-				end
-			end
-			if t.offsets then
-				p = t.offsets
-				Spring.SetUnitMidAndAimPos(unitID, 0, spGetUnitHeight(unitID) / 2, 0, p[1], p[2], p[3], true)
-			end
-		elseif dynamicPieceCollisionVolume[unitDefID] then
-			local t = dynamicPieceCollisionVolume[unitDefID].on
-			for pieceIndex = 1, #spGetPieceList(unitID) do
-				local p = t[tostring(pieceIndex)]
-				if p then
-					spSetPieceCollisionData(unitID, pieceIndex, true, p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8])
-				else
-					spSetPieceCollisionData(unitID, pieceIndex, false, 1, 1, 1, 0, 0, 0, 1, 1)
-				end
-			end
-		end
+	if kind == SPHERE then
+		spSetFeatureCollisionData(id, x * rs, y * hs, z * rs, ox, oy - y * shift, oz, kind, test, axis)
 	end
+	spSetFeatureRadiusAndHeight(id, radius * rs, Spring.GetFeatureHeight(id) * hs)
+end
 
-	--check if a pop-up type unit was destroyed
-	function gadget:UnitDestroyed(unitID, unitDefID, unitTeam)
-		if popupUnits[unitID] then
-			popupUnits[unitID] = nil
-		end
-		if unitYSizeOffset[unitID] then
-			unitYSizeOffset[unitID] = nil
-		end
+function gadget:Initialize()
+	local path = "LuaRules/Configs/DynCVmapCFG/" .. Game.mapName .. ".lua"
+	if VFS.FileExists(path) then
+		mapFeatures = VFS.Include(path)
 	end
-
-	--Dynamic adjustment of pop-up style of units' collision volumes based on unit's ARMORED status, runs twice per second
-	--rescaling of radius and height of 3DO buildings
-	function gadget:GameFrame(n)
-		if (n % 15 ~= 0) then
-			return
-		end
-		local p, t, stateString, stateInt
-		for unitID, defs in pairs(popupUnits) do
-			if spArmor(unitID) then
-				stateString = "off"
-				stateInt = 0
-			else
-				stateString = "on"
-				stateInt = 1
-			end
-			if defs.state ~= stateInt then
-				if defs.perPiece then
-					t = dynamicPieceCollisionVolume[defs.id][stateString]
-					for pieceIndex = 1, defs.numPieces do
-						p = t[tostring(pieceIndex)]
-						if p then
-							spSetPieceCollisionData(unitID, pieceIndex, true, p[1], p[2], p[3], p[4], p[5], p[6], p[7],
-								p[8])
-						else
-							spSetPieceCollisionData(unitID, pieceIndex, false, 1, 1, 1, 0, 0, 0, 1, 1)
-						end
-					end
-					if t.offsets then
-						p = t.offsets
-						local unitHeight = spGetUnitHeight(unitID)
-						if unitHeight == nil then -- had error once, hope this nil check helps
-							popupUnits[unitID] = nil
-						else
-							spSetUnitMidAndAimPos(unitID, 0, unitHeight / 2, 0, p[1], p[2], p[3], true)
-						end
-					end
-				else
-					local unitHeight = spGetUnitHeight(unitID)
-					if unitHeight == nil then -- had error once, hope this nil check helps
-						popupUnits[unitID] = nil
-					else
-						p = unitCollisionVolume[defs.id][stateString]
-						spSetUnitCollisionData(unitID, p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9])
-						if p[10] then
-							spSetUnitMidAndAimPos(unitID, 0, unitHeight / 2, 0, p[10], p[11], p[12], true)
-						end
-					end
-				end
-				if popupUnits[unitID] ~= nil then
-					popupUnits[unitID].state = stateInt
-				end
-			end
-		end
-		-- adjust collision volume height based on build %
-		-- runs 6 times per second
-		if (n % 5 == 0) then
-			local xs, ys, zs, xo, yo, zo, vtype, htype, axis, disabled
-			local val = 0
-			for unitID, data in pairs(unitYSizeOffset) do
-				local _, _, _, _, bp = spGetUnitHealth(unitID)
-
-				-- only affect units under construction
-				-- height grows until build % reaches 60
-				if bp and (bp < BP_SIZE_LIMIT) then
-					xs, ys, zs, xo, yo, zo, vtype, htype, axis, _ = spGetUnitCollisionData(unitID)
-
-					val = math.max(bp * BP_SIZE_MULTIPLIER, 0.1)
-					ys = data[1] * val
-					yo = data[2] * val
-					--Spring.Echo(unitID, xs, ys, zs, xo, yo, zo, vtype, htype, axis)
-
-
-					--WIP per piece collision volumes can now grow a trunk piece with build percentage
-					local unitDefID = Spring.GetUnitDefID(unitID)
-					if (pieceCollisionVolume[unitDefID]) then
-						local t = pieceCollisionVolume[unitDefID]
-						local p = t[tostring(data[3])]
-						spSetPieceCollisionData(unitID, data[3], true, p[1], ys, p[3], p[4], yo, p[6], p[7], p[8])
-						if t.offsets then
-							p = t.offsets
-							Spring.SetUnitMidAndAimPos(unitID, 0, ys * 0.5, 0, p[1], ys * 0.5, p[3], true)
-						else
-							spSetUnitMidAndAimPos(unitID, 0, ys * 0.5, 0, 0, ys * 0.5, 0, true)
-						end
-					elseif dynamicPieceCollisionVolume[unitDefID] then
-						local t = dynamicPieceCollisionVolume[unitDefID].off
-						local p = t[tostring(data[3])]
-						spSetPieceCollisionData(unitID, data[3], true, p[1], ys, p[3], p[4], yo, p[6], p[7], p[8])
-						if t.offsets then
-							p = t.offsets
-							Spring.SetUnitMidAndAimPos(unitID, 0, ys * 0.5, 0, p[1], ys * 0.5, p[3], true)
-						else
-							spSetUnitMidAndAimPos(unitID, 0, ys * 0.5, 0, 0, ys * 0.5, 0, true)
-						end
-					else
-						spSetUnitCollisionData(unitID, xs, ys, zs, xo, yo, zo, vtype, htype, axis)
-						spSetUnitMidAndAimPos(unitID, 0, ys * 0.5, 0, 0, ys * 0.5, 0, true)
-					end
-				end
-			end
-		end
+	for _, id in ipairs(Spring.GetAllFeatures()) do
+		scaleFeature(id, true)
 	end
+end
+
+function gadget:FeatureCreated(id)
+	scaleFeature(id, false)
 end

@@ -10,7 +10,7 @@ return {
 		canattack = false,
 		category = "ALL UNDERWATER SURFACE",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "140 80 120",
+		collisionvolumescales = "140 80 140",
 		collisionvolumetype = "CylY",
 		description = "Tech Level 4 (Amphibious)",
 		energymake = 0,

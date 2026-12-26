@@ -11,7 +11,7 @@ return {
 		buildtime = 2200,
 		category = "ALL UNDERWATER SURFACE",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "40 40 40",
+		collisionvolumescales = "30 15 31",
 		collisionvolumetype = "Box",
 		description = "Converts upto 120 Energy to Metal",
 		explodeas = "ARMESTOR_BUILDING",

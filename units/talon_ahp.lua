@@ -13,6 +13,7 @@ return {
 		canpatrol = true,
 		canstop = 1,
 		category = "LEVEL1 ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "130 45 130",
 		collisionvolumetype = "Box",
 		corpse = "dead",

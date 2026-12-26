@@ -56,9 +56,9 @@ return {
 		featuredefs = {
 			dead = {
 				blocking = true,
-				collisionvolumeoffsets = "0 -27 -1",
-				collisionvolumescales = "60 112 58",
-				collisionvolumetype = "Ell",
+				collisionvolumeoffsets = "0 0 0",
+				collisionvolumescales = "50 18 50",
+				collisionvolumetype = "CylY",
 				damage = 1267,
 				description = "Advanced Solar Collector Wreckage",
 				featuredead = "heap",

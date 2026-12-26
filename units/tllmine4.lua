@@ -17,7 +17,7 @@ return {
 		category = "ALL MINE SURFACE",
 		cloakcost = 4,
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "16 14 16",
+		collisionvolumescales = "14 9 14",
 		collisionvolumetype = "CylY",
 		decloakspherical = false,
 		defaultmissiontype = "Standby_Mine",

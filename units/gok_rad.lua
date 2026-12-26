@@ -11,6 +11,7 @@ return {
 		buildpic = "gok_rad.dds",
 		canattack = false,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "30 50 30",
 		collisionvolumetype = "CylY",
 		corpse = "dead",

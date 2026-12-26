@@ -15,6 +15,9 @@ return {
 		buildtime = 20000,
 		canattack = false,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "24 68 24",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		description = "Long-Range Jamming Tower",
 		energymake = 0,
@@ -46,8 +49,6 @@ return {
 		turnrate = 0,
 		unitname = "armveil",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "oooo",
 		customparams = {
 			buildpic = "armveil.dds",

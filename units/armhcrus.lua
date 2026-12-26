@@ -17,7 +17,7 @@ return {
 		cantbetransported = true,
 		category = "ALL LARGE MOBILE SURFACE",
 		collisionvolumeoffsets = "0 3 0",
-		collisionvolumescales = "110 48 120",
+		collisionvolumescales = "120 48 120",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "Standby",

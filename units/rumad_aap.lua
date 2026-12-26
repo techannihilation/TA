@@ -11,6 +11,9 @@ return {
 		canpatrol = true,
 		canstop = 1,
 		category = "LEVEL1 ALL SURFACE",
+		collisionvolumeoffsets = "30 0 0",
+		collisionvolumescales = "90 50 82",
+		collisionvolumetype = "Box",
 		corpse = "dead1",
 		description = "Tech Level 2",
 		energystorage = 0,
@@ -43,8 +46,6 @@ return {
 		turninplacespeedlimit = 0,
 		turnrate = 0,
 		unitname = "rumad_aap",
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		workertime = 400,
 		yardmap = "oooooooooooooooooooooooooooooooooooooooooooooooo",
 		buildoptions = {

@@ -10,8 +10,8 @@ return {
 		buildpic = "gok_advsolar.dds",
 		buildtime = 7000,
 		category = "ALL SURFACE",
-		collisionvolumeoffsets = "0 -2 0",
-		collisionvolumescales = "58 35 58",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "59 11 59",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		description = "Produces Energy",
@@ -48,9 +48,9 @@ return {
 		featuredefs = {
 			dead = {
 				blocking = true,
-				collisionvolumeoffsets = "0 -27 -1",
-				collisionvolumescales = "60 112 58",
-				collisionvolumetype = "Ell",
+				collisionvolumeoffsets = "0 0 0",
+				collisionvolumescales = "62 20 62",
+				collisionvolumetype = "CylY",
 				damage = 1267,
 				description = "Advanced Solar Collector Wreckage",
 				energy = 0,

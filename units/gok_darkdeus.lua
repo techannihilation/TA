@@ -14,8 +14,8 @@ return {
 		canpatrol = true,
 		canstop = 1,
 		category = "ALL MAJOR MOBILE SURFACE UNDERWATER",
-		collisionvolumeoffsets = "0 -6 0",
-		collisionvolumescales = "200 1000 120",
+		collisionvolumeoffsets = "0 0 -8",
+		collisionvolumescales = "353 945 150",
 		collisionvolumetype = "Box",
 		corpse = "dead",
 		defaultmissiontype = "Standby",
@@ -59,9 +59,9 @@ return {
 		featuredefs = {
 			dead = {
 				blocking = true,
-				collisionvolumeoffsets = "0 -11 0",
-				collisionvolumescales = "96 88 134",
-				collisionvolumetype = "Ell",
+				collisionvolumeoffsets = "0 42 0",
+				collisionvolumescales = "100 96 128",
+				collisionvolumetype = "Box",
 				damage = 1574350,
 				description = "Deus Wreckage",
 				featuredead = "heap",

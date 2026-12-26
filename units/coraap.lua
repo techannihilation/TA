@@ -15,6 +15,9 @@ return {
 		canpatrol = true,
 		canstop = 1,
 		category = "LEVEL1 ALL SURFACE",
+		collisionvolumeoffsets = "0 0 -18",
+		collisionvolumescales = "106 44 58",
+		collisionvolumetype = "Box",
 		corpse = "dead1",
 		description = "Tech Level 2",
 		energystorage = 0,
@@ -48,8 +51,6 @@ return {
 		turnrate = 0,
 		unitname = "coraap",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		workertime = 400,
 		yardmap = "oooooooooooooooooooooooooooooooooooooooooooooooo",
 		buildoptions = {

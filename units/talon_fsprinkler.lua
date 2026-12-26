@@ -12,7 +12,7 @@ return {
 		canstop = 1,
 		category = "ALL SURFACE UNDERWATER",
 		collisionvolumeoffsets = "0 -2 0",
-		collisionvolumescales = "42 75 45",
+		collisionvolumescales = "45 75 45",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "GUARD_NOMOVE",

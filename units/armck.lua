@@ -16,7 +16,7 @@ return {
 		category = "ALL MOBILE SMALL SURFACE UNDERWATER",
 		collisionvolumeoffsets = "0 -1 0",
 		collisionvolumescales = "27 27 27",
-		collisionvolumetype = "CylY",
+		collisionvolumetype = "Sphere",
 		corpse = "dead",
 		defaultmissiontype = "Standby",
 		description = "Tech Level 1",

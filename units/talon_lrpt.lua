@@ -14,7 +14,7 @@ return {
 		category = "ALL SURFACE",
 		corpse = "dead",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "60 200 60",
+		collisionvolumescales = "54 100 70",
 		collisionvolumetype = "Box",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Tech Level 2",
@@ -44,7 +44,6 @@ return {
 		turnrate = 0,
 		unitname = "talon_lrpt",
 		usebuildinggrounddecal = false,
-		usepiececollisionvolumes = 1,
 		yardmap = "ooooooooooooooooooooooooo",
 		customparams = {
 			buildpic = "talon_lrpt.dds",

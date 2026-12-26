@@ -11,6 +11,9 @@ return {
 		buildpic = "talon_rad.dds",
 		canattack = false,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "26 42 26",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		description = "Tech Level 1",
 		energyuse = 15,
@@ -40,7 +43,6 @@ return {
 		turninplacespeedlimit = 0,
 		turnrate = 0,
 		unitname = "talon_rad",
-		usepiececollisionvolumes = 1,
 		yardmap = "oooo",
 		customparams = {
 			buildpic = "talon_rad.dds",

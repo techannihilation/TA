@@ -15,8 +15,8 @@ return {
 		category = "ALL SURFACE",
 		corpse = "dead",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "60 200 60",
-		collisionvolumetype = "Box",
+		collisionvolumescales = "46 68 46",
+		collisionvolumetype = "CylY",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Tech Level 2",
 		energyuse = 0,
@@ -44,7 +44,6 @@ return {
 		turninplacespeedlimit = 0,
 		turnrate = 0,
 		unitname = "gok_lrpt",
-		usepiececollisionvolumes = 1,
 		yardmap = "ooooooooooooooooooooooooo",
 		customparams = {
 			buildpic = "gok_lrpt.dds",

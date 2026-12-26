@@ -238,7 +238,6 @@ local function economy(def, progress)
     local time, m, e
     if unitID then
         time, m, e = Spring.GetUnitCosts(unitID)
-        time = getParam(unitID, "buildTime") or time
         m = getParam(unitID, "metalCost") or m
         e = getParam(unitID, "energyCost") or e
     end

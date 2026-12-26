@@ -154,14 +154,6 @@ local options = {
     def = false,
     section = "ta_options",
   },
-  {
-    key = "tornados",
-    name = "Tornados",
-    desc = "Enables drifting tornados that lift units and wrecks\nAutoHost Usage :- tornados true|false",
-    type = "bool",
-    def = false,
-    section = "ta_options",
-  },
   -- {
   --   key = "mo_dynamic",
   --   name = "Dynamic Lighting",
@@ -180,8 +172,8 @@ local options = {
   },
   {
     key = "mo_nanoframedecay",
-    name = "Disable nana frame decay",
-    desc = "Stop nanoframe decaying over time\nAutoHost Usage :- mo_nanoframedecay",
+    name = "Disable nanoframe decay",
+    desc = "Prevent unfinished units and buildings from decaying when construction stops\nAutoHost Usage :- mo_nanoframedecay",
     type = "bool",
     def = false,
     section = "ta_options",
@@ -250,14 +242,6 @@ local options = {
     }
   },
   {
-    key = "mo_superecostart",
-    name = "Super Economy",
-    desc = "Start with Super Economy\nAutoHost Usage :- mo_superEcoStart",
-    type = "bool",
-    def = false,
-    section = "ta_modes",
-  },
-  {
     key = "exp_flankdefaultmin",
     name = "Min flanking bonus",
     desc = "Multiplier for min flanking bonus",
@@ -278,14 +262,6 @@ local options = {
     min = 0,
     max = 20,
     step = 0.01,
-  },
-  {
-    key = "exp_spamlimit",
-    name = "Spam Limit",
-    desc = "Monitors unit mass production and adjusts build time.",
-    type = "bool",
-    def = false,
-    section = "ta_exp",
   },
   {
     key = "disable_bombers",

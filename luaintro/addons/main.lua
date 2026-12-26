@@ -31,8 +31,6 @@ end
 flag("mo_greenfields", "Metal extraction disabled")
 flag("mo_comgate", "Commander teleport enabled")
 flag("mo_nanoframedecay", "Nanoframe decay disabled")
-flag("mo_superecostart", "Super economy start")
-flag("exp_spamlimit", "Unit spam limit enabled")
 flag("disable_bombers", "Bombers disabled")
 flag("noair", "Aircraft disabled")
 

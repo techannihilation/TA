@@ -15,6 +15,9 @@ return {
 		canattack = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "30 44 30",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		damagemodifier = 0.25,
 		defaultmissiontype = "GUARD_NOMOVE",
@@ -46,8 +49,6 @@ return {
 		turnrate = 0,
 		unitname = "corvipe",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "oooo",
 		customparams = {
 			buildpic = "corvipe.dds",

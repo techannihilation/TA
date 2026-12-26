@@ -59,9 +59,9 @@ return {
 		featuredefs = {
 			dead = {
 				blocking = true,
-				collisionvolumeoffsets = "0 -11 0",
-				collisionvolumescales = "96 88 134",
-				collisionvolumetype = "Ell",
+				collisionvolumeoffsets = "0 -4 0",
+				collisionvolumescales = "94 64 126",
+				collisionvolumetype = "Box",
 				damage = 57435,
 				description = "Krogoth Wreckage",
 				energy = 0,
