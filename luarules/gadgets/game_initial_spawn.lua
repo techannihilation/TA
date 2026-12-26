@@ -537,7 +537,9 @@ local myPlayerID = Spring.GetMyPlayerID()
 local _,_,spec,myTeamID = Spring.GetPlayerInfo(myPlayerID)
 local amNewbie
 local ffaMode = (tonumber(Spring.GetModOptions().mo_noowner) or 0) == 1
-local readied = false --make sure we return true,true for newbies at least once
+local UNREADY_LIMIT = 3
+local unreadyLeft = UNREADY_LIMIT
+local readied, pending = false, false
 local startPointChosen = false
 
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
@@ -546,14 +548,22 @@ local W, H = 316, 48
 local readyLeft, readyRight, readyPad = W-78, W-8, 8
 local panel, pressed, hover = {}, false, false
 local vsx, vsy, scale, left, bottom, inBox
+local centerX, centerY = 0.5, 0.25
+local dragX, dragY
 local remaining, duration, tickStarted
 local pStates = {}
+
+local function positionPanel(x, y)
+    left = math.max(0, math.floor(math.min(x, vsx-W*scale)))
+    bottom = math.max(0, math.floor(math.min(y, vsy-H*scale)))
+    panel.boundsDirty = true
+end
 
 function gadget:ViewResize()
     vsx, vsy = Spring.GetViewGeometry()
     scale = math.min((vsx-8)/W, math.max(0.9, ui.Scale(vsx, vsy)))
-    left = math.floor((vsx-W*scale)*0.5)
-    bottom = math.floor(vsy*0.69 - H*scale*0.5)
+    dragX, dragY = nil, nil
+    positionPanel(vsx*centerX - W*scale*0.5, vsy*centerY - H*scale*0.5)
     panel.dirty = true
 end
 
@@ -616,26 +626,27 @@ function gadget:GameSetup(state,ready,playerStates)
 		end
 	end
 
-	-- set my readyState to true if i am a newbie, or if ffa
-	if not readied or not ready then
-		amNewbie = (Spring.GetTeamRulesParam(myTeamID, 'isNewbie') == 1)
-		if amNewbie or ffaMode then
-			readied = true
-			return true, true
-		end
-	end
+    if not ready then
+        amNewbie = Spring.GetTeamRulesParam(myTeamID, "isNewbie") == 1
+    end
+    if amNewbie then return true, true end
 
-	if not ready and readied then -- check if we just readied
-		ready = true
-	elseif ready and not readied then	-- check if we just reconnected/dropped
-		ready = false
-	end
-
-	return true, ready
+    -- The ready argument tracks the native selector, not the server reply.
+    if pending and playerStates[myPlayerID] == (readied and "ready" or "notready") then
+        pending = false
+        if not readied then unreadyLeft = unreadyLeft - 1 end
+        panel.dirty = true
+    end
+    return true, readied
 end
 
 local function showReady()
-    return not readied and not remaining and not spec and not ffaMode and Game.startPosType == 2
+    return Game.startPosType == 2 and not spec and not ffaMode and not amNewbie
+        and not remaining and (not readied or unreadyLeft > 0) and Spring.GetGameFrame() == 0
+end
+
+local function canPress()
+    return startPointChosen and not pending
 end
 
 function gadget:IsAbove(x, y)
@@ -649,9 +660,23 @@ local function overReady(x, y)
 end
 
 function gadget:MousePress(sx, sy, button)
+    if dragX then return true end
     if self:IsAbove(sx,sy) then
-        pressed = button == 1 and startPointChosen and overReady(sx,sy)
+        if button == 2 then
+            dragX, dragY = sx-left, sy-bottom
+        end
+        pressed = button == 1 and canPress() and overReady(sx,sy)
         return true
+    end
+
+    -- Recoil removes its start position selector after the first Ready.
+    if button == 1 and unreadyLeft < UNREADY_LIMIT and not readied and not pending
+        and showReady() and not Spring.IsGUIHidden() then
+        local kind, pos = Spring.TraceScreenRay(sx, sy, true)
+        if kind == "ground" then
+            Spring.RequestStartPosition(pos[1], pos[2], pos[3], false)
+            return true
+        end
     end
 
     if amNewbie and Spring.TraceScreenRay(sx,sy) == "ground" then
@@ -659,9 +684,26 @@ function gadget:MousePress(sx, sy, button)
     end
 end
 
+function gadget:MouseMove(x, y)
+    if not dragX then return end
+    positionPanel(x-dragX, y-dragY)
+    centerX = (left + W*scale*0.5)/vsx
+    centerY = (bottom + H*scale*0.5)/vsy
+end
+
 function gadget:MouseRelease(x, y, button)
+    if button == 2 then
+        dragX, dragY = nil, nil
+    end
     if pressed and button == 1 and self:IsAbove(x,y) and overReady(x,y) then
-        readied = true
+        local sx, sy, sz, valid = Spring.GetTeamStartPosition(myTeamID)
+        if valid then
+            -- GameSetup sends the first Ready through the native selector.
+            if readied or unreadyLeft < UNREADY_LIMIT then
+                Spring.RequestStartPosition(sx, sy, sz, not readied)
+            end
+            readied, pending, panel.dirty = not readied, true, true
+        end
     end
     pressed = false
     return -1
@@ -694,29 +736,37 @@ local function paintSetup()
         gl.Rect(23,19,25,29)
         gl.Rect(19,23,29,25)
     end
-    ui.Button(readyLeft,readyPad,readyRight,H-readyPad,startPointChosen,hover)
+    ui.Button(readyLeft,readyPad,readyRight,H-readyPad,canPress(),hover)
     if hover then
         gl.Color(1,0.83,0.60,0.15)
         gl.Rect(readyLeft+1,readyPad+1,readyRight-1,H-readyPad-1)
     end
+    local title = "Choose a start position"
     local hint = inBox and "Click inside the green area" or "Click on the map to deploy"
+    if readied then
+        title = "Waiting for players"
+        hint = "Undo Ready  " .. unreadyLeft .. " / " .. UNREADY_LIMIT .. " left"
+    elseif startPointChosen then
+        title = "Start position set"
+        hint = unreadyLeft == 0 and "Next Ready is final" or "Click another spot to move"
+    end
+    local size = readied and 13 or 16
     ui.BeginText()
-    ui.Text(startPointChosen and "Start position set" or "Choose a start position",
-        59,ui.TextBaseline(32,18),18,"xn",ui.text)
-    ui.Text(startPointChosen and "Click another spot to move" or hint,
-        59,ui.TextBaseline(15,14),14,"xn",ui.muted)
-    ui.Text("READY",(readyLeft+readyRight)/2,ui.TextBaseline(H/2,16),16,"cxn",
-        startPointChosen and ui.accent or ui.muted)
+    ui.Text(title,59,ui.TextBaseline(32,18),18,"xn",ui.text)
+    ui.Text(hint,59,ui.TextBaseline(15,14),14,"xn",ui.muted)
+    ui.Text(readied and "UNREADY" or "READY",(readyLeft+readyRight)/2,ui.TextBaseline(H/2,size),size,"cxn",
+        canPress() and ui.accent or ui.muted)
     ui.EndText()
     gl.PopMatrix()
 end
 
 local function drawSetup()
-    if panel.dirty and Script.LuaUI("SetStartPanelBounds") then
+    if panel.boundsDirty and Script.LuaUI("SetStartPanelBounds") then
+        panel.boundsDirty = false
         Script.LuaUI.SetStartPanelBounds(left,bottom,left+W*scale,bottom+H*scale)
     end
     panel.visible = true
-    local hot = startPointChosen and overReady(Spring.GetMouseState())
+    local hot = canPress() and overReady(Spring.GetMouseState())
     if panel.dirty or hot ~= hover then
         hover, panel.dirty = hot, false
         ui.Cache(panel,paintSetup,0,0,math.ceil(W*scale),math.ceil(H*scale))
@@ -754,6 +804,10 @@ local function drawCountdown()
     display:Print(tostring(remaining), 24, 24, (remaining < 10 and 27 or 17) + pulse*2, "cv")
     display:End()
     gl.PopMatrix()
+end
+
+function gadget:GameStart()
+    gadgetHandler:RemoveGadget(self)
 end
 
 function gadget:DrawScreen()
