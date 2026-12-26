@@ -1,9 +1,10 @@
 -- TechA overrides for Recoil 2026.11.10
 local options = Spring.GetModOptions()
+local disableDecay = options.mo_nanoframedecay
 
 return {
   construction = {
-    constructionDecay = true,
+    constructionDecay = not (disableDecay == true or disableDecay == "true" or tonumber(disableDecay) == 1),
     constructionDecayTime = 9, -- Seconds since the last build progress.
   },
 

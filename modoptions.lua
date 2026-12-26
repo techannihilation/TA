@@ -172,8 +172,8 @@ local options = {
   },
   {
     key = "mo_nanoframedecay",
-    name = "Disable nana frame decay",
-    desc = "Stop nanoframe decaying over time\nAutoHost Usage :- mo_nanoframedecay",
+    name = "Disable nanoframe decay",
+    desc = "Prevent unfinished units and buildings from decaying when construction stops\nAutoHost Usage :- mo_nanoframedecay",
     type = "bool",
     def = false,
     section = "ta_options",
