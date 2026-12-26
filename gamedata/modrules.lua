@@ -71,10 +71,10 @@ return {
   },
 
   experience = {
-    experienceMult = tonumber(options.expscaleenabled) or 1,
-    powerScale = 0.1,
-    healthScale = 0.1,
-    reloadScale = 0.1,
+    experienceMult = tonumber(options.expscaleenabled) == 0 and 0 or 0.3,
+    powerScale = 0,
+    healthScale = 2.5,
+    reloadScale = 1.25,
   },
 
   damage = {
