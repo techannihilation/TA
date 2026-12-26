@@ -178,11 +178,6 @@ local Armtrails = {
 
 -- process weapondef
 function WeaponDef_Post(wname, wd, name)
-	-- Recoil falls back to impulseFactor when craterMult is omitted.
-	-- Keep impulse, damage and the visual scar radius independent of cratering.
-	wd.cratermult = 0
-	wd.craterboost = 0
-
 	-- Keep TechA's smoke ribbon spacing in simulation frames.
 	if wd.smoketrail then
 		wd.smokeperiod = wd.smokeperiod or 8

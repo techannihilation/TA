@@ -54,6 +54,14 @@ local options = {
     section= "ta_others",
   },
   {
+    key    = 'disablemapdamage',
+    name   = 'Disable map damage',
+    desc   = 'Prevent explosion craters and block terrain height changes by map scripts.',
+    type   = 'bool',
+    def    = true,
+    section= "ta_others",
+  },
+  {
     key    = 'GhostedBuildings',
     name   = 'Ghosted Buildings',
     desc   = "Once an enemy building will be spotted\na ghost trail will be placed to memorize location even after the loss of the line of sight\nAutoHost Usage :- MaxUnits",

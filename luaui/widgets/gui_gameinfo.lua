@@ -54,6 +54,8 @@ local function readOptions()
     for key, value in pairs(Spring.GetModOptions()) do
         values[key:lower()] = value
     end
+    -- Recoil defaults to 0 when the launch script omits the lobby option.
+    if values.disablemapdamage == nil then values.disablemapdamage = "0" end
     local labels = {
         deathmode = "Victory condition",
         maxunits = "Requested unit limit",
@@ -82,7 +84,7 @@ local function readOptions()
         end
     end
     -- Ignore obsolete host settings in saved launch scripts.
-    values.disablemapdamage, values.mo_terraforming = nil, nil
+    values.mo_terraforming = nil
     -- Keep additional host settings visible, without guessing their defaults.
     for key, value in pairs(values) do
         local label, current = key, tostring(value)
@@ -109,6 +111,7 @@ local function prepare()
         {"Tidal strength", number(Game.tidal)},
         {"Extractor radius", number(Game.extractorRadius)},
         {"Gravity", number(Game.gravity)},
+        {"Terrain deformation", Game.mapDamage and "On" or "Off"},
         {"Water damage", number(Game.waterDamage)},
     }
     description = {}
