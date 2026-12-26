@@ -858,7 +858,11 @@ local function CreateVisibleFxList()
             end
             if (fx.visible or false) ~= (visible or false) then
               if class.DrawLayer then group.dirty = true end
-              if class.DrawBatch then class.batchDirty = true end
+              if class.batchChanges then
+                class.batchChanges[unitID] = true
+              elseif class.DrawBatch then
+                class.batchDirty = true
+              end
             end
             fx.visible = visible
             if visible then visibleGroup = true end
@@ -994,22 +998,24 @@ end
 
 -- Only unit effects may reuse visibility. Rules effects such as projectiles
 -- can change between simulation ticks. GL4 still interpolates every draw.
-local PAN_DISTANCE_SQ = 16 * 16
 local function reuseVisibility()
   local x,y,z = Spring.GetCameraPosition()
   local rx,ry,rz = Spring.GetCameraRotation()
   local vf,hf = Spring.GetCameraFOV()
   local icon = Spring.GetConfigInt("UnitIconDist", 0)
   if not visibilityDirty
-      and y == view.y and rx == view.rx and ry == view.ry and rz == view.rz
+      and rx == view.rx and ry == view.ry and rz == view.rz
       and vf == view.vf and hf == view.hf and icon == view.icon
       and view.team == LocalAllyTeamID and view.quality == quality then
-    -- Measure from the last scan, not the previous draw. Bound the delay
-    -- at the edge of the screen even when the simulation is paused.
-    local dx, dz = x - view.x, z - view.z
-    if dx == 0 and dz == 0 then return true end
+    -- TA follows the terrain even during a horizontal pan. Measure the
+    -- full displacement since the last scan and allow larger steps at altitude.
+    local dx, dy, dz = x - view.x, y - view.y, z - view.z
+    if dx == 0 and dy == 0 and dz == 0 then return true end
+    local allowance = math.max(32, 0.12 * (view.y - 900))
+    -- A simulation tick normally refreshes visibility first (30 Hz).
+    -- Bound the delay at the screen edge during pause and slow motion.
     view.panTime = view.panTime + Spring.GetLastUpdateSeconds()
-    if dx*dx + dz*dz <= PAN_DISTANCE_SQ and view.panTime < 0.05 then return true end
+    if dx*dx + dy*dy + dz*dz <= allowance*allowance and view.panTime < 0.04 then return true end
   end
   view.x,view.y,view.z,view.rx,view.ry,view.rz = x,y,z,rx,ry,rz
   view.vf,view.hf,view.icon,view.team,view.quality = vf,hf,icon,LocalAllyTeamID,quality

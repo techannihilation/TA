@@ -180,6 +180,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
   end
 
   local meshes, individual, active = {}, {}, {}
+  class.batchChanges = {}
   local defaults = class.Default
   local function release()
     if not color then return end
@@ -188,6 +189,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     if warp then gl.DeleteShader(warp) end
     color, warp = nil, nil
     meshes, individual, active = {}, {}, {}
+    class.batchChanges = nil
   end
 
   -- A given unit type can change its emitter layout on a quality change.
@@ -211,6 +213,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     end
     local slot = mesh.count + 1
     mesh.count = slot
+    state.slot = slot
     if mesh.ids[slot] ~= unitID then
       mesh.ids[slot], mesh.changed = unitID, true
     end
@@ -218,18 +221,70 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
   end
 
   local instanceCount = 0
-  local function rebuild(groups)
-    instanceCount = 0
-    for _, mesh in pairs(meshes) do mesh.count = 0 end
-    individual, active = {}, {}
-    for unitID, group in pairs(groups) do
-      if group.visible and group[1] then
-        local state = group.batchState
-        if not (state and state.visible and state.ready and assignMesh(unitID, group, state)) then
-          individual[unitID] = group
-        end
+  -- Recoil refreshes transforms after LuaUI Update, only for non-icon draws.
+  local getDrawFlag = Spring.GetUnitDrawFlag
+  local function transformReady(unitID)
+    local flag = getDrawFlag(unitID) or 0
+    return flag > 0 and flag < 128
+  end
+
+  local function checkTransform(unitID, group)
+    local state = group and group.batchState
+    if state and state.visible and state.ready ~= transformReady(unitID) then
+      class.batchChanges[unitID] = true
+    end
+  end
+
+  local function updateGroup(groups, unitID, group)
+    local state = group.batchState
+    local slot = state and state.slot
+    local batched = false
+    if group.visible and state and state.visible then
+      -- A newly visible jet may already have a valid transform without a
+      -- draw flag change this frame.
+      state.ready = transformReady(unitID)
+      batched = state.ready and (slot or assignMesh(unitID, group, state))
+    end
+    if slot and not batched then
+      -- Keep the instance array dense without shifting the remaining jets.
+      local mesh = state.mesh
+      local last = mesh.count
+      if slot ~= last then
+        local moved = mesh.ids[last]
+        mesh.ids[slot] = moved
+        groups[moved].batchState.slot = slot
+        mesh.changed = true
+      end
+      mesh.ids[last], mesh.count, state.slot = nil, last - 1, nil
+    end
+    if group.visible and not batched then
+      individual[unitID] = group
+    elseif individual[unitID] then
+      individual[unitID] = nil
+    end
+  end
+
+  local function updateBatch(groups)
+    if class.batchDirty then
+      -- Adding/removing emitters can invalidate layouts and recycle unit IDs.
+      for _, mesh in pairs(meshes) do mesh.count = 0 end
+      individual, class.batchChanges = {}, {}
+      for unitID, group in pairs(groups) do
+        if group.batchState then group.batchState.slot = nil end
+        if group.visible and group[1] then updateGroup(groups, unitID, group) end
+      end
+      class.batchDirty = false
+    else
+      local changes = class.batchChanges
+      for unitID in pairs(changes) do
+        local group = groups[unitID]
+        if group then updateGroup(groups, unitID, group) end
+        changes[unitID] = nil
       end
     end
+
+    instanceCount = 0
+    for i = #active, 1, -1 do active[i] = nil end
     for key, mesh in pairs(meshes) do
       if mesh.count > 0 then
         instanceCount = instanceCount + mesh.count
@@ -243,43 +298,32 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
         meshes[key] = nil
       end
     end
-    class.batchDirty = false
-  end
-
-  -- Recoil refreshes transforms after LuaUI Update, only for non-icon draws.
-  local getDrawFlag = Spring.GetUnitDrawFlag
-  local function checkTransform(unitID, group)
-    local state = group and group.batchState
-    if state and state.visible then
-      local flag = getDrawFlag(unitID) or 0
-      local ready = flag > 0 and flag < 128
-      if state.ready ~= ready then
-        state.ready, class.batchDirty = ready, true
-      end
-    end
   end
 
   local lastFrame
   local function draw(groups, extension, layer)
     if layer ~= defaults.layer then return groups end
-    if instanceCount == 0 and not class.batchDirty and not next(individual) then return individual end
+    if instanceCount == 0 and not class.batchDirty and not next(class.batchChanges)
+        and not next(individual) then return individual end
     local lo, hi = Spring.GetDrawFrame()
     local frame = hi * 65536 + lo
     if frame ~= lastFrame or class.batchDirty then
-      -- The engine diff covers one draw only and scans all units. Use it
-      -- for large, unchanged batches on consecutive frames.
-      if instanceCount >= 256 and not class.batchDirty and lastFrame and frame == lastFrame + 1 then
-        local changed = Spring.GetRenderUnitsDrawFlagChanged()
-        for i = 1, #changed do
-          local id = changed[i]
-          checkTransform(id, groups[id])
+      -- A rebuild already checks every visible transform. The engine diff
+      -- covers one draw only, so use it on consecutive frames of large batches.
+      if not class.batchDirty then
+        if instanceCount >= 256 and lastFrame and frame == lastFrame + 1 then
+          local changed = Spring.GetRenderUnitsDrawFlagChanged()
+          for i = 1, #changed do
+            local id = changed[i]
+            checkTransform(id, groups[id])
+          end
+        else
+          for id, group in pairs(groups) do checkTransform(id, group) end
         end
-      else
-        for id, group in pairs(groups) do checkTransform(id, group) end
       end
       lastFrame = frame
-      if class.batchDirty then
-        local ok, err = pcall(rebuild, groups)
+      if class.batchDirty or next(class.batchChanges) then
+        local ok, err = pcall(updateBatch, groups)
         if not ok then
           Spring.Echo("LUPS: disabling AirJet instancing", err)
           class.DrawBatch = nil
