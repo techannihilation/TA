@@ -17,7 +17,7 @@ return {
 		cloakcost = 25,
 		cloakcostmoving = 50,
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "21 36 18",
+		collisionvolumescales = "15 31 7",
 		collisionvolumetype = "Box",
 		corpse = "dead",
 		defaultmissiontype = "Standby",

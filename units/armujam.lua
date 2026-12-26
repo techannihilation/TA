@@ -12,6 +12,7 @@ return {
 		buildtime = 500000,
 		canattack = false,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "150 165 150",
 		collisionvolumetype = "CylY",
 		corpse = "dead",

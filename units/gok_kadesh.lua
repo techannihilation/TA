@@ -14,8 +14,8 @@ return {
 		canpatrol = true,
 		canstop = 1,
 		category = "ALL MAJOR ANTIFLAME MOBILE SURFACE UNDERWATER",
-		collisionvolumeoffsets = "0 -6 0",
-		collisionvolumescales = "200 300 200",
+		collisionvolumeoffsets = "0 0 15",
+		collisionvolumescales = "125 204 125",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "Standby",
@@ -59,9 +59,9 @@ return {
 		featuredefs = {
 			dead = {
 				blocking = true,
-				collisionvolumeoffsets = "0 -11 0",
-				collisionvolumescales = "96 88 134",
-				collisionvolumetype = "Ell",
+				collisionvolumeoffsets = "0 24 0",
+				collisionvolumescales = "110 64 116",
+				collisionvolumetype = "Box",
 				damage = 127435,
 				description = "Kadesh Wreckage",
 				featuredead = "heap",

@@ -9,6 +9,9 @@ return {
 		canattack = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 -3",
+		collisionvolumescales = "82 34 76",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Cut Launcher",
@@ -36,8 +39,6 @@ return {
 		turninplacespeedlimit = 0,
 		turnrate = 0,
 		unitname = "gok_blackpollen",
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "ooooo ooooo ooooo ooooo ooooo",
 		customparams = {
 			buildpic = "gok_blackpollen.dds",

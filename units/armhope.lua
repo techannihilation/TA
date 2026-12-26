@@ -17,6 +17,7 @@ return {
 		canstop = 1,
 		category = "ALL MOBILE MAJOR SURFACE VTOL",
 		collide = false,
+		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "100 60 170",
 		collisionvolumetype = "Box",
 		corpse = "dead",

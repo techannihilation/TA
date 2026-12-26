@@ -9,6 +9,9 @@ return {
 		canattack = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "168 222 168",
+		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Tech Level 4",
@@ -37,8 +40,6 @@ return {
 		turnrate = 0,
 		unitname = "tll_hydre1",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo oooooooooooooo ",
 		customparams = {
 			buildpic = "tll_hydre1.dds",

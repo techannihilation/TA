@@ -20,7 +20,7 @@ return {
 		cantbetransported = true,
 		category = "ALL SURFACE",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "38 38 38",
+		collisionvolumescales = "37 20 37",
 		collisionvolumetype = "CylY",
 		defaultmissiontype = "Standby",
 		description = "Repairs and builds in large radius",

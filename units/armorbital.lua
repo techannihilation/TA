@@ -9,6 +9,9 @@ return {
 		canattack = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 -54",
+		collisionvolumescales = "208 158 168",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Zeus Launcher",
@@ -37,8 +40,6 @@ return {
 		turninplacespeedlimit = 0,
 		turnrate = 0,
 		unitname = "armorbital",
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "oooooooooooooooo oooooooooooooooo oooooooooooooooo oooooooooooooooo oooooooooooooooo cccccooooooccccc cccccooooooccccc cccccooooooccccc cccccooooooccccc cccccooooooccccc cccccooooooccccc cccccooooooccccc cccccooooooccccc cccccooooooccccc cccccooooooccccc cccccooooooccccc",
 		customparams = {
 			buildpic = "armorbital.dds",

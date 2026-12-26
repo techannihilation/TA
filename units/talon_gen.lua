@@ -9,6 +9,7 @@ return {
 		buildtime = 10500,
 		category = "ALL SURFACE",
 		cloakcost = 15,
+		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "45 38 45",
 		collisionvolumetype = "CylY",
 		corpse = "dead",

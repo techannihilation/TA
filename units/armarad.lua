@@ -13,6 +13,9 @@ return {
 		buildtime = 11800,
 		canattack = false,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "28 42 30",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		description = "Tech Level 2",
 		energyuse = 60,
@@ -44,8 +47,6 @@ return {
 		turnrate = 0,
 		unitname = "armarad",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "oooo",
 		customparams = {
 			buildpic = "armarad.dds",

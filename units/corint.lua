@@ -13,6 +13,9 @@ return {
 		canattack = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "72 100 72",
+		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Tech Level 2",
@@ -42,8 +45,6 @@ return {
 		turnrate = 0,
 		unitname = "corint",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "ooooooooooooooooooooooooo",
 		customparams = {
 			buildpic = "corint.dds",

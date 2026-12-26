@@ -10,6 +10,9 @@ return {
 		canguard = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "34 58 58",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Long Range EMP Canon",
@@ -35,8 +38,6 @@ return {
 		sightdistance = 400,
 		standingfireorder = 2,
 		unitname = "tll_emp_lrpt",
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "oooo oooo oooo oooo",
 		customparams = {
 			buildpic = "tll_emp_lrpt.dds",

@@ -19,7 +19,7 @@ return {
 		category = "ALL MOBILE VTOL",
 		collide = false,
 		collisionvolumeoffsets = "0 0 10",
-		collisionvolumescales = "180 60 170",
+		collisionvolumescales = "180 60 180",
 		collisionvolumetype = "CylY",
 		corpse = "heap",
 		cruisealt = 145,

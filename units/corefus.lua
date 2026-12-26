@@ -11,7 +11,7 @@ return {
 		buildtime = 3000000,
 		category = "ALL SURFACE",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "287 197 287",
+		collisionvolumescales = "206 147 206",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		description = "Produces Energy",

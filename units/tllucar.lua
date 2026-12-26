@@ -16,7 +16,7 @@ return {
 		canstop = 1,
 		category = "ALL HUGE MOBILE SURFACE UNDERWATER",
 		collisionvolumeoffsets = "0 -20 -10",
-		collisionvolumescales = "130 65 340",
+		collisionvolumescales = "130 130 340",
 		collisionvolumetype = "CylZ",
 		corpse = "dead",
 		defaultmissiontype = "Standby",

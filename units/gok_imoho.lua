@@ -12,7 +12,7 @@ return {
 		category = "ALL SURFACE",
 		cloakcost = 25,
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "70 46 70",
+		collisionvolumescales = "68 77 68",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		description = "Tech Level 2",

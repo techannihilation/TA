@@ -73,10 +73,10 @@ return {
 		featuredefs = {
 			armshlt_dead = {
 				blocking = true,
-				collisionvolumeoffsets = "0 -14 0",
-				collisionvolumescales = "125 57 145",
+				collisionvolumeoffsets = "0 0 0",
+				collisionvolumescales = "118 30 134",
 				collisionvolumetest = 0,
-				collisionvolumetype = "Ell",
+				collisionvolumetype = "Box",
 				damage = 8843,
 				description = "Experimental Gantry Wreckage",
 				energy = 0,

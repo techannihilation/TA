@@ -14,6 +14,9 @@ return {
 		canguard = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "28 52 28",
+		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Plasma Tower",
@@ -42,8 +45,6 @@ return {
 		standingfireorder = 2,
 		unitname = "armbrtha2",
 		usebuildinggrounddecal = true,
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "oooo oooo oooo oooo",
 		customparams = {
 			buildpic = "armbrtha2.dds",

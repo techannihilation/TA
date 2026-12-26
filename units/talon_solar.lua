@@ -14,7 +14,7 @@ return {
 		buildpic = "talon_solar.dds",
 		buildtime = 2000,
 		category = "ALL SURFACE",
-		collisionspherescale = 0.5,
+		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "50 30 50",
 		collisionvolumetype = "Box",
 		corpse = "dead",
@@ -55,9 +55,9 @@ return {
 		featuredefs = {
 			dead = {
 				blocking = true,
-				collisionvolumeoffsets = "0 -18 1",
-				collisionvolumescales = "50 76 50",
-				collisionvolumetype = "Ell",
+				collisionvolumeoffsets = "0 0 0",
+				collisionvolumescales = "54 30 54",
+				collisionvolumetype = "CylY",
 				damage = 492,
 				description = "Solar Collector Wreckage",
 				energy = 0,

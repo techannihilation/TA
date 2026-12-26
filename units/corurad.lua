@@ -8,6 +8,7 @@ return {
 		buildpic = "corurad.dds",
 		buildtime = 750000,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "120 190 120",
 		collisionvolumetype = "CylY",
 		corpse = "dead",

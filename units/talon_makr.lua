@@ -14,6 +14,7 @@ return {
 		buildinggrounddecalsizey = 5,
 		buildinggrounddecaltype = "talon_aoplane.dds",
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "30 20 30",
 		collisionvolumetype = "Box",
 		damagemodifier = 0.25,

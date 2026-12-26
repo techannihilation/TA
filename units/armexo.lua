@@ -15,7 +15,7 @@ return {
 		canstop = 1,
 		category = "ALL MAJOR MOBILE SURFACE UNDERWATER",
 		collisionvolumeoffsets = "0 -6 0",
-		collisionvolumescales = "170 400 200",
+		collisionvolumescales = "200 400 200",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "Standby",
@@ -63,9 +63,9 @@ return {
 		featuredefs = {
 			dead = {
 				blocking = true,
-				collisionvolumeoffsets = "0 -11 0",
-				collisionvolumescales = "96 88 134",
-				collisionvolumetype = "Ell",
+				collisionvolumeoffsets = "0 0 0",
+				collisionvolumescales = "86 86 122",
+				collisionvolumetype = "CylZ",
 				damage = 157435,
 				description = "Exo Wreckage",
 				energy = 0,

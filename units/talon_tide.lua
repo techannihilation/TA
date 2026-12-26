@@ -10,6 +10,7 @@ return {
 		buildpic = "talon_tide.dds",
 		buildtime = 2200,
 		category = "ALL UNDERWATER SURFACE",
+		collisionvolumeoffsets = "0 0 0",
 		corpse = "dead",
 		collisionvolumescales = "65 20 30",
 		collisionvolumetype = "Box",

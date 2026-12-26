@@ -11,7 +11,7 @@ return {
 		category = "ALL UNDERWATER SURFACE",
 		corpse = "dead",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "90 115 90",
+		collisionvolumescales = "95 55 95",
 		collisionvolumetype = "Box",
 		description = "500K Capacity (Amphibious)",
 		energystorage = 500000,

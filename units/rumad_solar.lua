@@ -13,6 +13,9 @@ return {
 		canpatrol = true,
 		canstop = 1,
 		category = "ALL MOBILE SMALL SURFACE UNDERWATER",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "54 34 54",
+		collisionvolumetype = "Box",
 		corpse = "dead",
 		--damagemodifier = 0.25,
 		defaultmissiontype = "Standby",
@@ -48,8 +51,6 @@ return {
 		turninplacespeedlimit = 1.2,
 		turnrate = 250,
 		unitname = "rumad_solar",
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		upright = true,
 		customparams = {
 			buildpic = "rumad_solar.dds",

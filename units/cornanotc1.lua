@@ -21,7 +21,7 @@ return {
 		category = "ALL SURFACE",
 		collisionvolumeoffsets = "0 0 0",
 		collisionvolumescales = "33 33 33",
-		collisionvolumetype = "CylY",
+		collisionvolumetype = "Sphere",
 		defaultmissiontype = "Standby",
 		description = "Repairs and builds in large radius",
 		explodeas = "NANOBOOM3C",

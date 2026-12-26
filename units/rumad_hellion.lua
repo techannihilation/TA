@@ -14,7 +14,7 @@ return {
 		canstop = 1,
 		category = "ALL MAJOR MOBILE SURFACE UNDERWATER",
 		collisionvolumeoffsets = "0 -6 -5",
-		collisionvolumescales = "200 200 105",
+		collisionvolumescales = "200 200 200",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		defaultmissiontype = "Standby",
@@ -58,9 +58,9 @@ return {
 		featuredefs = {
 			dead = {
 				blocking = true,
-				collisionvolumeoffsets = "0 -11 0",
-				collisionvolumescales = "96 88 134",
-				collisionvolumetype = "Ell",
+				collisionvolumeoffsets = "0 0 0",
+				collisionvolumescales = "98 54 130",
+				collisionvolumetype = "Box",
 				damage = 157435,
 				description = "Hellion Wreckage",
 				energy = 0,

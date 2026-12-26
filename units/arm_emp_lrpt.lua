@@ -10,6 +10,9 @@ return {
 		canguard = true,
 		canstop = 1,
 		category = "ALL SURFACE",
+		collisionvolumeoffsets = "0 0 0",
+		collisionvolumescales = "34 70 34",
+		collisionvolumetype = "CylY",
 		corpse = "armbrtha_dead",
 		defaultmissiontype = "GUARD_NOMOVE",
 		description = "Long Range EMP Paralizer",
@@ -35,8 +38,6 @@ return {
 		sightdistance = 367.5,
 		standingfireorder = 2,
 		unitname = "arm_emp_lrpt",
-		usepiececollisionvolumes = true,
-		usepieceselectionvolumes = true,
 		yardmap = "ooooo ooooo ooooo ooooo ooooo",
 		customparams = {
 			buildpic = "arm_emp_lrpt.dds",

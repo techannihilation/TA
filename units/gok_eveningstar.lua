@@ -16,7 +16,7 @@ return {
 		canstop = 1,
 		category = "ALL SURFACE",
 		collisionvolumeoffsets = "0 0 0",
-		collisionvolumescales = "59 47 59",
+		collisionvolumescales = "52 24 52",
 		collisionvolumetype = "CylY",
 		corpse = "dead",
 		description = "Tactical Nuke Launcher",

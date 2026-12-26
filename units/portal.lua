@@ -11,7 +11,7 @@ return {
 		buildtime = 200000,
 		builddistance = 0.01,
 		category = "ALL MOBILE SURFACE",
-		collisionvolumeoffsets = "0 50 -70",
+		collisionvolumeoffsets = "0 20 -70",
 		collisionvolumescales = "100 100 20",
 		collisionvolumetype = "box",
 		description = "Unit Portal",
