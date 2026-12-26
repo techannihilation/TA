@@ -107,6 +107,13 @@ RestoreAfterDelay()
 	
 QueryPrimary(piecenum)
 {
+	// Check the line of fire above ground while the muzzle is retracted.
+	if( get ARMORED )
+	{
+		piecenum = body;
+		return (0);
+	}
+
 	if ( msl_1 == 1 or  msl_1 == 5 or  msl_1 == 9 or  msl_1 == 13)
 	{
 		piecenum = flare1;

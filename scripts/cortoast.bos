@@ -218,6 +218,13 @@ AimFromWeapon1(piecenum)
 
 QueryWeapon1(piecenum)
 {
+	// Check the line of fire above ground while the muzzle is retracted.
+	if( get ARMORED )
+	{
+		piecenum = frame;
+		return (0);
+	}
+
 	piecenum = flare;
 }
 
@@ -260,6 +267,13 @@ AimFromWeapon2(piecenum)
 
 QueryWeapon2(piecenum)
 {
+	// Check the line of fire above ground while the muzzle is retracted.
+	if( get ARMORED )
+	{
+		piecenum = frame;
+		return (0);
+	}
+
 	piecenum = flare;
 }
 

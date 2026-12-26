@@ -4,7 +4,7 @@
 #include "exptype.h"
 
 piece  base, turret1, stand, door1, door2, door3, door4, turret2,
-       emit1, emit2, emit3, emit4;
+       emit1, emit2, emit3, emit4, sides;
 
 static-var  bOpened, gun_1;
 
@@ -153,6 +153,13 @@ AimFromPrimary(piecenum)
 
 QueryPrimary(piecenum)
 {
+	// Check the line of fire above ground while the muzzle is retracted.
+	if( get ARMORED )
+	{
+		piecenum = sides;
+		return (0);
+	}
+
 	if( gun_1 == 1 )
 	{
 		piecenum = emit1;
