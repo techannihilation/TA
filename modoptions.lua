@@ -264,14 +264,6 @@ local options = {
     step = 0.01,
   },
   {
-    key = "exp_spamlimit",
-    name = "Spam Limit",
-    desc = "Monitors unit mass production and adjusts build time.",
-    type = "bool",
-    def = false,
-    section = "ta_exp",
-  },
-  {
     key = "disable_bombers",
     name = "Disable bombers",
     desc = "Removes the build-menu commands for bombers",
