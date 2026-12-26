@@ -63,7 +63,11 @@ if (gadgetHandler:IsSyncedCode()) then
     local landingPlanes = {} -- planes that are in the process of landing on (including flying towards) airbases; [1]=airbaseID, [2]=pieceNum
     local tractorPlanes = {} -- planes in the final stage of landing, are "tractor beamed" with movectrl into place
     local landedPlanes = {} -- unitIDs of planes that are currently landed in airbases
+    -- Spread the periodic check for scripted HP changes and repair orders
+    -- across the same 72 frames. Damage events still queue repairs immediately.
+    local repairPeriod = 72
     local aircraft = {}
+    for i = 0, repairPeriod - 1 do aircraft[i] = {} end
     local isplane = {}
     local toRemove = {} -- planes waiting to be removed (but which have to wait because we are in the middle of a pairs() interation over their info tables)
     local previousHealFrame = 0
@@ -108,7 +112,7 @@ if (gadgetHandler:IsSyncedCode()) then
                 airbasePads[pieceNum] = false -- value is whether or not the pad is reserved
             end
         end
-        airbases[unitID] = airbasePads
+        if next(airbasePads) then airbases[unitID] = airbasePads end
     end
 
     function FindAirBase(unitID)
@@ -179,6 +183,7 @@ if (gadgetHandler:IsSyncedCode()) then
             airbasePads[pieceNum] = false
         end
         landingPlanes[unitID] = nil
+        Spring.SetUnitLoadingTransport(unitID, nil)
     end
 
     function RemoveTractorPlane(unitID)
@@ -218,21 +223,13 @@ if (gadgetHandler:IsSyncedCode()) then
 
     ---------------------------------------
     -- helper funcs (other)
-    function NeedsRepair(unitID)
-        -- check if this unitID (which is assumed to be a plane) would want to land
-        if tonumber(unitID) == nil then return end -- just in case...
+    local function CheckRepair(unitID)
+        if pendingLanders[unitID] or landingPlanes[unitID] or landedPlanes[unitID] or tractorPlanes[unitID] then return end
         local health, maxHealth, _, _, buildProgress = Spring.GetUnitHealth(unitID)
-        local landAtState = Spring.GetUnitStates(unitID).autorepairlevel
-        if buildProgress < 1 then return false end
-        return health < maxHealth * landAtState;
-    end
-
-    function CheckAll()
-        -- check all units to see if any need healing
-        for unitID in pairs(aircraft) do
-            if not landingPlanes[unitID] and not landedPlanes[unitID] and not tractorPlanes[unitID] and NeedsRepair(unitID) then
-                pendingLanders[unitID] = true
-            end
+        if not health or health >= maxHealth or buildProgress < 1 then return end
+        local _, _, threshold = Spring.GetUnitStates(unitID, false)
+        if threshold and health < maxHealth * threshold then
+            pendingLanders[unitID] = true
         end
     end
 
@@ -282,28 +279,25 @@ if (gadgetHandler:IsSyncedCode()) then
     -- unit creation, destruction, etc
     function gadget:UnitCreated(unitID, unitDefID, unitTeam, builderID)
         if isplane[unitDefID] then
-            aircraft[unitID] = true
+            aircraft[unitID % repairPeriod][unitID] = true
             InsertLandAtAirbaseCommands(unitID)
         end
-
-        local _, _, _, _, buildProgress = Spring.GetUnitHealth(unitID)
-        if buildProgress == 1.0 then
-            gadget:UnitFinished(unitID, unitDefID, unitTeam)
+        if airbaseDefIDs[unitDefID] then
+            local _, _, _, _, buildProgress = Spring.GetUnitHealth(unitID)
+            if buildProgress == 1 then AddAirBase(unitID) end
         end
     end
 
     function gadget:UnitFinished(unitID, unitDefID, unitTeam)
-        if airbaseDefIDs[unitDefID] then
+        if airbaseDefIDs[unitDefID] and not airbases[unitID] then
             AddAirBase(unitID)
         end
     end
 
     function gadget:UnitDestroyed(unitID, unitDefID, unitTeam)
-        if not aircraft[unitID] and not airbases[unitID] then return end
-
         if isplane[unitDefID] then
             RemovePlane(unitID)
-            aircraft[unitID] = nil
+            aircraft[unitID % repairPeriod][unitID] = nil
         end
 
         if airbases[unitID] then
@@ -368,10 +362,6 @@ if (gadgetHandler:IsSyncedCode()) then
     local CMD_INSERT = CMD.INSERT
     local CMD_REMOVE = CMD.REMOVE
 
-    function gadget:AllowCommand(unitID, unitDefID, unitTeam, cmdID, cmdParams, cmdOptions, cmdTag, synced)
-        return true
-    end
-
     function gadget:UnitCmdDone(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions)
         if cmdID ~= CMD_LAND_AT_SPECIFIC_AIRBASE then return end
 
@@ -382,7 +372,7 @@ if (gadgetHandler:IsSyncedCode()) then
         if cmdID < 0 then return end
         -- if a plane is given a command, assume the user wants that command to be actioned and release control
         -- (unless its one of our custom commands, etc)
-        if not aircraft[unitID] then return end
+        if not isplane[unitDefID] then return end
         if cmdID == CMD_LAND_AT_AIRBASE then return end
         if cmdID == CMD_LAND_AT_SPECIFIC_AIRBASE then return end --fixme: case of wanting to force land at a different pad than current reserved
         if cmdID == CMD_WANTED_SPEED then return end -- i hate SET_WANTED_MAX_SPEED
@@ -405,33 +395,32 @@ if (gadgetHandler:IsSyncedCode()) then
     end
 
     function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID)
-        -- when a plane is damaged, check to see if it needs repair, move to pendingLanders if so
-        --Spring.Echo("damaged", unitID)
-        if aircraft[unitID] and not landingPlanes[unitID] and not landedPlanes[unitID] and NeedsRepair(unitID) then
-            pendingLanders[unitID] = true
-        end
+        if isplane[unitDefID] then CheckRepair(unitID) end
     end
 
     function gadget:GameFrame(n)
-        -- main loop --
-        -- in all cases, planes/pads may die at any time, and UnitDestroyed will take care of the book-keeping
-        toRemove = {}
-
-        -- very occasionally, check all units to see if any planes (outside of our records) that need repair
-        -- add them to pending landers, if so
-        if n % 72 == 0 then
-            CheckAll()
+        local hasBase = next(airbases) ~= nil
+        if not hasBase and not next(pendingLanders) then
+            if n % 8 == 0 then previousHealFrame = n end
+            return
+        end
+        if hasBase then
+            for unitID in pairs(aircraft[n % repairPeriod]) do
+                CheckRepair(unitID)
+            end
         end
 
         -- assign airbases & pads to planes in pendingLanders, if possible
         -- once done, move into landingPlanes
         if n % 16 == 0 then
             for unitID in pairs(pendingLanders) do
-                --Spring.Echo("pending", unitID)
                 local h, mh = Spring.GetUnitHealth(unitID)
-                if h == mh then toRemove[#toRemove + 1] = unitID end
-
-                local airbaseID, pieceNum = FindAirBase(unitID)
+                local airbaseID, pieceNum
+                if h == mh then
+                    toRemove[#toRemove + 1] = unitID
+                elseif hasBase then
+                    airbaseID, pieceNum = FindAirBase(unitID)
+                end
                 if airbaseID then
                     -- reserve pad, give landing order to unit
                     airbases[airbaseID][pieceNum] = unitID
@@ -451,7 +440,7 @@ if (gadgetHandler:IsSyncedCode()) then
                 --if not Spring.ValidUnitID(unitID) then RemovePlane(unitID) return end
                 --Spring.Echo("landing", unitID)
                 local h, mh = Spring.GetUnitHealth(unitID)
-                if h == mh then toRemove[#toRemove] = unitID end
+                if h == mh then toRemove[#toRemove + 1] = unitID end
                 local airbaseID, padPieceNum = t[1], t[2]
                 local px, py, pz = Spring.GetUnitPiecePosDir(airbaseID, padPieceNum)
                 local ux, uy, uz = Spring.GetUnitPosition(unitID)
@@ -537,8 +526,9 @@ if (gadgetHandler:IsSyncedCode()) then
         end
 
         -- get rid of planes that have (auto-)healed themselves before reaching the pad
-        for _, unitID in ipairs(toRemove) do
-            RemovePlane(unitID)
+        for i = 1, #toRemove do
+            RemovePlane(toRemove[i])
+            toRemove[i] = nil
         end
     end
 

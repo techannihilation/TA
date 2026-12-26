@@ -100,7 +100,7 @@ const float treadsvelocity = 0.5;
 
 const int bitOptions = CUS_MATERIAL_OPTIONS;
 #ifdef CUS_CONSTANT_NORMAL
-	uniform sampler2D normalTex;
+	uniform vec3 atlasNormal;
 #endif
 //int bitOptions = 1 +  2 + 8 + 16 + 128 + 256 + 512;
 
@@ -432,7 +432,7 @@ void main(void)
 	#ifdef CUS_CONSTANT_NORMAL
 		// Rotation and skinning are linear. Transform the mapped normal in
 		// place of the tangent so the bitangent rotation can be eliminated.
-		vec3 mappedNormal = texelFetch(normalTex, ivec2(0), 0).rgb * 2.0 - 1.0;
+		vec3 mappedNormal = atlasNormal * 2.0 - 1.0;
 		safeT = mat3(safeT, safeB, normal) * mappedNormal;
 	#endif
 	GetModelSpaceVertex(piecePos.xyz, modelPos, modelVertexNormal, safeT, modelSpaceTangent, safeB, modelSpaceBitangent);
@@ -526,14 +526,19 @@ void main(void)
 		#endif
 
 		worldVertexPos = worldPos;
-		#ifdef CUS_LIGHTS_ONLY
-			// Lighting has no selection overlay. Avoid fetching per-unit data.
-			paletteAndSelection = instData.z & 0x07FFu;
-		#else
-			// Half floats exactly represent all 11-bit palette indices and the
-			// half-step selection flags. Look up the full color in the fragment.
-			paletteAndSelection = packHalf2x16(vec2(float(instData.z & 0x07FFu), UNITUNIFORMS.userDefined[1].z));
-			selectionFacing = dot(worldNormal, normalize(cameraViewInv[3].xyz - worldPos.xyz));
+		// Pass the 11-bit palette index directly. Bits 11 and 12 carry the
+		// local selection and hover flags, respectively.
+		paletteAndSelection = instData.z & 0x07FFu;
+		#ifndef CUS_LIGHTS_ONLY
+			selectionFacing = 0.0;
+			float selection = UNITUNIFORMS.userDefined[1].z;
+			if (selection > 0.25) {
+				if (selection == 1.0 || selection == 3.0) {
+					paletteAndSelection |= 0x0800u;
+					selectionFacing = dot(worldNormal, normalize(cameraViewInv[3].xyz - worldPos.xyz));
+				}
+				if (selection > 1.5) paletteAndSelection |= 0x1000u;
+			}
 		#endif
 
 		//if (BITMASK_FIELD(bitOptions, OPTION_SHADOWMAPPING)) {

@@ -218,17 +218,6 @@ local debugmode = false
 -- Positive definition IDs are units, negative IDs are features.
 local objectDefToUniformBin = {}
 
-local function GetUniformBinID(objectDefID, reason)
-	if objectDefID and objectDefToUniformBin[objectDefID] then
-		return objectDefToUniformBin[objectDefID]
-	else
-		if debugmode then
-			Spring.Echo("Failed to find a uniform bin id for objectDefID", objectDefID, reason)
-		end
-		return 'otherunit'
-	end
-end
-
 -- Factions share the same material options. Specialize the shaders once so
 -- the driver can drop unused varyings, samplers and per-fragment branches.
 local OPTION_NORMALMAPPING    = 2
@@ -319,12 +308,9 @@ local modelsIndexVBO = nil
 local INITIAL_VAO_SIZE = 32
 
 local objectTypeAttribID = 6 -- this is the attribute index for instancedata in our VBO
+local instancing = VFS.Include("LuaRules/Gadgets/Include/cus_mesh_instances.lua")
 
 local initiated = false
-
-local function Bit(p)
-	return 2 ^ (p - 1) -- 1-based indexing
-end
 
 -- Typical call:  if hasbit(x, bit(3)) then ...
 local function HasBit(x, p)
@@ -332,16 +318,18 @@ local function HasBit(x, p)
 end
 
 local math_bit_and = math.bit_and
-local function HasAllBits(x, p)
-	return math_bit_and(x, p) == p
-end
-
-local function SetBit(x, p)
-	return HasBit(x, p) and x or x + p
-end
-
-local function ClearBit(x, p)
-	return HasBit(x, p) and x - p or x
+-- A draw flag has at most three CUS passes. Build their lists once so
+-- mass icon/LOS transitions touch only the passes the object belongs to.
+local passes = {}
+for mask = 0, 31 do
+	local active = {}
+	for _, pass in ipairs(drawBinKeys) do
+		if overrideDrawFlagsCombined[pass] and math_bit_and(mask, pass) == pass then
+			active[#active + 1] = pass
+			active[-pass] = true
+		end
+	end
+	passes[mask] = active
 end
 
 local featuresDefsWithAlpha = {}
@@ -612,29 +600,48 @@ local blankNormalMap = "unittextures/blank_normal.dds"
 
 local fastObjectDefIDtoTextureKey = {} -- positive unitDefID or negative featureDefID to texture key
 
--- A one-texel map or a repeated BC3 block with identical RGB endpoints
--- has a single tangent-space normal. Check once per asset, including overrides.
--- Anything else keeps the full per-fragment normal mapping path.
-local function hasConstantNormal(path)
+-- Decode only verified solid DDS assets. Other formats, alpha masks and
+-- textured overrides keep the sampled material path.
+local function solidRGB(path, isNormal)
 	if path:sub(-4):lower() ~= ".dds" then return false end
 	local data = VFS.LoadFile(path)
 	if not data or data:sub(1, 4) ~= "DDS " or #data <= 128 then return false end
-	if data:sub(13, 20) == "\1\0\0\0\1\0\0\0" then return true end
-	if data:sub(85, 88) ~= "DXT5" or #data % 16 ~= 0 then return false end
-	local block = data:sub(129, 144)
-	if block:sub(9, 10) ~= block:sub(11, 12) then return false end
-	-- Bound temporary allocations even for multi-megabyte faction atlases.
-	local chunk = block:rep(4096)
-	local start = 129
-	while start + #chunk - 1 <= #data do
-		if data:sub(start, start + #chunk - 1) ~= chunk then return false end
-		start = start + #chunk
+	local single = data:sub(13, 20) == "\1\0\0\0\1\0\0\0"
+	local format = data:sub(85, 88)
+	local offset
+	if single and #data == 131 and data:sub(81, 92) == "\64\0\0\0\0\0\0\0\24\0\0\0" then
+		-- Uncompressed BGR, e.g. blank_normal.dds.
+		local b, g, r = data:byte(129, 131)
+		return {r / 255, g / 255, b / 255}
+	elseif single and #data == 136 and format == "DXT1" then
+		-- Equal BC1 endpoints use index 3 for transparency.
+		if data:byte(133) % 4 == 3 then return false end
+		offset = 129
+	elseif isNormal and format == "DXT5" and #data % 16 == 0 then
+		-- Only RGB is used for normals. Check all BC3 blocks, including mips.
+		local block = data:sub(129, 144)
+		local chunk = block:rep(4096)
+		for start = 129, #data, #chunk do
+			if data:sub(start, start + #chunk - 1) ~= chunk:sub(1, #data - start + 1) then return false end
+		end
+		offset = 137
+	else
+		return false
 	end
-	return data:sub(start) == chunk:sub(1, #data - start + 1)
+
+	-- Identical RGB565 endpoints give one color for every opaque index.
+	if data:sub(offset, offset + 1) ~= data:sub(offset + 2, offset + 3) then return false end
+	local lo, hi = data:byte(offset, offset + 1)
+	local r, g, b = math.floor(hi / 8), (hi % 8) * 8 + math.floor(lo / 32), lo % 32
+	return {
+		(r * 8 + math.floor(r / 4)) / 255,
+		(g * 4 + math.floor(g / 16)) / 255,
+		(b * 8 + math.floor(b / 4)) / 255,
+	}
 end
 
 local function initBinsAndTextures()
-	local unitMaterials, constantNormals = {}, {}
+	local unitMaterials, constantNormals, constantMaterials = {}, {}, {}
 	objectDefToUniformBin, fastObjectDefIDtoTextureKey = {}, {}
 	-- All factions reuse textures across many definitions. Cache missing optional
 	-- textures too, but only for this initialization so reloads see new files.
@@ -703,6 +710,7 @@ local function initBinsAndTextures()
 			}
 		end
 		fastObjectDefIDtoTextureKey[id] = index
+		return textureKeytoSet[index]
 	end
 
 	textureKeytoSet = {}
@@ -718,11 +726,23 @@ local function initBinsAndTextures()
 			local wreck2 = getWreckTexture("unittextures/" .. textures.tex2, params.wrecktex2, normal)
 			local wreckNormal = getWreckTexture(normal, nil, normal)
 			local hasWreck = wreck1 ~= normal and wreck2 ~= normal and wreckNormal ~= normal
-			if constantNormals[normal] == nil then constantNormals[normal] = hasConstantNormal(normal) end
-			local material = hasWreck and "unit_health" or (constantNormals[normal] and "unit" or "unit_detail")
+			local binding = registerTextures(unitDefID, textures, normal, wreck1, wreck2, wreckNormal)
+			local material = hasWreck and "unit_health" or "unit_detail"
+			if not hasWreck then
+				local tex2 = textures.tex2
+				if constantNormals[normal] == nil then constantNormals[normal] = solidRGB(normal, true) end
+				if constantMaterials[tex2] == nil then
+					local path = fileExists(tex2) and tex2 or "unittextures/" .. tex2
+					constantMaterials[tex2] = solidRGB(path, false)
+				end
+				if constantNormals[normal] and constantMaterials[tex2] then
+					binding.atlasNormal = constantNormals[normal]
+					binding.atlasMaterial = constantMaterials[tex2]
+					material = "unit"
+				end
+			end
 			objectDefToUniformBin[unitDefID] = material
 			unitMaterials[material] = true
-			registerTextures(unitDefID, textures, normal, wreck1, wreck2, wreckNormal)
 		end
 	end
 
@@ -743,226 +763,118 @@ end
 
 local firstOpaqueDraw = true
 
-local function GetObjectDefName(objectID)
-	if objectID == nil then
-		return "Failed to GetObjectDefName(objectID): " .. tostring(objectID)
-	elseif objectID >= 0 then
-		if Spring.ValidUnitID(objectID) then
-			local udid = Spring.GetUnitDefID(objectID)
-			return UnitDefs[udid].name
-		else
-			return "Invalid UnitID:" .. tostring(objectID)
-		end
-	else
-		if Spring.ValidFeatureID(-1 * objectID) then
-			local fdid = Spring.GetFeatureDefID(-1 * objectID)
-			return FeatureDefs[fdid].name
-		else
-			return 'Invalid featuredefid:' .. tostring(objectID)
-		end
+-- Defer visible additions until all draw-flag deltas for this frame have
+-- arrived. A zoom change then needs one buffer upload per material, and
+-- one allocation at the final capacity instead of repeated VBO rebuilds.
+local pendingBins, uploadIDs = {}, {}
+
+local function QueueBin(batch)
+	if not batch.queued then
+		batch.queued = true
+		pendingBins[#pendingBins + 1] = batch
 	end
 end
 
-local badassigns = {} -- a table of unitDefs so that we only warn once
-
---- Assigns a unit to a material bin
--- This function gets called from AddUnit every time a unit enters drawrange (or gets its flags changed)
--- @param objectID The unitID of the unit, or negative for featureID's
--- @param objectDefID Which unitdef it belongs to, negative for featureDefIDs
--- @param flag which drawflags it has
--- @param shader which shader should be assigned to it
--- @param textures A table of {bindPosition:texturename} for this unit
--- @param texKey A unique key hashed from the textures names, bindpositions
-local function AsssignObjectToBin(objectID, objectDefID, flag, shader, textures, texKey, uniformBinID, calledfrom)
-	shader = shader or GetShaderName(flag, objectDefID)
-	texKey = texKey or fastObjectDefIDtoTextureKey[objectDefID]
-
-	if objectDefID == nil then
-		Spring.Echo("AsssignObjectToBin", objectID, objectDefID, flag, shader, textures, texKey, uniformBinID, calledfrom)
-	end
-	uniformBinID = uniformBinID or GetUniformBinID(objectDefID, "AsssignObjectToBin")
-	--Spring.Echo("AsssignObjectToBin", objectID, objectDefID, flag, shader, textures, texKey, uniformBinID)
-	--	Spring.Debug.TraceFullEcho()
-	if (texKey == nil or uniformBinID == nil) then
-		if badassigns[objectID] == nil then
-			Spring.Echo("[CUS GL4]Failure to assign to ", objectID, objectDefID, flag, shader, textures, texKey,
-				uniformBinID, calledfrom)
-			Spring.Echo("REPORT THIS TO BEHERITH: bad object:", GetObjectDefName(objectID))
-			badassigns[objectID] = true
+local function FlushBin(batch)
+	local first = batch.firstPending
+	batch.firstPending = nil
+	local n, ids = batch.numobjects, batch.objectsArray
+	-- A swap may disappear again in this frame, e.g. switching to icons.
+	-- Only copy surviving slots. For dense changes use one contiguous upload.
+	local moved = batch.moved
+	if moved and #moved > 0 then
+		if n > 0 and n <= batch.maxElements then
+			if #moved >= 32 and #moved * 32 >= n then
+				if not batch.meshIndices then batch.VAO:ClearSubmission() end
+				first = 1
+			else
+				for i = 1, #moved do
+					local index = moved[i]
+					local id = ids[index]
+					if id and (not first or index < first) then
+						if id >= 0 then
+							batch.IBO:InstanceDataFromUnitIDs(id, objectTypeAttribID, index - 1)
+						else
+							batch.IBO:InstanceDataFromFeatureIDs(-id, objectTypeAttribID, index - 1)
+						end
+					end
+				end
+			end
 		end
-		return
+		for i = #moved, 1, -1 do moved[i] = nil end
+	end
+	if not first then return end
+	if n > batch.maxElements then
+		local capacity = INITIAL_VAO_SIZE
+		while capacity < n do capacity = capacity * 2 end
+		local vao, ibo = gl.GetVAO(), gl.GetVBO(GL.ARRAY_BUFFER, true)
+		ibo:Define(capacity, {{ id = objectTypeAttribID, name = "instData", type = GL.UNSIGNED_INT, size = 4 }})
+		vao:AttachVertexBuffer(modelsVertexVBO)
+		vao:AttachIndexBuffer(batch.meshIndices or modelsIndexVBO)
+		vao:AttachInstanceBuffer(ibo)
+		if batch.VAO then batch.VAO:Delete() end
+		batch.VAO, batch.IBO, batch.maxElements = vao, ibo, capacity
+		first = 1
 	end
 
-	local unitDrawBinsFlag = unitDrawBins[flag]
-	if unitDrawBinsFlag[shader] == nil then
-		unitDrawBinsFlag[shader] = {}
-	end
-	local unitDrawBinsFlagShader = unitDrawBinsFlag[shader]
-
-	if unitDrawBinsFlagShader[uniformBinID] == nil then
-		unitDrawBinsFlagShader[uniformBinID] = {}
-	end
-
-	local unitDrawBinsFlagShaderUniforms = unitDrawBinsFlagShader[uniformBinID]
-
-	if unitDrawBinsFlagShaderUniforms[texKey] == nil then
-		local t0 = debugmode and Spring.GetTimerMicros()
-		local mybinVAO = gl.GetVAO()
-		local mybinIBO = gl.GetVBO(GL.ARRAY_BUFFER, true)
-
-		if (mybinIBO == nil) or (mybinVAO == nil) then
-			Spring.Echo("Failed to allocate IBO or VAO for CUS GL4", mybinIBO, mybinVAO)
-			--Spring.Debug.TraceFullEcho()
-			gadgetHandler:RemoveGadget()
-			return
+	local units = ids[first] >= 0
+	local append
+	if first == n then
+		append = units and ids[first] or -ids[first]
+	elseif first == 1 and units then
+		append = ids
+	else
+		for i = first, n do
+			uploadIDs[i - first + 1] = units and ids[i] or -ids[i]
 		end
+		append = uploadIDs
+	end
+	if units then
+		batch.IBO:InstanceDataFromUnitIDs(append, objectTypeAttribID, first - 1)
+		if not batch.meshIndices then batch.VAO:AddUnitsToSubmission(append) end
+	else
+		batch.IBO:InstanceDataFromFeatureIDs(append, objectTypeAttribID, first - 1)
+		batch.VAO:AddFeaturesToSubmission(append)
+	end
+	if append == uploadIDs then
+		for i = #uploadIDs, 1, -1 do uploadIDs[i] = nil end
+	end
+end
 
-		mybinIBO:Define(INITIAL_VAO_SIZE, {
-			{ id = 6, name = "instData", type = GL.UNSIGNED_INT, size = 4 },
-		})
-
-		mybinVAO:AttachVertexBuffer(modelsVertexVBO)
-		mybinVAO:AttachIndexBuffer(modelsIndexVBO)
-		mybinVAO:AttachInstanceBuffer(mybinIBO)
-
-		unitDrawBinsFlagShaderUniforms[texKey] = { -- so texkey was somehow nil...
-			textures = textureKeytoSet[texKey], -- hashmap of textures for this unit
-			IBO = mybinIBO,                  -- my own IBO, for incrementing
-			VAO = mybinVAO,                  -- my own VBO, for incremental updating
-			objectsArray = {},               -- {index: objectID}
-			objectsIndex = {},               -- {objectID : index} (this is needed for efficient removal of items, as RemoveFromSubmission takes an index as arg)
-			numobjects = 0,                  -- a 'pointer to the end'
-			maxElements = INITIAL_VAO_SIZE,
+local function AssignObjectToBin(objectID, objectDefID, flag)
+	local shader = GetShaderName(flag, objectDefID)
+	local uniformID = objectDefToUniformBin[objectDefID]
+	local key = fastObjectDefIDtoTextureKey[objectDefID]
+	local bins = unitDrawBins[flag]
+	if not bins[shader] then bins[shader] = {} end
+	local materials = bins[shader][uniformID]
+	if not materials then
+		materials = {}
+		bins[shader][uniformID] = materials
+		-- Forward and deferred opaque passes use the very same batches.
+		if flag == 1 then unitDrawBins[0][shader] = bins[shader] end
+	end
+	local batch = flag == 1 and objectID >= 0 and materials[-objectDefID] or materials[key]
+	if not batch then
+		batch = {
+			textures = textureKeytoSet[key], objectsArray = {}, objectsIndex = {},
+			numobjects = 0, maxElements = 0,
 		}
-
-		-- this uniform bin is totally new, so we are going to make the deferred version have a shared copy of this!
-		-- This means that deferred and forward will share their uniformbins
-		-- they could share up to the shader level, but I dont know why im not using that
-		if flag == 1 then
-			deferredrawBin = unitDrawBins[0]
-			if deferredrawBin[shader] == nil then deferredrawBin[shader] = {} end
-			if deferredrawBin[shader][uniformBinID] == nil then deferredrawBin[shader][uniformBinID] =
-				unitDrawBinsFlagShader[uniformBinID] end
-		end
-		if debugmode then Spring.Echo("Init of bin", shader, flag, texKey, uniformBinID, "took",
-				Spring.DiffTimers(Spring.GetTimerMicros(), t0, nil), "ms") end
+		materials[key] = batch
 	end
-
-	local unitDrawBinsFlagShaderUniformsTexKey = unitDrawBinsFlagShaderUniforms[texKey]
-
-	if unitDrawBinsFlagShaderUniformsTexKey.objectsIndex[objectID] then
-		Spring.Echo("Trying to add a unit to a bin that it is already in!")
-	else
-		if debugmode then Spring.Echo("AsssignObjectToBin success:", objectID, objectDefID, flag, shader, texKey,
-				uniformBinID) end
+	if batch.objectsIndex[objectID] then return end
+	local n = batch.numobjects + 1
+	batch.objectsArray[n], batch.objectsIndex[objectID], batch.numobjects = objectID, n, n
+	if not batch.firstPending then
+		batch.firstPending = n
+		QueueBin(batch)
 	end
-
-	local maxElements = unitDrawBinsFlagShaderUniformsTexKey.maxElements
-	local numobjects = unitDrawBinsFlagShaderUniformsTexKey.numobjects
-
-	-- of our VAO is too small, we need to increase it's size
-	-- We do this by doubling size, and then recreating the IBO and VAO from scratch and checking validity as we go along
-	if numobjects + 1 >= maxElements then
-		-- we need to double our VAO size
-		--Spring.Echo("Upsizing VAO for bin", flag, shader, texKey, uniformBinID, numobjects)
-		maxElements = maxElements * 2
-		unitDrawBinsFlagShaderUniformsTexKey.maxElements = maxElements
-		local mybinVAO = gl.GetVAO()
-		local mybinIBO = gl.GetVBO(GL.ARRAY_BUFFER, true)
-
-		-- we have to rebuild the indices on a resize, because we are adding/removing objects in a random order
-		-- per frame, and if we resize with objects that dont exist any more in the arrays, we will crash on AddUnitsToSubmission
-		local newObjectsArray = {}
-		local newObjectsIndex = {}
-
-		if (mybinIBO == nil) or (mybinVAO == nil) then
-			Spring.Echo("Failed to allocate IBO or VAO for CUS GL4", mybinIBO, mybinVAO)
-			--Spring.Debug.TraceFullEcho()
-			gadgetHandler:RemoveGadget()
-			return
-		end
-
-		mybinIBO:Define(maxElements, {
-			{ id = 6, name = "instData", type = GL.UNSIGNED_INT, size = 4 },
-		})
-
-		mybinVAO:AttachVertexBuffer(modelsVertexVBO)
-		mybinVAO:AttachIndexBuffer(modelsIndexVBO)
-		mybinVAO:AttachInstanceBuffer(mybinIBO)
-
-		-- delete the old IBO and VAO
-		unitDrawBinsFlagShaderUniformsTexKey.IBO = nil
-		unitDrawBinsFlagShaderUniformsTexKey.IBO = mybinIBO
-		unitDrawBinsFlagShaderUniformsTexKey.VAO:ClearSubmission()
-		unitDrawBinsFlagShaderUniformsTexKey.VAO:Delete()
-		unitDrawBinsFlagShaderUniformsTexKey.VAO = mybinVAO
-
-		local newObjectsCount = 0
-		local objectsArray = unitDrawBinsFlagShaderUniformsTexKey.objectsArray
-		if objectID >= 0 then -- this tells us if we are gonna be using features or units
-			for i, unitID in ipairs(objectsArray) do
-				if Spring.ValidUnitID(unitID) == true and Spring.GetUnitIsDead(unitID) ~= true then
-					newObjectsCount = newObjectsCount + 1
-					newObjectsArray[newObjectsCount] = unitID
-					newObjectsIndex[unitID] = newObjectsCount
-				end
-			end
-
-			mybinIBO:InstanceDataFromUnitIDs(newObjectsArray, objectTypeAttribID)
-			mybinVAO:AddUnitsToSubmission(newObjectsArray)
-		else
-			-- this additional table is needed to allow for one-time translation of negative objectID to featureID
-			local newFeaturesArray = {}
-			for i, featureID in ipairs(objectsArray) do
-				if Spring.ValidFeatureID(-featureID) then
-					newObjectsCount = newObjectsCount + 1
-					newObjectsArray[newObjectsCount] = featureID
-					newObjectsIndex[featureID] = newObjectsCount
-					newFeaturesArray[newObjectsCount] = -1 * featureID
-				end
-			end
-
-			mybinIBO:InstanceDataFromFeatureIDs(newFeaturesArray, objectTypeAttribID)
-			mybinVAO:AddFeaturesToSubmission(newFeaturesArray)
-		end
-
-		numobjects = newObjectsCount
-		unitDrawBinsFlagShaderUniformsTexKey.objectsArray = newObjectsArray
-		unitDrawBinsFlagShaderUniformsTexKey.objectsIndex = newObjectsIndex
-	end
-
-	if objectID >= 0 then
-		unitDrawBinsFlagShaderUniformsTexKey.IBO:InstanceDataFromUnitIDs(objectID, objectTypeAttribID, numobjects)
-		unitDrawBinsFlagShaderUniformsTexKey.VAO:AddUnitsToSubmission(objectID)
-	else
-		unitDrawBinsFlagShaderUniformsTexKey.IBO:InstanceDataFromFeatureIDs(-objectID, objectTypeAttribID, numobjects)
-		unitDrawBinsFlagShaderUniformsTexKey.VAO:AddFeaturesToSubmission(-objectID)
-	end
-
-	numobjects = numobjects + 1
-	unitDrawBinsFlagShaderUniformsTexKey.numobjects = numobjects
-	unitDrawBinsFlagShaderUniformsTexKey.objectsArray[numobjects] = objectID
-	unitDrawBinsFlagShaderUniformsTexKey.objectsIndex[objectID] = numobjects
-
-	if debugmode and flag == 0 then
-		Spring.Echo("AsssignObjectToBin", objectID, objectDefID, texKey, uniformBinID, shader, flag, numobjects)
-		local objids = "objectsArray "
-		for k, v in pairs(unitDrawBinsFlagShaderUniformsTexKey.objectsArray) do
-			objids = objids .. tostring(k) .. ":" .. tostring(v) .. " "
-		end
-		Spring.Echo(objids)
+	if flag == 1 and objectID >= 0 and not batch.meshIndices then
+		instancing.Add(materials, key, objectDefID)
 	end
 end
 
-local function AddObject(objectID, drawFlag, reason)
-	if debugmode then Spring.Echo("AddObject", objectID, objectDefID, drawFlag) end
-	if (drawFlag >= 128) then --icon
-		return
-	end
-	if (drawFlag >= 32) then --far tex
-		return
-	end
-
+local function AddObject(objectID, drawFlag)
 	local objectDefID
 	if objectID >= 0 then
 		objectDefID = Spring.GetUnitDefID(objectID)
@@ -974,14 +886,9 @@ local function AddObject(objectID, drawFlag, reason)
 	if not objectDefID or not fastObjectDefIDtoTextureKey[objectDefID] then return end
 	objectIDtoDefID[objectID] = objectDefID
 
-	for k = 1, #drawBinKeys do
-		local flag = drawBinKeys[k]
-		if HasAllBits(drawFlag, flag) then
-			if overrideDrawFlagsCombined[flag] then
-				--objectID, objectDefID, flag, shader, textures, texKey, uniformBinID, calledfrom
-				AsssignObjectToBin(objectID, objectDefID, flag, nil, nil, nil, nil, "addobject")
-			end
-		end
+	local active = passes[drawFlag]
+	for k = 1, #active do
+		AssignObjectToBin(objectID, objectDefID, active[k])
 	end
 	if objectID >= 0 then
 		Spring.SetUnitEngineDrawMask(objectID, 255 - overrideDrawFlag) -- ~overrideDrawFlag & 255
@@ -997,152 +904,63 @@ local function AddObject(objectID, drawFlag, reason)
 	--overriddenUnits[unitID] = overrideDrawFlag
 end
 
-local function RemoveObjectFromBin(objectID, objectDefID, texKey, shader, flag, uniformBinID, reason)
-	shader = shader or GetShaderName(flag, objectDefID)
-	texKey = texKey or fastObjectDefIDtoTextureKey[objectDefID]
-	if debugmode then Spring.Echo("RemoveObjectFromBin", objectID, objectDefID, texKey, shader, flag, objectIndex, reason) end
-
-	if unitDrawBins[flag][shader] then
-		if unitDrawBins[flag][shader][uniformBinID] then
-			if unitDrawBins[flag][shader][uniformBinID][texKey] then
-				-- do the pop magic
-				local unitDrawBinsFlagShaderTexKey = unitDrawBins[flag][shader][uniformBinID][texKey]
-				local objectIndex = unitDrawBinsFlagShaderTexKey.objectsIndex[objectID]
-
-				--if flag == 0 then Spring.Echo("RemoveObjectFromBin", objectID, objectDefID, texKey,shader,flag,objectIndex) end
-				--if debugmode then Spring.Echo("RemoveObjectFromBin really", objectID, objectDefID, texKey,shader,flag,objectIndex) end
-				if objectIndex == nil then
-					return
-				end
-				local numobjects = unitDrawBinsFlagShaderTexKey.numobjects
-
-				unitDrawBinsFlagShaderTexKey.VAO:RemoveFromSubmission(objectIndex - 1) -- do we become out of order?
-				if objectIndex == numobjects then                          -- last element
-					unitDrawBinsFlagShaderTexKey.objectsIndex[objectID] = nil
-					unitDrawBinsFlagShaderTexKey.objectsArray[numobjects] = nil
-					unitDrawBinsFlagShaderTexKey.numobjects = numobjects - 1
-				else
-					local objectIDatEnd = unitDrawBinsFlagShaderTexKey.objectsArray[numobjects]
-					if debugmode and flag == 0 then Spring.Echo("Moving", objectIDatEnd, "from", numobjects, " to",
-							objectIndex, "while removing", objectID) end
-					unitDrawBinsFlagShaderTexKey.objectsIndex[objectID] = nil -- pop back
-					unitDrawBinsFlagShaderTexKey.objectsIndex[objectIDatEnd] =
-					objectIndex                                             -- bring the last objectID to to this one
-					if objectID >= 0 then                                   -- unit
-						if Spring.ValidUnitID(objectIDatEnd) == true and Spring.GetUnitIsDead(objectIDatEnd) ~= true then
-							unitDrawBinsFlagShaderTexKey.IBO:InstanceDataFromUnitIDs(objectIDatEnd, objectTypeAttribID,
-								objectIndex - 1)
-						else
-							if debugmode then Spring.Echo("Tried to remove invalid unitID", objectIDatEnd,
-									"while removing", objectID) end
-						end
-					else -- feauture
-						if Spring.ValidFeatureID(-objectIDatEnd) == true then
-							unitDrawBinsFlagShaderTexKey.IBO:InstanceDataFromFeatureIDs(-1 * objectIDatEnd,
-								objectTypeAttribID, objectIndex - 1)
-						else
-							if debugmode then Spring.Echo("Tried to remove invalid featureID", -objectIDatEnd,
-									"while removing", -objectID) end
-						end
-					end
-					unitDrawBinsFlagShaderTexKey.objectsArray[numobjects] = nil -- pop back
-					unitDrawBinsFlagShaderTexKey.objectsArray[objectIndex] =
-					objectIDatEnd                                           -- Bring the last objectID here
-					unitDrawBinsFlagShaderTexKey.numobjects = numobjects - 1
-				end
-			else
-				--Spring.Echo("Failed to find texKey for", objectID, objectDefID, texKey, shader, flag, uniformBinID)
-				--	Spring.Debug.TableEcho(textures)
-			end
-		else
-			if debugmode then Spring.Echo("Failed to find uniformBinID for", objectID, objectDefID, texKey, shader, flag,
-					uniformBinID) end
+local function RemoveObjectFromBin(objectID, objectDefID, flag)
+	local materials = unitDrawBins[flag][GetShaderName(flag, objectDefID)][objectDefToUniformBin[objectDefID]]
+	local batch = flag == 1 and objectID >= 0 and materials[-objectDefID]
+		or materials[fastObjectDefIDtoTextureKey[objectDefID]]
+	local index = batch.objectsIndex[objectID]
+	if not index then return end
+	-- Never upload in the middle of a draw-flag delta. The last ID moved
+	-- into a hole may itself have already died this frame.
+	if not batch.meshIndices then
+		if flag == 1 and objectID >= 0 then instancing.Remove(objectDefID) end
+		if not batch.firstPending then
+			batch.VAO:RemoveFromSubmission(index - 1)
+		elseif index < batch.firstPending then
+			-- A previously submitted slot is replaced by a pending instance.
+			-- Rebuild the final order once after all changes.
+			batch.VAO:ClearSubmission()
+			batch.firstPending = 1
 		end
-	else
-		if debugmode then
-			local defName = 'niiiil'
-			if objectDefID then
-				if objectDefID >= 0 then
-					defName = UnitDefs[objectDefID].name
-				else
-					defName = FeatureDefs[-1 * objectDefID].name
-				end
-			end
-			Spring.Echo("Failed to find shader for", objectID, objectDefID, texKey, shader, flag, uniformBinID, defName)
-		end
-		--Spring.Debug.TraceFullEcho(30,30,30)
 	end
+	local n = batch.numobjects
+	if batch.firstPending == n then batch.firstPending = nil end
+	if index ~= n then
+		local moved = batch.objectsArray[n]
+		batch.objectsArray[index], batch.objectsIndex[moved] = moved, index
+		local changes = batch.moved
+		if not changes then
+			changes = {}
+			batch.moved = changes
+		end
+		changes[#changes + 1] = index
+		QueueBin(batch)
+	end
+	batch.objectsArray[n], batch.objectsIndex[objectID], batch.numobjects = nil, nil, n - 1
 end
 
-local function UpdateObject(objectID, drawFlag, reason)
-	if debugmode then Spring.Echo("UpdateObject", objectID, drawFlag, reason) end
-	if (drawFlag >= 128) then --icon
-		return
-	end
-	if (drawFlag >= 32) then --far tex
-		return
-	end
-
+local function UpdateObject(objectID, drawFlag)
 	local objectDefID = objectIDtoDefID[objectID]
-
-	--if debugmode then Spring.Debug.TraceEcho("UpdateObject", objectID, drawFlag, objectDefID) end
-	for k = 1, #drawBinKeys do
-		local flag = drawBinKeys[k]
-		local hasFlagOld
-		if objectID >= 0 then
-			hasFlagOld = HasAllBits(overriddenUnits[objectID], flag)
-		else
-			hasFlagOld = HasAllBits(overriddenFeatures[-1 * objectID], flag)
-		end
-		local hasFlagNew = HasAllBits(drawFlag, flag)
-
-		if hasFlagOld ~= hasFlagNew and overrideDrawFlagsCombined[flag] then
-			local shader       = GetShaderName(flag, objectDefID)
-			local texKey       = fastObjectDefIDtoTextureKey[objectDefID]
-			local uniformBinID = GetUniformBinID(objectDefID, 'UpdateObject')
-
-			if hasFlagOld then --had this flag, but no longer have
-				RemoveObjectFromBin(objectID, objectDefID, texKey, shader, flag, uniformBinID, "nolongerhasflag")
-				--if flag == 1 then
-				--	RemoveObjectFromBin(objectID, objectDefID, texKey, nil, 0, uniformBinID)
-				--end
-			end
-			if hasFlagNew then -- didn't have this flag, but now has
-				AsssignObjectToBin(objectID, objectDefID, flag, shader, nil, texKey, uniformBinID, "UpdateObject")
-				--if flag == 1 then
-				--	AsssignObjectToBin(objectID, objectDefID, 0, nil, nil, texKey, uniformBinID) --deferred
-				--end
-			end
-		end
+	local overrides, id = overriddenUnits, objectID
+	if objectID < 0 then overrides, id = overriddenFeatures, -objectID end
+	local old, new = passes[overrides[id]], passes[drawFlag]
+	for i = 1, #old do
+		local pass = old[i]
+		if not new[-pass] then RemoveObjectFromBin(objectID, objectDefID, pass) end
 	end
-	if objectID >= 0 then
-		overriddenUnits[objectID] = drawFlag
-	else
-		overriddenFeatures[-1 * objectID] = drawFlag
+	for i = 1, #new do
+		local pass = new[i]
+		if not old[-pass] then AssignObjectToBin(objectID, objectDefID, pass) end
 	end
+	overrides[id] = drawFlag
 end
 
-local function RemoveObject(objectID, reason) -- we get pos/neg objectID here
-	--remove the object from every bin and table
-	if debugmode then Spring.Echo("RemoveObject", objectID, reason) end
+local function RemoveObject(objectID)
 	local objectDefID = objectIDtoDefID[objectID]
-	if objectDefID == nil then return end
-	--if objectID == nil then Spring.Debug.TraceFullEcho() end
-
-	--if debugmode then Spring.Debug.TraceEcho("RemoveObject", objectID) end
-
-	for k = 1, #drawBinKeys do
-		local flag = drawBinKeys[k]
-		if debugmode then Spring.Echo("RemoveObject Flags", objectID, flag, overrideDrawFlagsCombined[flag]) end
-		if overrideDrawFlagsCombined[flag] then
-			local shader       = GetShaderName(flag, objectDefID)
-			local texKey       = fastObjectDefIDtoTextureKey[objectDefID]
-			local uniformBinID = GetUniformBinID(objectDefID, 'RemoveObject')
-			RemoveObjectFromBin(objectID, objectDefID, texKey, shader, flag, uniformBinID, "removeobject")
-			--if flag == 1 then
-			--	RemoveObjectFromBin(objectID, objectDefID, texKey, nil, 0, uniformBinID)
-			--end
-		end
+	if not objectDefID then return end
+	local active = passes[objectID >= 0 and overriddenUnits[objectID] or overriddenFeatures[-objectID]]
+	for k = 1, #active do
+		RemoveObjectFromBin(objectID, objectDefID, active[k])
 	end
 	objectIDtoDefID[objectID] = nil
 	if objectID >= 0 then
@@ -1161,38 +979,38 @@ end
 local spGetUnitIsBeingBuilt = Spring.GetUnitIsBeingBuilt
 local spGetUnitIsCloaked = Spring.GetUnitIsCloaked
 
-local function ProcessUnits(units, drawFlags, reason)
+local function ProcessUnits(units, drawFlags)
 	for i = 1, #units do
 		local unitID, flag = units[i], drawFlags[i]
 		local previous = overriddenUnits[unitID]
 		if flag == 0 or flag >= 32 then
-			if previous then RemoveObject(unitID, reason) end
+			if previous then RemoveObject(unitID) end
 		elseif flag ~= previous then
 			-- Only query construction and cloak state for changes that can draw.
 			local _, progress = spGetUnitIsBeingBuilt(unitID)
 			if (not progress or progress >= 1) and not spGetUnitIsCloaked(unitID) then
 				if previous then
-					UpdateObject(unitID, flag, reason)
+					UpdateObject(unitID, flag)
 				else
-					AddObject(unitID, flag, reason)
+					AddObject(unitID, flag)
 				end
 			end
 		end
 	end
 end
 
-local function ProcessFeatures(features, drawFlags, reason)
+local function ProcessFeatures(features, drawFlags)
 	for i = 1, #features do
 		local featureID, flag = features[i], drawFlags[i]
 		local previous = overriddenFeatures[featureID]
 		-- Negative IDs distinguish features from units. Leave zero to the engine.
 		if featureID > 0 and flag ~= previous then
 			if flag == 0 or flag >= 32 then
-				if previous then RemoveObject(-featureID, reason) end
+				if previous then RemoveObject(-featureID) end
 			elseif previous then
-				UpdateObject(-featureID, flag, reason)
+				UpdateObject(-featureID, flag)
 			else
-				AddObject(-featureID, flag, reason)
+				AddObject(-featureID, flag)
 			end
 		end
 	end
@@ -1202,6 +1020,9 @@ local shaderOrder = { "tree", "feature", "unit", "unit_detail", "unit_health" }
 local boundTextures = {}
 
 local function ExecuteDrawPass(drawPass)
+	if drawPass == 1 and instancing.pending then
+		instancing.Update(modelsVertexVBO, modelsIndexVBO, objectIDtoDefID, FlushBin, debugmode)
+	end
 	local batches, units, shaderswaps = 0, 0, 0
 	local bins = unitDrawBins[drawPass]
 	local clip = HasBit(drawPass, 4) or HasBit(drawPass, 8)
@@ -1231,6 +1052,17 @@ local function ExecuteDrawPass(drawPass)
 								gl.Uniform(uniforms.brightnessFactor.location, uniformBins[uniformBinID].brightnessFactor)
 							end
 						end
+						if batch.textures.atlasNormal then
+							local uniforms = shader.uniforms
+							if uniforms.atlasNormal then
+								local rgb = batch.textures.atlasNormal
+								gl.Uniform(uniforms.atlasNormal.location, rgb[1], rgb[2], rgb[3])
+							end
+							if uniforms.atlasMaterial then
+								local rgb = batch.textures.atlasMaterial
+								gl.Uniform(uniforms.atlasMaterial.location, rgb[1], rgb[2], rgb[3])
+							end
+						end
 						for i = 1, #slots do
 							local slot = slots[i]
 							local texture = batch.textures[slot]
@@ -1239,7 +1071,11 @@ local function ExecuteDrawPass(drawPass)
 								boundTextures[slot] = texture
 							end
 						end
-						batch.VAO:Submit()
+						if batch.meshIndices then
+							batch.VAO:DrawElements(GL.TRIANGLES, batch.meshCount, 4, batch.numobjects)
+						else
+							batch.VAO:Submit()
+						end
 						batches = batches + 1
 						units = units + batch.numobjects
 					end
@@ -1256,6 +1092,17 @@ local function ExecuteDrawPass(drawPass)
 	return batches, units, shaderswaps
 end
 
+local updateframe = 0
+
+local destroyedUnitIDs = {} -- maps unitID to drawflag
+local destroyedUnitDrawFlags = {}
+local numdestroyedUnits = 0
+
+local destroyedFeatureIDs = {}
+local destroyedFeatureDrawFlags = {}
+local numdestroyedFeatures = 0
+
+local collectVisible = false
 local function initGL4()
 	if initiated then return end
 
@@ -1298,8 +1145,7 @@ local function initGL4()
 	modelsIndexVBO:ModelsVBO()
 
 	Spring.Echo("[CUS GL4] Collecting units")
-	Spring.ClearUnitsPreviousDrawFlag()
-	Spring.ClearFeaturesPreviousDrawFlag()
+	collectVisible = true
 	Spring.Echo("[CUS GL4] Ready")
 	initiated = true
 end
@@ -1488,13 +1334,14 @@ end
 function gadget:Shutdown()
 	if debugmode then tableEcho(unitDrawBins, 'unitDrawBins') end
 
-	for unitID, _ in pairs(overriddenUnits) do
-		RemoveObject(unitID, "shutdown")
-	end
-
-	for featureID, _ in pairs(overriddenFeatures) do
-		RemoveObject(-1 * featureID, "shutdown")
-	end
+	-- All VAOs are discarded together. Skip per-object swaps and uploads.
+	for id in pairs(overriddenUnits) do Spring.SetUnitEngineDrawMask(id, 255) end
+	for id in pairs(overriddenFeatures) do Spring.SetFeatureEngineDrawMask(id, 255) end
+	overriddenUnits, overriddenFeatures, objectIDtoDefID = {}, {}, {}
+	pendingBins, uploadIDs = {}, {}
+	destroyedUnitIDs, destroyedUnitDrawFlags, numdestroyedUnits = {}, {}, 0
+	destroyedFeatureIDs, destroyedFeatureDrawFlags, numdestroyedFeatures = {}, {}, 0
+	instancing.Reset()
 	-- Release even programs that never received any units.
 	for _, programs in pairs(shaders) do
 		for _, shader in pairs(programs) do shader:Finalize() end
@@ -1510,20 +1357,11 @@ function gadget:Shutdown()
 	--gadgetHandler:RemoveChatAction("cusgl4updaterate")
 end
 
-local updateframe = 0
-
-local destroyedUnitIDs = {} -- maps unitID to drawflag
-local destroyedUnitDrawFlags = {}
-local numdestroyedUnits = 0
-
-local destroyedFeatureIDs = {}
-local destroyedFeatureDrawFlags = {}
-local numdestroyedFeatures = 0
-
 local function UpdateUnit(unitID, flag)
+	if not unitDrawBins then return end
 	numdestroyedUnits = numdestroyedUnits + 1
 	destroyedUnitIDs[numdestroyedUnits] = unitID
-	destroyedUnitDrawFlags[numdestroyedUnits] = flag
+	destroyedUnitDrawFlags[numdestroyedUnits] = flag or 0
 end
 
 function gadget:UnitDestroyed(unitID)
@@ -1540,9 +1378,9 @@ end
 
 function gadget:UnitGiven(unitID)
 	local flag = Spring.GetUnitDrawFlag(unitID)
-	if flag > 0 and flag < 32 then
+	if flag and flag > 0 and flag < 32 then
 		UpdateUnit(unitID, 0)
-		UpdateUnit(unitID, Spring.GetUnitDrawFlag(unitID))
+		UpdateUnit(unitID, flag)
 	end
 end
 
@@ -1555,6 +1393,7 @@ function gadget:UnitDeCloaked(unitID)
 end
 
 function gadget:FeatureDestroyed(featureID)
+	if not unitDrawBins then return end
 	numdestroyedFeatures = numdestroyedFeatures + 1
 	destroyedFeatureIDs[numdestroyedFeatures] = featureID
 	destroyedFeatureDrawFlags[numdestroyedFeatures] = 0
@@ -1565,11 +1404,20 @@ function gadget:DrawWorldPreUnit()
 
 	updateframe = (updateframe + 1) % updaterate
 	if updateframe == 0 then
-		local units, drawFlagsUnits = Spring.GetRenderUnitsDrawFlagChanged(true)
-		local features, drawFlagsFeatures = Spring.GetRenderFeaturesDrawFlagChanged(true)
+		local units, drawFlagsUnits, features, drawFlagsFeatures
+		if collectVisible then
+			-- A reload can happen before Recoil calculates the next frame.
+			-- Seed the current view once, including unchanged visible units.
+			units, drawFlagsUnits = Spring.GetRenderUnits(31, true)
+			features, drawFlagsFeatures = Spring.GetRenderFeatures(31, true)
+			collectVisible = false
+		else
+			units, drawFlagsUnits = Spring.GetRenderUnitsDrawFlagChanged(true)
+			features, drawFlagsFeatures = Spring.GetRenderFeaturesDrawFlagChanged(true)
+		end
 		if debugmode and (#destroyedUnitIDs > 0 or #units > 0) then Spring.Echo("Processing", #units, #destroyedUnitIDs) end
 		if numdestroyedUnits > 0 then
-			ProcessUnits(destroyedUnitIDs, destroyedUnitDrawFlags, "destroyed")
+			ProcessUnits(destroyedUnitIDs, destroyedUnitDrawFlags)
 			for i = numdestroyedUnits, 1, -1 do
 				destroyedUnitIDs[i] = nil
 				destroyedUnitDrawFlags[i] = nil
@@ -1578,7 +1426,7 @@ function gadget:DrawWorldPreUnit()
 		end
 
 		if numdestroyedFeatures > 0 then
-			ProcessFeatures(destroyedFeatureIDs, destroyedFeatureDrawFlags, "destroyed")
+			ProcessFeatures(destroyedFeatureIDs, destroyedFeatureDrawFlags)
 			for i = numdestroyedFeatures, 1, -1 do
 				destroyedFeatureIDs[i] = nil
 				destroyedFeatureDrawFlags[i] = nil
@@ -1586,8 +1434,13 @@ function gadget:DrawWorldPreUnit()
 			numdestroyedFeatures = 0
 		end
 
-		if #units > 0 then ProcessUnits(units, drawFlagsUnits, "changed") end
-		if #features > 0 then ProcessFeatures(features, drawFlagsFeatures, "changed") end
+		if #units > 0 then ProcessUnits(units, drawFlagsUnits) end
+		if #features > 0 then ProcessFeatures(features, drawFlagsFeatures) end
+		for i = 1, #pendingBins do
+			FlushBin(pendingBins[i])
+			pendingBins[i].queued = nil
+			pendingBins[i] = nil
+		end
 	end
 end
 
