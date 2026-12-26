@@ -61,7 +61,7 @@ return {
     pathFinderUpdateRateScale = 1,
     pfRepathDelayInFrames = 90,
     qtMaxNodesSearched = 4096,
-    qtRefreshPathMinDist = 4000,
+    qtRefreshPathMinDist = 1024,
   },
 
   transportability = {
