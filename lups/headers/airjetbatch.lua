@@ -3,10 +3,15 @@
 local vertex = [[
 layout(location = 0) in vec4 corner;
 layout(location = 1) in vec4 jitter;
-layout(location = 2) in vec3 direction;
 layout(location = 3) in vec4 tintSpeed;
+#ifdef EDGE
+layout(location = 2) in vec4 axisWidth;
+layout(location = 4) in vec4 originLength;
+#else
+layout(location = 2) in vec3 direction;
 layout(location = 4) in vec4 pieces;
 layout(location = 5) in uvec4 instanceData;
+#endif
 
 uniform float timer;
 varying float distortion;
@@ -17,6 +22,7 @@ varying vec3 color;
 varying vec4 texCoords;
 #endif
 
+#ifndef EDGE
 Transform emitterTransform() {
     uint base = instanceData.x;
     uint piece = uint(pieces.x);
@@ -34,13 +40,20 @@ Transform emitterTransform() {
     }
     return ApplyTransform(GetModelWorldTransform(base), GetStaticPieceModelTransform(instanceData.w, piece));
 }
+#endif
 
 void main() {
+#ifdef EDGE
+    vec4 center = gl_ModelViewMatrix * vec4(originLength.xyz, 1.0);
+    vec3 axis = normalize(mat3(gl_ModelViewMatrix) * axisWidth.xyz);
+    vec2 offset = corner.xy * vec2(originLength.w, axisWidth.w);
+#else
     Transform nozzle = emitterTransform();
     vec4 center = gl_ModelViewMatrix * vec4(nozzle.trSc.xyz, 1.0);
     vec3 axis = normalize(mat3(gl_ModelViewMatrix) * RotateByQuaternion(nozzle.quat, direction));
-    vec3 side = normalize(cross(normalize(-center.xyz), axis));
     vec2 offset = corner.xy;
+#endif
+    vec3 side = normalize(cross(-center.xyz, axis));
 #ifdef THUND
     gl_TexCoord[1] = corner.zwzw;
     color = tintSpeed.rgb;
@@ -74,6 +87,37 @@ local attributes = {
   {id = 4, name = "pieces", size = 4},
 }
 local instanceLayout = {{id = 5, name = "instanceData", size = 4, type = GL.UNSIGNED_INT}}
+
+-- A visible exhaust can extend beyond Recoil's model frustum. The engine
+-- skips updating the transform SSBO there. Batch these additive quads using
+-- the same two matrices as gl.UnitMultMatrix and gl.UnitPieceMultMatrix.
+local edgeLayout = {
+  {id = 1, name = "jitter", size = 4},
+  {id = 2, name = "axisWidth", size = 4},
+  {id = 3, name = "tintSpeed", size = 4},
+  {id = 4, name = "originLength", size = 4},
+}
+local getWorld, getPiece = Spring.GetUnitTransformMatrix, Spring.GetUnitPieceMatrix
+local function appendEdge(data, n, id, group)
+  local a,b,c,_, d,e,f,_, g,h,i,_, tx,ty,tz = getWorld(id)
+  if not a then return end
+  for k = 1, #group do
+    local jet = group[k]
+    local r,s,t,_, u,v,w,_, l,m,o,_, x,y,z = getPiece(id, jet.piecenum)
+    if not r then return end
+    local dir, color = jet.emitVector, jet.color
+    local dx, dy, dz = dir[1], dir[2], -dir[3]
+    local vx = r*dx + u*dy + l*dz
+    local vy = s*dx + v*dy + m*dz
+    local vz = t*dx + w*dy + o*dz
+    data[n+1], data[n+2], data[n+3], data[n+4] = jet.jitterWidthScale, jet.jitterLengthScale, jet.width/jet.length, jet.distortion
+    data[n+5], data[n+6], data[n+7], data[n+8] = a*vx+d*vy+g*vz, b*vx+e*vy+h*vz, c*vx+f*vy+i*vz, jet.width
+    data[n+9], data[n+10], data[n+11], data[n+12] = color[1], color[2], color[3], jet.animSpeed
+    data[n+13], data[n+14], data[n+15], data[n+16] = a*x+d*y+g*z+tx, b*x+e*y+h*z+ty, c*x+f*y+i*z+tz, jet.length
+    n = n + 16
+  end
+  return n
+end
 
 local function createMesh(mesh, unitID, group)
   local vertices, indices, definitions = {}, {}, {}
@@ -214,7 +258,41 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     warpScale = gl.GetUniformLocation(warp, "refractionScale")
   end
 
+  -- Preserve the individual path for custom textures, partial groups and
+  -- ThundAirJet's screen-dependent blending. Small sets need no extra VBO.
+  local edge, edgeColor, edgeTime, edgeWarp, edgeWarpTime, edgeScale
+  if not setupThund and getWorld and getPiece then
+    edgeColor, edgeTime = compile("#define EDGE\n", colorFragment)
+    edgeWarp, edgeWarpTime = compile("#define EDGE\n#define DISTORTION\n", distortionFragment)
+    if edgeColor and edgeWarp then
+      local Batch = VFS.Include("lups/headers/instancebatch.lua")
+      edge = Batch.new({-1,-1,1,0, 0,-1,1,1, 0,1,0,1, -1,1,0,0}, {0,1,2, 0,2,3}, edgeLayout, {attributes[1]})
+      edgeScale = gl.GetUniformLocation(edgeWarp, "refractionScale")
+    end
+  end
   local meshes, individual, active = {}, {}, {}
+  local instanceCount, individualCount = 0, 0
+  local edgeFrame, rest = nil, {}
+  local function collectEdges(frame)
+    if edgeFrame == frame then return rest end
+    for id in pairs(rest) do rest[id] = nil end
+    local size = 0
+    for id, group in pairs(individual) do
+      local state = group.batchState
+      local nextSize
+      if state and state.visible and not state.ready then
+        nextSize = appendEdge(edge.data, size, id, group)
+      end
+      if nextSize then size = nextSize else rest[id] = group end
+    end
+    edge.count = size / 16
+    if size > 0 then
+      edge:Reserve(edge.count)
+      edge.instances:Upload(edge.data, -1, 0, 1, size)
+    end
+    edgeFrame = frame
+    return rest
+  end
   class.batchChanges = {}
   local defaults = class.Default
   -- The group may be gone by the next draw, or its ID already reused.
@@ -222,13 +300,19 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
   function class.InvalidateGroup(unitID, group)
     local state = group.batchState
     if state and state.slot then detach(state) end
-    if individual[unitID] then individual[unitID] = nil end
+    if individual[unitID] then
+      individual[unitID] = nil
+      individualCount = individualCount - 1
+    end
     class.batchChanges[unitID] = true
   end
 
   local function release()
     if not color then return end
     for _, mesh in pairs(meshes) do releaseMesh(mesh) end
+    if edge then edge:Delete() end
+    if edgeColor then gl.DeleteShader(edgeColor) end
+    if edgeWarp then gl.DeleteShader(edgeWarp) end
     gl.DeleteShader(color)
     if warp then gl.DeleteShader(warp) end
     color, warp = nil, nil
@@ -262,7 +346,6 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     return true
   end
 
-  local instanceCount = 0
   -- Recoil refreshes transforms after LuaUI Update, only for non-icon draws.
   local getDrawFlag = Spring.GetUnitDrawFlag
   local function transformReady(unitID)
@@ -272,8 +355,14 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
 
   local function checkTransform(unitID, group)
     local state = group and group.batchState
-    if state and state.visible and state.ready ~= transformReady(unitID) then
-      class.batchChanges[unitID] = true
+    if state and state.visible then
+      local ready = transformReady(unitID)
+      if state.ready ~= ready then
+        -- Pass the checked state through the change queue. A plain true
+        -- still requests a fresh flag for a newly visible/replaced group.
+        state.ready = ready
+        class.batchChanges[unitID] = state
+      end
     end
   end
 
@@ -284,14 +373,16 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     if group.visible and state and state.visible then
       -- A newly visible jet may already have a valid transform without a
       -- draw flag change this frame.
-      state.ready = transformReady(unitID)
+      if class.batchChanges[unitID] ~= state then state.ready = transformReady(unitID) end
       batched = state.ready and (slot or assignMesh(unitID, group, state))
     end
     if slot and not batched then detach(state) end
     if group.visible and not batched then
+      if not individual[unitID] then individualCount = individualCount + 1 end
       individual[unitID] = group
     elseif individual[unitID] then
       individual[unitID] = nil
+      individualCount = individualCount - 1
     end
   end
 
@@ -307,6 +398,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     if count > 64 then class.batchChanges = {} end
 
     instanceCount = 0
+    edgeFrame = nil
     for i = #active, 1, -1 do active[i] = nil end
     for key, mesh in pairs(meshes) do
       if mesh.first or mesh.moved[1] then upload(mesh) end
@@ -323,7 +415,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
   local lastFrame
   local function draw(groups, extension, layer)
     if layer ~= defaults.layer then return groups end
-    local empty = instanceCount == 0 and not next(individual)
+    local empty = instanceCount == 0 and individualCount == 0
     if empty and not next(class.batchChanges) then return individual end
     local lo, hi = Spring.GetDrawFrame()
     local frame = hi * 65536 + lo
@@ -331,14 +423,23 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
       -- The engine diff covers one draw only. Newly visible jets already
       -- check their transforms in updateGroup.
       if not empty then
-        if instanceCount >= 256 and lastFrame and frame == lastFrame + 1 then
-          local changed = Spring.GetRenderUnitsDrawFlagChanged()
+        if instanceCount + individualCount >= 256 and lastFrame and frame == lastFrame + 1 then
+          local changed = LupsChangedUnits(frame)
           for i = 1, #changed do
             local id = changed[i]
             checkTransform(id, groups[id])
           end
         else
-          for id, group in pairs(groups) do checkTransform(id, group) end
+          -- A mostly offscreen fleet may have thousands of invisible
+          -- groups. Only drawn instances and fallbacks need a flag check.
+          for i = 1, #active do
+            local mesh = active[i]
+            for j = 1, mesh.count do
+              local id = mesh.ids[j]
+              checkTransform(id, groups[id])
+            end
+          end
+          for id, group in pairs(individual) do checkTransform(id, group) end
         end
       end
       lastFrame = frame
@@ -352,7 +453,19 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
         return groups
       end
     end
-    if #active > 0 then
+    local fallback = individual
+    if edge and individualCount >= 8 then
+      local ok, result = pcall(collectEdges, frame)
+      if ok then
+        fallback = result
+      else
+        Spring.Echo("LUPS: disabling AirJet edge batch", result)
+        edge:Delete()
+        edge = nil
+      end
+    end
+    local drawEdge = edge and edgeFrame == frame and edge.count > 0
+    if #active > 0 or drawEdge then
       local distortion = extension == "Distortion"
       if beginThund then
         beginThund()
@@ -368,6 +481,12 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
         local mesh = active[i]
         mesh.vao:DrawElements(GL.TRIANGLES, mesh.indexCount, 0, mesh.count)
       end
+      if drawEdge then
+        gl.UseShader(distortion and edgeWarp or edgeColor)
+        gl.Uniform(distortion and edgeWarpTime or edgeTime, Spring.GetGameSeconds())
+        if distortion then gl.Uniform(edgeScale, LupsJetRefraction()) end
+        edge:Draw()
+      end
       if beginThund then
         class.EndDraw()
       else
@@ -377,7 +496,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
         if not distortion then gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA) end
       end
     end
-    return individual
+    return fallback
   end
 
   return draw, release

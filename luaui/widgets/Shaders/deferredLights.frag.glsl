@@ -20,21 +20,25 @@ flat in vec4 light;
 uniform vec4 energyParams;
 #endif
 #ifdef BEAM
-flat in vec3 segment;
+flat in vec4 segment;
 #endif
 
 void main() {
-    float depth = texture(mapDepth, uv).x;
+    // Both Recoil G-buffers use the exact viewport size. Fetch the
+    // matching texel without filtering across unit or terrain edges.
+    ivec2 pixel = ivec2(uv * viewGeometry.xy);
 #ifdef ENERGY_GLOW
     bool depthOnly = energyParams.w > 0.5;
 #else
     const bool depthOnly = false;
 #endif
-    float unitDepth = depthOnly ? depth : texture(modelDepth, uv).x;
+    // Forward depth uses derivatives, including helper pixels at viewport edges.
+    float depth = depthOnly ? texture(mapDepth, uv).x : texelFetch(mapDepth, pixel, 0).x;
+    float unitDepth = depthOnly ? depth : texelFetch(modelDepth, pixel, 0).x;
     bool model = false;
     float specular = 1.0;
     if (unitDepth < depth) {
-        vec4 extra = texture(modelExtra, uv) * 2.0 - 1.0;
+        vec4 extra = texelFetch(modelExtra, pixel, 0) * 2.0 - 1.0;
         if (extra.a > 0.5) {
             depth = unitDepth;
             model = true;
@@ -56,28 +60,33 @@ void main() {
     }
     vec3 delta = light.xyz - pos;
 #ifdef BEAM
-    float t = clamp(-dot(delta, segment) / max(dot(segment, segment), 1e-8), 0.0, 1.0);
-    delta += segment * t;
+    float t = clamp(-dot(delta, segment.xyz) * segment.w, 0.0, 1.0);
+    delta += segment.xyz * t;
 #endif
     float distSq = dot(delta, delta);
     if (distSq >= 0.49 * light.w * light.w || pos.y <= -50.0) discard;
 
     if (!depthOnly)
-        normal = (model ? texture(modelNormals, uv).xyz : texture(mapNormals, uv).xyz) * 2.0 - 1.0;
+        normal = (model ? texelFetch(modelNormals, pixel, 0).xyz : texelFetch(mapNormals, pixel, 0).xyz) * 2.0 - 1.0;
     vec3 dir = delta * inversesqrt(max(distSq, 1e-12));
-    float diffuse = max(0.0, dot(normalize(normal), dir));
-    if (dot(normal, dir) > 0.02) {
+    float facing = dot(normal, dir);
+    if (facing <= 0.0) discard;
+    float diffuse = depthOnly ? facing : facing * inversesqrt(dot(normal, normal));
+    if (facing > 0.02) {
         vec3 viewDir = normalize(cameraViewInv[3].xyz - pos);
-        float gloss = max(0.0, dot(reflect(-dir, normal), viewDir));
+        float gloss = max(0.0, dot(2.0 * facing * normal - dir, viewDir));
+        gloss *= gloss;
+        gloss *= gloss;
+        gloss *= gloss;
 #ifdef ENERGY_GLOW
-        specular *= 0.71 * pow(gloss, 8.0);
+        specular *= 0.71 * gloss;
 #else
-        specular *= 0.5 * pow(gloss, 8.0);
+        specular *= 0.5 * gloss;
 #endif
     } else {
         specular = 0.0;
     }
-    float d = sqrt(distSq) / light.w;
+    float d = sqrt(distSq) * tint.w;
     float attenuation = max(0.0, 0.7 - 0.3 * d - d * d);
     float intensity = (diffuse + specular) * attenuation * attenuation;
 #ifdef ENERGY_GLOW

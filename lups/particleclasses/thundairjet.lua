@@ -246,13 +246,16 @@ function AirJet:GroupVisibility(unit, group, blocked, quality, isActive)
   local state = group.batchState
   if not state then return end
   if quality < state.priority then state.visible = nil return end
-  local visible = not blocked and (not state.onActive or isActive(unit))
-      and Spring.IsUnitVisible(unit, (Spring.GetUnitRadius(unit) or 0) + 40, true) or false
+  local inView
+  if not blocked and (not state.onActive or isActive(unit)) then
+    inView = Spring.IsUnitVisible(unit, (Spring.GetUnitRadius(unit) or 0) + 40, true)
+  end
+  local visible = inView or false
   if visible ~= state.visible then
     for i=1,#group do group[i].visible = visible end
     state.visible, self.batchChanges[unit] = visible, true
   end
-  return visible
+  return visible, inView ~= nil
 end
 
 function AirJet.ViewResize()
@@ -276,8 +279,13 @@ end
 -----------------------------------------------------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------
 
+-- Inherit immutable scalar defaults. Keep all vectors and user-supplied
+-- options private to each emitter, including partial vector overrides.
+setmetatable(AirJet, {__index = AirJet.Default})
+local vectors = {color = AirJet.Default.color, emitVector = AirJet.Default.emitVector, pos = AirJet.Default.pos}
+
 function AirJet.Create(Options)
-  local newObject = MergeTable(Options, AirJet.Default)
+  local newObject = MergeTable(Options, vectors)
   setmetatable(newObject,AirJet)  -- make handle lookup
   newObject.definition = Options
   geometry[Options] = (geometry[Options] or 0) + 1

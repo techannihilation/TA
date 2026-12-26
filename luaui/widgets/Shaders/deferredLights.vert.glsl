@@ -8,7 +8,7 @@ layout(location = 1) in vec4 colorGlow;
 #endif
 #ifdef BEAM
 layout(location = 2) in vec3 beamVector;
-flat out vec3 segment;
+flat out vec4 segment;
 #endif
 
 out vec2 uv;
@@ -45,13 +45,16 @@ void main() {
     light = positionRadius;
     tint = vec4(colorGlow.rgb, 1.0);
 #endif
+    // All pixels in a light share these reciprocals.
+    tint.w = 1.0 / max(light.w, 1e-8);
     vec3 center = light.xyz;
     float extent = 1.5 * light.w;
 #ifdef BEAM
     // Keep the original bounds and the raised endpoint used by TechA lasers.
     center += 0.5 * beamVector;
     extent = 2.0 * light.w + length(beamVector);
-    segment = beamVector + vec3(0.0, 24.0, 0.0);
+    segment.xyz = beamVector + vec3(0.0, 24.0, 0.0);
+    segment.w = 1.0 / max(dot(segment.xyz, segment.xyz), 1e-8);
 #endif
     vec4 clip = cameraViewProj * vec4(center, 1.0);
     vec2 ndc = clip.xy / max(clip.w, 1e-5);
@@ -64,7 +67,7 @@ void main() {
     // its two endpoint spheres, avoiding a large square around long beams.
     float r = light.w * 0.7;
     vec4 a = cameraViewProj * vec4(light.xyz, 1.0);
-    vec4 b = cameraViewProj * vec4(light.xyz + segment, 1.0);
+    vec4 b = cameraViewProj * vec4(light.xyz + segment.xyz, 1.0);
     if (min(a.w, b.w) > r) {
         vec2 focal = abs(vec2(cameraProj[0][0], cameraProj[1][1]));
         vec2 p = a.xy / a.w;

@@ -1072,7 +1072,7 @@ local function ExecuteDrawPass(drawPass)
 							end
 						end
 						if batch.meshIndices then
-							batch.VAO:DrawElements(GL.TRIANGLES, batch.meshCount, 4, batch.numobjects)
+							batch.VAO:DrawElements(GL.TRIANGLES, batch.meshCount, batch.meshOffset, batch.numobjects, batch.meshBase)
 						else
 							batch.VAO:Submit()
 						end
@@ -1413,6 +1413,11 @@ function gadget:DrawWorldPreUnit()
 			collectVisible = false
 		else
 			units, drawFlagsUnits = Spring.GetRenderUnitsDrawFlagChanged(true)
+			-- Large LUPS batches use these same unsynced IDs. A camera jump
+			-- is cheaper to query locally than to copy across Lua states.
+			if #units <= 128 and Script.LuaUI("Lups_RenderChanges") then
+				Script.LuaUI.Lups_RenderChanges(units)
+			end
 			features, drawFlagsFeatures = Spring.GetRenderFeaturesDrawFlagChanged(true)
 		end
 		if debugmode and (#destroyedUnitIDs > 0 or #units > 0) then Spring.Echo("Processing", #units, #destroyedUnitIDs) end

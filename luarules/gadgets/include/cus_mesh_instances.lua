@@ -80,8 +80,63 @@ local function makeBatch(ids, textures, flush, mesh, count)
 	return batch
 end
 
+-- Estimate post-transform cache work once per promoted mesh. Avoid
+-- reordering strips and already-local triangle lists that do not benefit.
+local function cacheMisses(indices, count)
+	local stamps, misses = {}, 0
+	for i = 1, count do
+		local id = indices[i]
+		if not stamps[id] or misses - stamps[id] >= 32 then
+			misses = misses + 1
+			stamps[id] = misses
+		end
+	end
+	return misses
+end
+
+-- Some S3O exporters write the first triangle of every quad, then all
+-- second triangles. Restore adjacent pairs in the opaque mesh so the GPU
+-- can reuse both vertices of each diagonal. Preserve every triangle and
+-- its winding. Bound the one-time Lua work when promoting a large mesh.
+local function compactIndices(mesh, count)
+	if count > 12288 then return end
+	local src = scratch:Download(-1, 1, math.ceil(count / 4), true)
+	local base, last = src[1], src[1]
+	local pending, partner = {}, {}
+	for i = 1, count, 3 do
+		local a, b, c = src[i], src[i+1], src[i+2]
+		base, last = math.min(base, a, b, c), math.max(last, a, b, c)
+		local j = pending[a]
+		if j and (src[j+1] == c or src[j+2] == b) then
+			partner[j], partner[i], pending[a] = i, false, nil
+		else
+			pending[a] = i
+		end
+	end
+	-- Recoil uses float Lua numbers and reserves 0xffff for primitive restart.
+	if last >= 16777216 or last - base >= 65535 then return end
+	local dst, n = {}, 0
+	for i = 1, count, 3 do
+		local j = partner[i]
+		if j ~= false then
+			dst[n+1], dst[n+2], dst[n+3] = src[i]-base, src[i+1]-base, src[i+2]-base
+			n = n + 3
+			if j then
+				dst[n+1], dst[n+2], dst[n+3] = src[j]-base, src[j+1]-base, src[j+2]-base
+				n = n + 3
+			end
+		end
+	end
+	if cacheMisses(dst, n) >= cacheMisses(src, count) then
+		for i = 1, count do dst[i] = src[i] - base end
+	end
+	mesh:Define(count, GL.UNSIGNED_SHORT)
+	mesh:Upload(dst)
+	return base
+end
+
 local function promote(job, vertices, definitions, flush, debugmode)
-	-- Read just the header once, several frames after submission. A model
+	-- Read the header several frames after submission. A model
 	-- too large for the scratch buffer stays in the ordinary multi-draw.
 	local header = scratch:Download(-1, 0, 1, true)
 	local count = header[1]
@@ -89,8 +144,11 @@ local function promote(job, vertices, definitions, flush, debugmode)
 	local batch = job.materials[job.key]
 	if not batch or batch.numobjects < minimumInstances then return end
 	local mesh = gl.GetVBO(GL.ELEMENT_ARRAY_BUFFER, false)
-	mesh:Define(count + 4, GL.UNSIGNED_INT)
-	if not scratch:CopyTo(mesh, (count + 4) * 4) then return end
+	local base = compactIndices(mesh, count)
+	if not base then
+		mesh:Define(count + 4, GL.UNSIGNED_INT)
+		if not scratch:CopyTo(mesh, (count + 4) * 4) then return end
+	end
 	-- A homogeneous batch only needs a new VAO. Retain the instance
 	-- buffer and both ID maps, even for an entire army of one type.
 	local dedicated, remaining = batch, nil
@@ -115,6 +173,7 @@ local function promote(job, vertices, definitions, flush, debugmode)
 		batch.VAO = makeVAO(vertices, mesh, batch.IBO)
 		batch.meshIndices, batch.meshCount = mesh, count
 	end
+	dedicated.meshOffset, dedicated.meshBase = base and 0 or 4, base or 0
 	job.materials[-job.defID] = dedicated
 	job.materials[job.key] = remaining
 	if debugmode then

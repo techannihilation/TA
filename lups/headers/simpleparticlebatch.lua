@@ -30,9 +30,10 @@ end
 
 local function rebuild(state, groups)
   for _, batch in pairs(state.batches) do batch.count = 0 end
-  state.individual = {}
+  state.individual, state.visibleCount = {}, 0
   for unitID, group in pairs(groups) do
     if group.visible then
+      state.visibleCount = state.visibleCount + 1
       if group.gpuReady then
         for i = 1, #group do
           local fx = group[i]
@@ -67,6 +68,23 @@ local function rebuild(state, groups)
   state.dirty = false
 end
 
+local function refresh(state, unitID, group)
+  if group and group.visible and unitID >= 0 then
+    -- Piece-local effects need the exact script transform, even on hidden pieces.
+    if group.batchState == nil then
+      group.batchState = true
+      for i = 1, #group do
+        if not group[i].batchKey then group.batchState = false break end
+      end
+    end
+    local flag = group.batchState and getDrawFlag(unitID) or 0
+    local ready = flag > 0 and flag < 128
+    if group.gpuReady ~= ready then
+      group.gpuReady, state.dirty = ready, true
+    end
+  end
+end
+
 return function(class, vertex, fragment)
   local header = "#version 430 compatibility\n"
   local shader = gl.CreateShader({
@@ -94,22 +112,23 @@ return function(class, vertex, fragment)
       state = {batches = {}, dirty = true}
       layers[layer] = state
     end
-    for unitID, group in pairs(groups) do
-      if group.visible and unitID >= 0 then
-        -- Piece-local effects need the exact script transform, even on hidden pieces.
-        if group.batchState == nil then
-          group.batchState = true
-          for i = 1, #group do
-            if not group[i].batchKey then group.batchState = false break end
-          end
-        end
-        local flag = group.batchState and getDrawFlag(unitID) or 0
-        local ready = flag > 0 and flag < 128
-        if group.gpuReady ~= ready then
-          group.gpuReady, state.dirty = ready, true
-        end
-      end
+    -- Rebuilding already walks all visible groups. On unchanged draws use
+    -- the same one-frame delta as jets and reactor lights for large batches.
+    local frame
+    if LupsChangedUnits and (state.dirty or state.visibleCount >= 256) then
+      local lo, hi = Spring.GetDrawFrame()
+      frame = hi * 65536 + lo
     end
+    if frame and not state.dirty and state.frame == frame - 1 then
+      local changed = LupsChangedUnits(frame)
+      for i = 1, #changed do
+        local id = changed[i]
+        refresh(state, id, groups[id])
+      end
+    else
+      for id, group in pairs(groups) do refresh(state, id, group) end
+    end
+    state.frame = frame
     if state.dirty then rebuild(state, groups) end
     if next(state.batches) then
       gl.UseShader(shader)
