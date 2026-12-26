@@ -40,7 +40,7 @@ local enableDeferred = true
 local enableNanolaser = true
 
 local projectileLightTypes, weaponConf = {}, {}
-local gibParams, lastCollectionFrame, hadCustomLights
+local gibParams, lastCollectionFrame, customLightsDirty
 local explosionLightsCount, explosionLights = 0, {}
 local customBeamLightsCount, customBeamLights = 0, {}
 
@@ -354,21 +354,53 @@ local function CollectCustomLights(source, frame, target, count)
 	return count
 end
 
+-- Recoil culls synced projectile positions using the camera frustum and
+-- ally-team LOS. These can change between draws even if the game is paused.
+local cache = {}
+local heatLights, heatCount = {}, 0
+local function SameView()
+	local x, y, z = Spring.GetCameraPosition()
+	local rx, ry, rz = Spring.GetCameraRotation()
+	local v, h = Spring.GetCameraFOV()
+	local team = Spring.GetLocalAllyTeamID()
+	local _, fullView = Spring.GetSpectatingState()
+	if cache.x == x and cache.y == y and cache.z == z
+			and cache.rx == rx and cache.ry == ry and cache.rz == rz
+			and cache.v == v and cache.h == h and cache.team == team and cache.fullView == fullView then
+		return true
+	end
+	cache.x, cache.y, cache.z = x, y, z
+	cache.rx, cache.ry, cache.rz = rx, ry, rz
+	cache.v, cache.h, cache.team, cache.fullView = v, h, team, fullView
+	return false
+end
+
+function widget:UnsyncedHeightMapUpdate()
+	-- Re-evaluate beams clipped by the terrain and height-limited projectiles.
+	cache.beams = nil
+end
+
 local function GetProjectileLights(beams, beamCount, points, pointCount)
 	if not enableDeferred then return beams, beamCount, points, pointCount, false end
-	-- Visibility changes between draws even when paused. Only reuse synced
-	-- state for IDs still visible in the same frame. Terrain is unsynced.
 	if profilesDirty then LoadWeaponDefs() end
 	local frame = Spring.GetGameFrame()
 	local sameFrame = lastCollectionFrame == frame
 	lastCollectionFrame = frame
-	-- A stable result allows the renderer to reuse its last uploads. Compare
-	-- record order before overwriting the caller's arrays. Custom lights are
-	-- editable even while paused, so they always invalidate the upload.
-	local customLights = next(explosionLights) ~= nil or next(customBeamLights) ~= nil
-	local unchanged = sameFrame and not hadCustomLights and not customLights
-		and beamCount == 0 and pointCount == 0
-	hadCustomLights = customLights
+	-- Only the first collector owns the full prefix of both output arrays.
+	-- Fades and TTL advance on simulation ticks, including explosion lights.
+	local first = beamCount == 0 and pointCount == 0
+	local unchanged = sameFrame and first and not customLightsDirty
+	if SameView() and unchanged and cache.beams == beams and cache.points == points then
+		-- D-Gun distortion particles are emitted on every draw.
+		for i = 1, heatCount do
+			local light = heatLights[i]
+			AddDGunHeat(light.param.heat, light.px, light.py, light.pz)
+		end
+		return beams, cache.beamCount, points, cache.pointCount, true
+	end
+	customLightsDirty = false
+	heatCount = 0
+	cache.beams, cache.points = first and beams or nil, points
 	local projectiles = spGetVisibleProjectiles()
 	for i = 1, projectiles and #projectiles or 0 do
 		local id = projectiles[i]
@@ -389,6 +421,8 @@ local function GetProjectileLights(beams, beamCount, points, pointCount)
 				unchanged = unchanged and points[pointCount] == light
 				points[pointCount] = light
 				if light.param.heat then
+					heatCount = heatCount + 1
+					heatLights[heatCount] = light
 					AddDGunHeat(light.param.heat, light.px, light.py, light.pz)
 				end
 			end
@@ -402,6 +436,7 @@ local function GetProjectileLights(beams, beamCount, points, pointCount)
 	pointCount, unchanged = CollectFades(frame, points, pointCount, unchanged)
 	beamCount = CollectCustomLights(customBeamLights, frame, beams, beamCount)
 	pointCount = CollectCustomLights(explosionLights, frame, points, pointCount)
+	cache.beamCount, cache.pointCount = beamCount, pointCount
 	return beams, beamCount, points, pointCount, unchanged
 end
 
@@ -409,6 +444,7 @@ end
 -- Custom lights
 
 local function EditLightParams(light, changes)
+	customLightsDirty = true
 	for field, value in pairs(changes) do
 		if type(value) == 'table' and type(light[field]) == 'table' then
 			EditLightParams(light[field], value)
@@ -421,6 +457,7 @@ end
 local function RemoveCustomLight(lights, id, life)
 	local light = lights[id]
 	if not light then return end
+	customLightsDirty = true
 	if life and life > 0 then
 		light.nofade = nil
 		light.life = life
@@ -435,6 +472,7 @@ local function CreateBeamLight(name, x, y, z, dx, dy, dz, radius, rgba)
 	if y + dy < -800 then
 		dx, dy, dz = InterpolateBeam(x, y, z, dx, dy, dz)
 	end
+	customLightsDirty = true
 	customBeamLightsCount = customBeamLightsCount + 1
 	customBeamLights[customBeamLightsCount] = {
 		nofade = true, beam = true, frame = Spring.GetGameFrame(),
@@ -454,6 +492,7 @@ local function RemoveBeamLight(id, life)
 end
 
 local function CreateLight(x, y, z, radius, rgba)
+	customLightsDirty = true
 	explosionLightsCount = explosionLightsCount + 1
 	explosionLights[explosionLightsCount] = {
 		nofade = true, frame = Spring.GetGameFrame(),
@@ -480,6 +519,7 @@ local function GadgetWeaponExplosion(px, py, pz, weaponID)
 	if not conf then return end
 	local lups = WG.Lups
 	if enableDeferred then
+		customLightsDirty = true
 		explosionLightsCount = explosionLightsCount + 1
 		explosionLights[explosionLightsCount] = {
 			life = conf.life, orgMult = conf.orgMult, frame = Spring.GetGameFrame(),
@@ -529,6 +569,7 @@ local function GadgetWeaponBarrelfire(px, py, pz, weaponID)
 	if profilesDirty then LoadWeaponDefs() end
 	local conf = weaponConf[weaponID]
 	if not enableDeferred or not conf then return end
+	customLightsDirty = true
 	explosionLightsCount = explosionLightsCount + 1
 	explosionLights[explosionLightsCount] = {
 		life = (2.5 + conf.life / 4) * globalLifeMult,
