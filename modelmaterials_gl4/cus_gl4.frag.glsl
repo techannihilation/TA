@@ -63,6 +63,9 @@
 /***********************************************************************/
 // Sampler uniforms
 uniform sampler2D texture1;			//0
+#ifdef CUS_CONSTANT_NORMAL
+	uniform vec3 atlasMaterial;
+#endif
 uniform sampler2D texture2;			//1
 uniform sampler2D normalTex;		//2
 
@@ -774,6 +777,7 @@ void main(void){
 	// N - worldFragNormal
 	vec3 N;
 
+	#ifndef CUS_CONSTANT_NORMAL
 	vec4 normalTexVal;
 	if (BITMASK_FIELD(bitOptions, OPTION_NORMALMAPPING) || BITMASK_FIELD(bitOptions, OPTION_HEALTH_TEXRAPTORS)) {
 		normalTexVal = texture(normalTex, myUV);
@@ -813,12 +817,16 @@ void main(void){
 	} else {
 		tbnNormal = vec3(0.0, 0.0, 1.0);
 	}
-
-
-
+	#else
+		const vec3 tbnNormal = vec3(0.0, 0.0, 1.0);
+	#endif
 
 	vec4 texColor1 = texture(texture1, myUV, textureLODBias);
-	vec4 texColor2 = texture(texture2, myUV, textureLODBias);
+	#ifdef CUS_CONSTANT_NORMAL
+		vec4 texColor2 = vec4(atlasMaterial, 1.0);
+	#else
+		vec4 texColor2 = texture(texture2, myUV, textureLODBias);
+	#endif
 
 	#ifdef SHIFT_RGBHSV
 		if (BITMASK_FIELD(bitOptions, OPTION_SHIFT_RGBHSV)){
@@ -837,7 +845,7 @@ void main(void){
 		texColor1.rgb *= randluma;
 	#endif
 
-	#ifdef ENABLE_OPTION_HEALTH_TEXTURING
+	#if defined(ENABLE_OPTION_HEALTH_TEXTURING) && !defined(CUS_CONSTANT_NORMAL)
 		#if (RENDERING_MODE == 0)
 		// disable this in deferred mode
 
@@ -862,14 +870,10 @@ void main(void){
 		texColor1.rgb = YCBCR2RGB * yCbCr;
 	}
 	#endif
-	#ifdef CUS_LIGHTS_ONLY
-		vec4 teamCol = teamColor[paletteAndSelection];
-	#else
-		vec2 palette = unpackHalf2x16(paletteAndSelection);
-		vec4 teamCol = vec4(teamColor[int(palette.x)].rgb, palette.y);
-	#endif
+	vec4 teamCol = teamColor[paletteAndSelection & 0x07FFu];
 	vec3 albedoColor = SRGBtoLINEAR(mix(texColor1.rgb, teamCol.rgb, texColor1.a));
 
+	#ifndef CUS_CONSTANT_NORMAL
 	if (BITMASK_FIELD(bitOptions, OPTION_HEALTH_TEXRAPTORS)) {
 		float texHeight = normalTexVal.a;
 		float healthyness = clamp(healthMix * 2.0 - 0.5, 0.0, 1.0); //healthyness of 0 is near dead, 1 is fully healthy
@@ -881,13 +885,10 @@ void main(void){
 			albedoColor.rgb = mix(vec3(0.4, 0.0, 0.01), vec3(0.12, 0.0, 0.0), bloodRedDeepness);
 		}
 	}
-
-
-	#ifdef CUS_CONSTANT_NORMAL
-		N = normalize(lightingNormal);
-	#else
 		mat3 worldTBN = mat3(worldTangent, worldBitangent, worldNormal);
 		N = normalize(worldTBN * tbnNormal);
+	#else
+		N = normalize(lightingNormal);
 	#endif
 
 	float emissiveness = texColor2.r;
@@ -1275,39 +1276,19 @@ void main(void){
 		}
 	#endif
 
-	// SELECTION EFFECTS!
-	#if 1
-		// unit buffer uniforms 1.z (#6)
-		// 0 means unit is un selected
-		// 1 means unit is selected
-		// +0.5 means ally also selected unit
-		// +2 means its mouseovered
-		// Sho
-		float selectedness = teamCol.a;
-		
-		//selectedness = 0.0;
-		if (selectedness > 0.25){
-			float inselection = (selectedness == 1.0 || selectedness == 3.0) ? 1.0 : 0.0;
-			float mouseovered = (selectedness > 1.5 ) ? 1.0 : 0.0;
-			float allyselected = step(abs(fract(selectedness) - 0.5), 0.25);
-			
-			float mouseOverAnimation = fract(selectionHeight * (1.0/30.0) + (simFrame)  * (2.0/40.0));
-
-			// Base highlight amount, rgb contains the color of the highlight
-			// Alpha contains the strength of the highlight
-			vec4 selectionHighlight = vec4(0);
-			selectionHighlight.rgb = clamp(teamCol.rgb, 0.65, 1.0);
-
-
-			float highLightOpacity = clamp(1.0 - selectionFacing, 0, 1);
-			highLightOpacity = highLightOpacity * highLightOpacity;
-
-			vec4 mouseOverHighlight = selectionHighlight;
-
-			outColor.rgb += mouseovered * mouseOverAnimation * mouseOverHighlight.rgb * 0.5;
-			outColor.rgb += inselection * highLightOpacity * selectionHighlight.rgb;
+	// Only hovered fragments need the animated stripe, and only selected
+	// fragments need the silhouette. Both flags can be set at once.
+	if ((paletteAndSelection & 0x1800u) != 0u) {
+		vec3 highlight = clamp(teamCol.rgb, 0.65, 1.0);
+		if ((paletteAndSelection & 0x1000u) != 0u) {
+			float stripe = fract(selectionHeight * (1.0 / 30.0) + simFrame * (2.0 / 40.0));
+			outColor.rgb += stripe * highlight * 0.5;
 		}
-	#endif 
+		if ((paletteAndSelection & 0x0800u) != 0u) {
+			float edge = clamp(1.0 - selectionFacing, 0.0, 1.0);
+			outColor.rgb += edge * edge * highlight;
+		}
+	}
 
 	// CLOAK EFFECTS
 	#if ENABLE_OPTION_HEALTH_TEXTURING 
