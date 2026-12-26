@@ -4,3 +4,4 @@
 *.kate-swp
 /.idea/
 /tests/
+/.agents/
