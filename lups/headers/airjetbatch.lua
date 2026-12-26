@@ -217,7 +217,9 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     return true
   end
 
+  local instanceCount = 0
   local function rebuild(groups)
+    instanceCount = 0
     for _, mesh in pairs(meshes) do mesh.count = 0 end
     individual, active = {}, {}
     for unitID, group in pairs(groups) do
@@ -230,6 +232,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     end
     for key, mesh in pairs(meshes) do
       if mesh.count > 0 then
+        instanceCount = instanceCount + mesh.count
         if mesh.changed or mesh.count ~= #mesh.ids then
           upload(mesh)
           mesh.changed = false
@@ -243,25 +246,38 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     class.batchDirty = false
   end
 
-  -- Draw flags are refreshed after LuaUI Update. Check them once here so
-  -- jets at the frustum edge never use a stale transform from the SSBO.
-  local lastFrame
+  -- Recoil refreshes transforms after LuaUI Update, only for non-icon draws.
   local getDrawFlag = Spring.GetUnitDrawFlag
+  local function checkTransform(unitID, group)
+    local state = group and group.batchState
+    if state and state.visible then
+      local flag = getDrawFlag(unitID) or 0
+      local ready = flag > 0 and flag < 128
+      if state.ready ~= ready then
+        state.ready, class.batchDirty = ready, true
+      end
+    end
+  end
+
+  local lastFrame
   local function draw(groups, extension, layer)
     if layer ~= defaults.layer then return groups end
-    local frame = Spring.GetDrawFrame()
+    if instanceCount == 0 and not class.batchDirty and not next(individual) then return individual end
+    local lo, hi = Spring.GetDrawFrame()
+    local frame = hi * 65536 + lo
     if frame ~= lastFrame or class.batchDirty then
-      lastFrame = frame
-      for unitID, group in pairs(groups) do
-        local state = group.batchState
-        if state and state.visible then
-          local flag = getDrawFlag(unitID) or 0
-          local ready = flag > 0 and flag < 128
-          if state.ready ~= ready then
-            state.ready, class.batchDirty = ready, true
-          end
+      -- The engine diff covers one draw only and scans all units. Use it
+      -- for large, unchanged batches on consecutive frames.
+      if instanceCount >= 256 and not class.batchDirty and lastFrame and frame == lastFrame + 1 then
+        local changed = Spring.GetRenderUnitsDrawFlagChanged()
+        for i = 1, #changed do
+          local id = changed[i]
+          checkTransform(id, groups[id])
         end
+      else
+        for id, group in pairs(groups) do checkTransform(id, group) end
       end
+      lastFrame = frame
       if class.batchDirty then
         local ok, err = pcall(rebuild, groups)
         if not ok then
