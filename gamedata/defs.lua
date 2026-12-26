@@ -62,23 +62,10 @@ end)
 --------------------------------------------------------------------------------
 local modDefs = "gamedata/modDefs.lua"
 
-if (VFS.FileExists(modDefs)) then
-  Spring.Echo("FOUND modDefs")
+if VFS.FileExists(modDefs) then
   VFS.Include(modDefs)
 end
 
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
--- ACME HORSE COVFEFE
-local ACME = "gamedata/acme_mutate-a-mod.lua"
-if (VFS.FileExists(ACME)) then
-  Spring.Echo("FOUND ACME")
-  VFS.Include(ACME)
-else
-  --Spring.Echo("Something has gone horribly wrong")
-end
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
 --
 --  NOTE: the keys have to be lower case
 --
