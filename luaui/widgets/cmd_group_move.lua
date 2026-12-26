@@ -14,64 +14,63 @@ end
 --------------------------------------------------------------------------------
 
 local GetSelectedUnits = Spring.GetSelectedUnits
-local GiveOrderToUnit  = Spring.GiveOrderToUnit
-local GetUnitPosition  = Spring.GetUnitPosition
-local myOrder = false
+local GetUnitPosition = Spring.GetUnitPosition
+local GiveOrderArrayToUnitArray = Spring.GiveOrderArrayToUnitArray
 local CMD_MOVE = CMD.MOVE
-
-local function getDistance(x1,z1,x2,z2)
-	local dx,dz = x1-x2,z1-z2
-	return math.sqrt((dx*dx)+(dz*dz))
-end
+local sqrt = math.sqrt
+-- A homogeneous MOVE pair needs 14 bytes. Keep packets below Recoil's 8192-byte limit.
+local batchSize = 512
 
 function widget:CommandNotify(id, params, options)
-	if options.alt then
+	if id ~= CMD_MOVE or options.alt or not params[3] or not options.coded then
 		return false
 	end
 
-	if (id == CMD_MOVE) and params[3] and (not myOrder) and options.coded then
-		local selUnits = GetSelectedUnits()
-		if #selUnits > 1 then
-			myOrder = true
-			local tx = 0
-			local tz = 0
-			local mx = params[1]
-			local mz = params[3]
-			local minx = math.huge
-			local minz = math.huge
-			local maxx = 0
-			local maxz = 0
-			local unitPos = {}
-			local maxOffset = 4 + (math.min(#selUnits*6,300))
-			for _,unitID in ipairs(selUnits) do
-				local x,_,z = GetUnitPosition(unitID)
-				tx = tx + x
-				tz = tz + z
-				if x < minx then minx = x end
-				if x > maxx then maxx = x end
-				if z < minz then minz = z end
-				if z > maxz then maxz = z end
-				unitPos[unitID] = {x=x,z=z}
-			end
-			tx = (tx / #selUnits)
-			tz = (tz / #selUnits)
-			local gather = 1
-			if (mx < maxx) and (mx > minx) and (mz < maxz) and (mz > minz) then
-				gather = 0.666
-			end
-			for _,unitID in ipairs(selUnits) do
-				local targetX = mx+((unitPos[unitID].x-tx) * gather)
-				local targetZ = mz+((unitPos[unitID].z-tz) * gather)
-				if (getDistance(mx,mz,targetX,targetZ) > maxOffset) then
-					local angle = math.atan2((tx-unitPos[unitID].x),(tz-unitPos[unitID].z))
-					targetX = mx - (math.sin(angle) * maxOffset)
-					targetZ = mz - (math.cos(angle) * maxOffset)
-				end	
-				GiveOrderToUnit(unitID,CMD_MOVE,{targetX,params[2],targetZ},options.coded)
-			end
-			myOrder = false
-			return true
-		end
+	local units = GetSelectedUnits()
+	local n = #units
+	if n <= 1 then return false end
+
+	local mx, my, mz = params[1], params[2], params[3]
+	local tx, tz = 0, 0
+	local minx, minz = math.huge, math.huge
+	local maxx, maxz = 0, 0
+	local xs, zs = {}, {}
+	for i = 1, n do
+		local x, _, z = GetUnitPosition(units[i])
+		xs[i], zs[i] = x, z
+		tx, tz = tx + x, tz + z
+		if x < minx then minx = x end
+		if x > maxx then maxx = x end
+		if z < minz then minz = z end
+		if z > maxz then maxz = z end
 	end
-	return false
+	tx, tz = tx / n, tz / n
+
+	local gather = (mx < maxx and mx > minx and mz < maxz and mz > minz) and 0.666 or 1
+	local maxOffset = 4 + math.min(n * 6, 300)
+	local maxOffsetSq = maxOffset * maxOffset
+	local ids, orders = {}, {}
+	for first = 1, n, batchSize do
+		local count = math.min(batchSize, n - first + 1)
+		for j = 1, count do
+			local i = first + j - 1
+			local dx, dz = (xs[i] - tx) * gather, (zs[i] - tz) * gather
+			local distSq = dx * dx + dz * dz
+			if distSq > maxOffsetSq then
+				local scale = maxOffset / sqrt(distSq)
+				dx, dz = dx * scale, dz * scale
+			end
+			ids[j] = units[i]
+			-- Recoil copies the packet immediately. Reuse its Lua tables for the next chunk.
+			if orders[j] then
+				local target = orders[j][2]
+				target[1], target[3] = mx + dx, mz + dz
+			else
+				orders[j] = {CMD_MOVE, {mx + dx, my, mz + dz}, options.coded}
+			end
+		end
+		for j = count + 1, #ids do ids[j], orders[j] = nil, nil end
+		GiveOrderArrayToUnitArray(ids, orders, true)
+	end
+	return true
 end

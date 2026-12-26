@@ -218,23 +218,31 @@ local function updateSelection(d)
     local frame = Spring.GetGameFrame()
     local sample = not d.frame or frame < d.frame or frame - d.frame >= 15
     if not sample and (#selected > 64 or frame == d.healthFrame) then return end
-    local hp, maximum, xp, count, range = 0, 0, 0, 0, 0
-    local metalCost, energyCost, makeM, useM, makeE, useE = 0, 0, 0, 0, 0, 0
-    local team
+    -- In TechA a finished unit keeps its metal/energy costs and engagement
+    -- range. Read the actual runtime values once per large selection. Keep
+    -- sampling unfinished units (NoCost) and spectators with changing LOS.
+    local readDetails = sample and (not d.stable or frame < d.frame)
+    local stable = readDetails and #selected > 64 and not Spring.GetSpectatingState()
+    local hp, maximum, xp, count = 0, 0, 0, 0
+    local makeM, useM, makeE, useE = 0, 0, 0, 0
+    local team, metalCost, energyCost, range = nil, 0, 0, 0
     for i = 1, #selected do
         local id = selected[i]
-        local h, maxHP = getHealth(id)
+        local h, maxHP, _, _, built = getHealth(id)
         hp, maximum = hp + (h or 0), maximum + (maxHP or 0)
         if sample then
-            if team ~= -1 then
-                local owner = getTeam(id)
-                if owner then team = (team and team ~= owner) and -1 or owner end
+            if readDetails then
+                if team ~= -1 then
+                    local owner = getTeam(id)
+                    if owner then team = (team and team ~= owner) and -1 or owner end
+                end
+                range = max(range, getRange(id) or 0)
+                local _, m, e = getCosts(id)
+                if m then metalCost, energyCost = metalCost + m, energyCost + e end
+                if not built or built < 1 then stable = false end
             end
             local experience = getXP(id)
             if experience then xp, count = xp + experience, count + 1 end
-            range = max(range, getRange(id) or 0)
-            local _, m, e = getCosts(id)
-            if m then metalCost, energyCost = metalCost + m, energyCost + e end
             local mm, mu, em, eu = getUnitResources(id)
             if mm then
                 makeM, useM = makeM + mm, useM + mu
@@ -246,10 +254,15 @@ local function updateSelection(d)
     setHealth(d, hp, maximum)
     if not sample then return end
     d.frame = frame
-    setOwner(d, team)
-    d.detail = stats(count > 0 and xp / count, metalCost + energyCost / 60, range)
-    d.m = number(metalCost) .. "   " .. output(makeM, useM)
-    d.e = number(energyCost) .. "   " .. output(makeE, useE)
+    if readDetails then
+        d.stable, d.team, d.range = stable, team, range
+        d.cost = metalCost + energyCost / 60
+        d.metal, d.energy = number(metalCost), number(energyCost)
+    end
+    setOwner(d, d.team)
+    d.detail = stats(count > 0 and xp / count, d.cost, d.range)
+    d.m = d.metal .. "   " .. output(makeM, useM)
+    d.e = d.energy .. "   " .. output(makeE, useE)
 end
 
 local function unitPanel(id, defID)
@@ -327,6 +340,13 @@ end
 function widget:SelectionChanged(units)
     selected, summary, elapsed = units, nil, 1
 end
+
+-- A transfer or a change of viewing team can keep the same selection.
+function widget:UnitGiven()
+    if summary then summary.stable = false end
+end
+widget.UnitTaken = widget.UnitGiven
+widget.PlayerChanged = widget.UnitGiven
 
 function widget:ViewResize(vsx, vsy)
     scale = ui.Scale(vsx, vsy) * 0.75

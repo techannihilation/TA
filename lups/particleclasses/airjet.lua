@@ -358,7 +358,6 @@ function AirJet.Create(options)
 end
 
 function AirJet:Destroy()
-  AirJet.batchDirty = true
   local shared = geometry[self.definition]
   shared.users = shared.users - 1
   if shared.users == 0 then

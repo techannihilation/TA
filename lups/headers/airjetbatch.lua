@@ -129,19 +129,54 @@ local function releaseMesh(mesh)
   if mesh.indices then mesh.indices:Delete() end
 end
 
+-- Slot offsets in InstanceDataFromUnitIDs are zero-based. Copy only surviving
+-- swaps and the appended tail, with one full upload for dense changes.
+local tail = {}
 local function upload(mesh)
-  if mesh.count > mesh.capacity then
+  local n, ids, moved, first = mesh.count, mesh.ids, mesh.moved, mesh.first
+  mesh.first = nil
+  if n > mesh.capacity then
     releaseInstances(mesh)
-    mesh.capacity = math.max(16, mesh.count, mesh.capacity * 2)
+    mesh.capacity = math.max(16, n, mesh.capacity * 2)
     mesh.instances = assert(gl.GetVBO(GL.ARRAY_BUFFER, true))
     mesh.instances:Define(mesh.capacity, instanceLayout)
     mesh.vao = assert(gl.GetVAO())
     mesh.vao:AttachVertexBuffer(mesh.vertices)
     mesh.vao:AttachIndexBuffer(mesh.indices)
     mesh.vao:AttachInstanceBuffer(mesh.instances)
+    first = 1
+  elseif #moved >= 32 and #moved * 32 >= n then
+    first = 1
   end
-  for i = #mesh.ids, mesh.count + 1, -1 do mesh.ids[i] = nil end
-  mesh.instances:InstanceDataFromUnitIDs(mesh.ids, 5)
+  for i = #moved, 1, -1 do
+    local slot = moved[i]
+    moved[i] = nil
+    if slot <= n and (not first or slot < first) then
+      mesh.instances:InstanceDataFromUnitIDs(ids[slot], 5, slot - 1)
+    end
+  end
+  if not first or first > n then return end
+  if first == 1 then
+    mesh.instances:InstanceDataFromUnitIDs(ids, 5)
+  elseif first == n then
+    mesh.instances:InstanceDataFromUnitIDs(ids[n], 5, n - 1)
+  else
+    for i = first, n do tail[i - first + 1] = ids[i] end
+    mesh.instances:InstanceDataFromUnitIDs(tail, 5, first - 1)
+    for i = #tail, 1, -1 do tail[i] = nil end
+  end
+end
+
+local function detach(state)
+  local mesh, slot = state.mesh, state.slot
+  local last = mesh.count
+  if slot ~= last then
+    mesh.ids[slot], mesh.states[slot] = mesh.ids[last], mesh.states[last]
+    mesh.states[slot].slot = slot
+    mesh.moved[#mesh.moved + 1] = slot
+  end
+  mesh.ids[last], mesh.states[last] = nil, nil
+  mesh.count, state.slot = last - 1, nil
 end
 
 local function matches(mesh, group)
@@ -182,6 +217,15 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
   local meshes, individual, active = {}, {}, {}
   class.batchChanges = {}
   local defaults = class.Default
+  -- The group may be gone by the next draw, or its ID already reused.
+  -- Detach now, while its old slot is known, and defer all GL work.
+  function class.InvalidateGroup(unitID, group)
+    local state = group.batchState
+    if state and state.slot then detach(state) end
+    if individual[unitID] then individual[unitID] = nil end
+    class.batchChanges[unitID] = true
+  end
+
   local function release()
     if not color then return end
     for _, mesh in pairs(meshes) do releaseMesh(mesh) end
@@ -189,7 +233,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     if warp then gl.DeleteShader(warp) end
     color, warp = nil, nil
     meshes, individual, active = {}, {}, {}
-    class.batchChanges = nil
+    class.batchChanges, class.InvalidateGroup = nil, nil
   end
 
   -- A given unit type can change its emitter layout on a quality change.
@@ -204,19 +248,17 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
         mesh = nil
       end
       if not mesh then
-        mesh = {ids = {}, count = 0, capacity = 0}
+        mesh = {ids = {}, states = {}, moved = {}, count = 0, capacity = 0}
         meshes[key] = mesh
         createMesh(mesh, unitID, group)
       end
-      -- A recycled unit ID can refer to a different engine transform offset.
-      state.mesh, mesh.changed = mesh, true
+      state.mesh = mesh
     end
     local slot = mesh.count + 1
     mesh.count = slot
     state.slot = slot
-    if mesh.ids[slot] ~= unitID then
-      mesh.ids[slot], mesh.changed = unitID, true
-    end
+    mesh.ids[slot], mesh.states[slot] = unitID, state
+    if not mesh.first or slot < mesh.first then mesh.first = slot end
     return true
   end
 
@@ -235,7 +277,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
     end
   end
 
-  local function updateGroup(groups, unitID, group)
+  local function updateGroup(unitID, group)
     local state = group.batchState
     local slot = state and state.slot
     local batched = false
@@ -245,18 +287,7 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
       state.ready = transformReady(unitID)
       batched = state.ready and (slot or assignMesh(unitID, group, state))
     end
-    if slot and not batched then
-      -- Keep the instance array dense without shifting the remaining jets.
-      local mesh = state.mesh
-      local last = mesh.count
-      if slot ~= last then
-        local moved = mesh.ids[last]
-        mesh.ids[slot] = moved
-        groups[moved].batchState.slot = slot
-        mesh.changed = true
-      end
-      mesh.ids[last], mesh.count, state.slot = nil, last - 1, nil
-    end
+    if slot and not batched then detach(state) end
     if group.visible and not batched then
       individual[unitID] = group
     elseif individual[unitID] then
@@ -265,33 +296,22 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
   end
 
   local function updateBatch(groups)
-    if class.batchDirty then
-      -- Adding/removing emitters can invalidate layouts and recycle unit IDs.
-      for _, mesh in pairs(meshes) do mesh.count = 0 end
-      individual, class.batchChanges = {}, {}
-      for unitID, group in pairs(groups) do
-        if group.batchState then group.batchState.slot = nil end
-        if group.visible and group[1] then updateGroup(groups, unitID, group) end
-      end
-      class.batchDirty = false
-    else
-      local changes = class.batchChanges
-      for unitID in pairs(changes) do
-        local group = groups[unitID]
-        if group then updateGroup(groups, unitID, group) end
-        changes[unitID] = nil
-      end
+    local changes, count = class.batchChanges, 0
+    for unitID in pairs(changes) do
+      local group = groups[unitID]
+      if group and group[1] then updateGroup(unitID, group) end
+      changes[unitID] = nil
+      count = count + 1
     end
+    -- Avoid scanning a large empty hash on every draw after a mass spawn.
+    if count > 64 then class.batchChanges = {} end
 
     instanceCount = 0
     for i = #active, 1, -1 do active[i] = nil end
     for key, mesh in pairs(meshes) do
+      if mesh.first or mesh.moved[1] then upload(mesh) end
       if mesh.count > 0 then
         instanceCount = instanceCount + mesh.count
-        if mesh.changed or mesh.count ~= #mesh.ids then
-          upload(mesh)
-          mesh.changed = false
-        end
         active[#active+1] = mesh
       elseif not geometry[key] then
         releaseMesh(mesh)
@@ -303,14 +323,14 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
   local lastFrame
   local function draw(groups, extension, layer)
     if layer ~= defaults.layer then return groups end
-    if instanceCount == 0 and not class.batchDirty and not next(class.batchChanges)
-        and not next(individual) then return individual end
+    local empty = instanceCount == 0 and not next(individual)
+    if empty and not next(class.batchChanges) then return individual end
     local lo, hi = Spring.GetDrawFrame()
     local frame = hi * 65536 + lo
-    if frame ~= lastFrame or class.batchDirty then
-      -- A rebuild already checks every visible transform. The engine diff
-      -- covers one draw only, so use it on consecutive frames of large batches.
-      if not class.batchDirty then
+    if frame ~= lastFrame then
+      -- The engine diff covers one draw only. Newly visible jets already
+      -- check their transforms in updateGroup.
+      if not empty then
         if instanceCount >= 256 and lastFrame and frame == lastFrame + 1 then
           local changed = Spring.GetRenderUnitsDrawFlagChanged()
           for i = 1, #changed do
@@ -322,14 +342,14 @@ return function(class, geometry, colorFragment, distortionFragment, setupThund)
         end
       end
       lastFrame = frame
-      if class.batchDirty or next(class.batchChanges) then
-        local ok, err = pcall(updateBatch, groups)
-        if not ok then
-          Spring.Echo("LUPS: disabling AirJet instancing", err)
-          class.DrawBatch = nil
-          release()
-          return groups
-        end
+    end
+    if next(class.batchChanges) then
+      local ok, err = pcall(updateBatch, groups)
+      if not ok then
+        Spring.Echo("LUPS: disabling AirJet instancing", err)
+        class.DrawBatch = nil
+        release()
+        return groups
       end
     end
     if #active > 0 then

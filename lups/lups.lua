@@ -323,6 +323,15 @@ end
 -- Cache immutable model piece indices, never a unit's animated transform.
 local pieceMaps = {}
 
+local function invalidateBatch(class, unitID, group)
+  if class.InvalidateGroup then
+    class.InvalidateGroup(unitID, group)
+  else
+    class.batchDirty = true
+  end
+  group.batchState = nil
+end
+
 function AddParticles(Class,Options,__id)
   if not Options then return -1 end
   local particleClass = fxClasses[StrToLower(Class)]
@@ -385,8 +394,7 @@ function AddParticles(Class,Options,__id)
     if particleClass.unordered then newParticles.slot = #fxTable end
     if particleClass.DrawLayer then fxTable.dirty = true end
     if particleClass.DrawBatch then
-      fxTable.batchState = nil
-      particleClass.batchDirty = true
+      invalidateBatch(particleClass, space, fxTable)
     end
 
     return newParticles.id;
@@ -424,8 +432,7 @@ function RemoveParticles(particlesID)
     visibilityDirty = true
     if fx.DrawLayer then group.dirty = true end
     if fx.DrawBatch then
-      group.batchState = nil
-      getmetatable(fx).batchDirty = true
+      invalidateBatch(getmetatable(fx), (not fx.worldspace and fx.unit) or -1, group)
     end
     -- Additive trails can share a large world-space group. Swap-remove them
     -- in constant time while preserving the order of alpha-blended effects.
@@ -724,11 +731,18 @@ local unitDrawStatus = {}
 local unitDrawStatusCheckTime = {}
 local ACTIVE_CHECK_PERIOD = 15
 
+-- Spread refreshes of simultaneously spawned aircraft over the existing
+-- polling period. The first lookup still reads the current state immediately.
+local function nextStatusCheck(unitID)
+  return thisGameFrame + ACTIVE_CHECK_PERIOD - (thisGameFrame - unitID) % ACTIVE_CHECK_PERIOD
+end
+
 local function GetUnitIsActive(unitID)
-  if activeUnitCheckTime[unitID] and activeUnitCheckTime[unitID] > thisGameFrame then
+  local expires = activeUnitCheckTime[unitID]
+  if expires and expires > thisGameFrame then
     return activeUnit[unitID]
   end
-  activeUnitCheckTime[unitID] = thisGameFrame + ACTIVE_CHECK_PERIOD
+  activeUnitCheckTime[unitID] = nextStatusCheck(unitID)
   local active = spGetUnitIsActive(unitID)
   if active == nil then
     -- Enemy activation can be hidden. Approximate it from movement.
@@ -740,10 +754,11 @@ local function GetUnitIsActive(unitID)
 end
 
 local function GetUnitDrawStatus(unitID)
-  if unitDrawStatusCheckTime[unitID] and unitDrawStatusCheckTime[unitID] > thisGameFrame then
+  local expires = unitDrawStatusCheckTime[unitID]
+  if expires and expires > thisGameFrame then
     return unitDrawStatus[unitID]
   end
-  unitDrawStatusCheckTime[unitID] = thisGameFrame + ACTIVE_CHECK_PERIOD
+  unitDrawStatusCheckTime[unitID] = nextStatusCheck(unitID)
 
   unitDrawStatus[unitID] = (spGetUnitRulesParam(unitID, "nolupsdraw") == 1) or spGetUnitIsStunned(unitID)
   return unitDrawStatus[unitID]
@@ -827,12 +842,22 @@ local function CreateVisibleFxList()
   -- World-space effects can have different owners in the same group.
   for _, layer in pairs(RenderSequence) do
     for class, groups in pairs(layer) do
+      local classVisible = false
       local groupVisibility = class.DrawBatch and class.GroupVisibility
       for unitID, group in pairs(groups) do
         local visibleGroup
         local blocked = unitID >= 0 and GetUnitDrawStatus(unitID)
         if groupVisibility and unitID >= 0 then
           visibleGroup = groupVisibility(class, unitID, group, blocked, quality, GetUnitIsActive)
+          -- A visible jet already passed IsUnitVisible. Validate the rest
+          -- here instead of scanning the entire fleet again in GameFrame.
+          if not visibleGroup and (not group[1] or not spValidUnitID(unitID)) then
+            for i = 1, #group do
+              removeCnt = removeCnt + 1
+              removeFX[removeCnt] = group[i].id
+            end
+            groups[unitID], visibleGroup = nil, false
+          end
         else
           group.visibleRadius, group.hiddenRadius = math.huge, -1
         end
@@ -869,12 +894,13 @@ local function CreateVisibleFxList()
           end
         end
         group.visible = visibleGroup
-        if visibleGroup then
-          anyFXVisible = true
-          if class.DrawEnergyLights then GG.Lups.DrawEnergyLights = class.DrawEnergyLights end
-          if class.pi.distortion and (not class.pi.jet or jetRefraction > 0) then
-            anyDistortionsVisible = true
-          end
+        if visibleGroup then classVisible = true end
+      end
+      if classVisible then
+        anyFXVisible = true
+        if class.DrawEnergyLights then GG.Lups.DrawEnergyLights = class.DrawEnergyLights end
+        if class.pi.distortion and (not class.pi.jet or jetRefraction > 0) then
+          anyDistortionsVisible = true
         end
       end
     end
@@ -894,21 +920,16 @@ local function CleanInvalidUnitFX()
   local removeFX = invalidUnitRemoveFX
   local removeCnt = 0
 
-  for layerID,layer in pairs(RenderSequence) do
-    for partClass,Units in pairs(layer) do
-      for unitID,UnitEffects in pairs(Units) do
-        if (not UnitEffects[1]) then
-          Units[unitID] = nil
-        else
-          if (unitID>-1) then
-            if (not spValidUnitID(unitID)) then --// UnitID isn't valid anymore, remove all its effects
-              for i=1,#UnitEffects do
-                local fx = UnitEffects[i]
-                removeCnt = removeCnt + 1
-                removeFX[removeCnt] = fx.id
-              end
-              Units[unitID]=nil
+  for _, layer in pairs(RenderSequence) do
+    for class, groups in pairs(layer) do
+      if not (class.DrawBatch and class.GroupVisibility) then
+        for unitID, group in pairs(groups) do
+          if not group[1] or (unitID >= 0 and not spValidUnitID(unitID)) then
+            for i = 1, #group do
+              removeCnt = removeCnt + 1
+              removeFX[removeCnt] = group[i].id
             end
+            groups[unitID] = nil
           end
         end
       end
@@ -1212,6 +1233,17 @@ this.DrawWorldReflection = DrawParticlesWater
 this.DrawWorldRefraction = DrawParticlesWater
 this.ViewResize = ViewResize
 this.Update     = Update
+
+-- A recycled unit ID must never inherit the old emitter's active/stun state.
+function this:UnitDestroyed(unitID)
+  if activeUnitCheckTime[unitID] then
+    activeUnit[unitID], activeUnitCheckTime[unitID] = nil, nil
+  end
+  if unitDrawStatusCheckTime[unitID] then
+    unitDrawStatus[unitID], unitDrawStatusCheckTime[unitID] = nil, nil
+  end
+end
+
 if widget then
   this.DrawGenesis = UpdateVisibility
 else
