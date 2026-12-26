@@ -30,6 +30,13 @@ return {
     },
   },
 
+  guard = {
+    -- Match the leader's velocity nearby and aim ahead when catching up.
+    guardMovingProximityGoal = 100,
+    guardMovingIntervalMultiplier = 2.13,
+    guardInterceptionLimit = 128,
+  },
+
   movement = {
     allowUnitCollisionOverlap = false,
     allowCrushingAlliedUnits = true,
