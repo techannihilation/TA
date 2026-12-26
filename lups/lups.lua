@@ -992,40 +992,36 @@ local function GameFrame(_,n)
   end
 end
 
--- Only the unit effects widget can reuse a visibility pass between simulation
--- ticks. Rules effects (including projectiles) can change during interpolation.
-local function sameView()
+-- Only unit effects may reuse visibility. Rules effects such as projectiles
+-- can change between simulation ticks. GL4 still interpolates every draw.
+local PAN_DISTANCE_SQ = 16 * 16
+local function reuseVisibility()
   local x,y,z = Spring.GetCameraPosition()
   local rx,ry,rz = Spring.GetCameraRotation()
   local vf,hf = Spring.GetCameraFOV()
   local icon = Spring.GetConfigInt("UnitIconDist", 0)
-  local same = x == view.x and y == view.y and z == view.z
-      and rx == view.rx and ry == view.ry and rz == view.rz
+  if not visibilityDirty
+      and y == view.y and rx == view.rx and ry == view.ry and rz == view.rz
       and vf == view.vf and hf == view.hf and icon == view.icon
-      and view.team == LocalAllyTeamID and view.quality == quality
+      and view.team == LocalAllyTeamID and view.quality == quality then
+    -- Measure from the last scan, not the previous draw. Bound the delay
+    -- at the edge of the screen even when the simulation is paused.
+    local dx, dz = x - view.x, z - view.z
+    if dx == 0 and dz == 0 then return true end
+    view.panTime = view.panTime + Spring.GetLastUpdateSeconds()
+    if dx*dx + dz*dz <= PAN_DISTANCE_SQ and view.panTime < 0.05 then return true end
+  end
   view.x,view.y,view.z,view.rx,view.ry,view.rz = x,y,z,rx,ry,rz
   view.vf,view.hf,view.icon,view.team,view.quality = vf,hf,icon,LocalAllyTeamID,quality
-  return same
+  view.panTime = 0
+  return false
 end
 
-local function Update(_,dt)
-  --// update frameoffset
-  frameOffset = spGetFrameTimeOffset()
-
-  --// Game Frame Update
-  local x = spGetGameFrame()
-  UpdateQuality(x)
-  UpdateAllyTeamStatus()
-  if widget and Spring.GetCameraPosition and sameView() and x == lastGameFrame and not visibilityDirty then
-    return
-  end
+-- DrawGenesis runs after Recoil refreshes icon flags and before world passes.
+-- Reading them in LuaUI Update can leave a paused view stuck on old icons.
+local function UpdateVisibility()
+  if widget and reuseVisibility() then return end
   visibilityDirty = false
-  if ((x-lastGameFrame)>=1) then
-    GameFrame(nil,x)
-    lastGameFrame = x
-  end
-
-  --// check which fxs are visible
   anyFXVisible = false
   GG.Lups.DrawEnergyLights = nil
   anyDistortionsVisible = false
@@ -1037,6 +1033,19 @@ local function Update(_,dt)
     GG.Lups.distantEnergy = scale < (GG.Lups.distantEnergy and 0.25 or 0.21)
     CreateVisibleFxList()
   end
+end
+
+local function Update()
+  frameOffset = spGetFrameTimeOffset()
+  local frame = spGetGameFrame()
+  UpdateQuality(frame)
+  UpdateAllyTeamStatus()
+  if frame > lastGameFrame then
+    GameFrame(nil, frame)
+    lastGameFrame = frame
+    visibilityDirty = true
+  end
+  if gadget then UpdateVisibility() end
 end
 
 
@@ -1197,7 +1206,8 @@ this.DrawWorldReflection = DrawParticlesWater
 this.DrawWorldRefraction = DrawParticlesWater
 this.ViewResize = ViewResize
 this.Update     = Update
-if gadget then
+if widget then
+  this.DrawGenesis = UpdateVisibility
+else
   this.DrawUnit = DrawUnit
-  --this.GameFrame  = GameFrame; // doesn't work for unsynced parts >yet<
 end
