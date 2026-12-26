@@ -11,6 +11,7 @@ function widget:GetInfo()
 end
 
 local CMD_RAW_MOVE = 39812
+local CMD_FORCE_MOVE = VFS.Include("LuaRules/Configs/customcmds.lua", nil, VFS.GAME).FORCE_MOVE
 local BUILD = -1
 
 local colors = {
@@ -22,6 +23,7 @@ local colors = {
 	[CMD.LOAD_UNITS] = { 0.30, 1.00, 1.00, 0.30 },
 	[CMD.MANUALFIRE] = { 1.00, 0.00, 0.00, 0.30 },
 	[CMD.MOVE] = { 0.00, 1.00, 0.00, 0.25 },
+	[CMD_FORCE_MOVE] = { 0.50, 0.10, 0.80, 0.25 },
 	[CMD_RAW_MOVE] = { 0.00, 1.00, 0.00, 0.25 },
 	[CMD.PATROL] = { 0.10, 0.10, 1.00, 0.25 },
 	[CMD.RECLAIM] = { 1.00, 0.20, 1.00, 0.4 },

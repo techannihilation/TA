@@ -42,6 +42,8 @@ Units_I_II = {
     {"Giving orders", title=true},           
     {"right mouse (single click)",   "Give order to unit(s)"},
     {"right mouse (drag)",           "Give formation order to unit(s)"},
+    {"ctrl + alt + right mouse",     "Force move (click or drag)"},
+    {"space + right mouse",          "Box formation (click or drag)"},
     {blankLine=true},    
     {"Selecting orders", title=true},
     {"(none)", "default order (usually move)"},
@@ -55,11 +57,9 @@ Units_I_II = {
     {"p",   "patrol"},
     {"k",   "cloak"},
     {"shift + j", "jump"},
-    {blankLine=true},    
     {"s",   "stop (clears order queue)"},
     {"w",   "wait (pause current command)"},
     {"j",   "cancel priority target"},
-    {blankLine=true},    
     {"d",   "D-Gun"},
     {"ctrl + d", "self-destruct"},
     {blankLine=true},    
@@ -70,7 +70,7 @@ Units_I_II = {
     {blankLine=true},    
     {"Queueing orders", title=true},
     {"shift + (some order)",         "Add order to end of order queue"},
-    {"space + (some order)",         "Add order to start of order queue"},
+    {"space + left mouse",           "Add order to start of order queue"},
 }
 
 
