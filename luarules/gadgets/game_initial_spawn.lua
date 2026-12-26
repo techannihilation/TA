@@ -56,14 +56,6 @@ local validStartUnits = {
 	[rumadcomDefID] = true,
 }
 
-local superEcoEnabled = Spring.GetModOptions().mo_superecostart and 1 or 0
-
-local superEco = {
-	[UnitDefNames.corufus.id] = 1,
-	[UnitDefNames.ametalmakerlvl4.id] = 0,
-}
-
-
 local spawnTeams = {} -- spawnTeams[teamID] = allyID
 
 --each player gets to choose a faction
@@ -482,30 +474,6 @@ function SpawnStartUnit(teamID, x, z)
 	if startUnit == rumadcomDefID then
 		spCreateUnit(UnitDefNames["rumad_king"].id, x + 40, y, z + 40, 0, teamID)
 	end
-
-    if superEcoEnabled == 1 then
-        local maxRows = 3
-        local maxCol = 3
-        local i, j = 1, 0
-        local separation = 500
-
-        for unitDefID, val in pairs(superEco) do
-            for n = 1, val do
-                spCreateUnit(unitDefID, x + (separation * i), y, z + (separation * j), 0, teamID)
-
-                if i >= maxRows then
-                    i = 0
-                    j = j + 1
-                end
-
-                if j >= maxCol then
-                    j = 0
-                end
-
-                i = i + 1
-            end
-        end
-    end
 
 	--spawn halloween
 	--spCreateUnit(UnitDefNames["halloween"].id, x + 40 * (-1 * math.random(0,1)), y, z + 40 * (-1 * math.random(0,1)), 0, teamID)
