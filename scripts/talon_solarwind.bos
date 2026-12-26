@@ -109,6 +109,13 @@ AimFromPrimary(piecenum)
 
 QueryPrimary(piecenum)
 {
+	// Check the line of fire above ground while the muzzle is retracted.
+	if( get ARMORED )
+	{
+		piecenum = g1;
+		return (0);
+	}
+
 	if( gun_1 == 0 )
 	{
 		piecenum = msl1a;
