@@ -342,8 +342,13 @@ end
 
 -- All units using the same emitter definition share one immutable quad.
 -- The animated piece matrix is still supplied separately for every draw.
+-- Inherit immutable scalar defaults. Keep all vectors and user-supplied
+-- options private to each emitter, including partial vector overrides.
+setmetatable(AirJet, {__index = AirJet.Default})
+local vectors = {color = AirJet.Default.color, emitVector = AirJet.Default.emitVector, pos = AirJet.Default.pos}
+
 function AirJet.Create(options)
-  local jet = setmetatable(MergeTable(options, AirJet.Default), AirJet)
+  local jet = setmetatable(MergeTable(options, vectors), AirJet)
   local shared = geometry[options]
   if not shared then
     shared = {list = glCreateList(glBeginEnd, GL_QUADS, BeginEndDrawList, jet), users = 0}
@@ -413,8 +418,14 @@ function AirJet:GroupVisibility(unitID, group, blocked, quality, isActive)
     return nil
   end
 
-  local visible = false
-  if not blocked and (not bounds.onActive or isActive(unitID)) then
+  local visible, known = false, false
+  if blocked or (bounds.onActive and not isActive(unitID)) then
+    visible = false
+  elseif bounds.inner == bounds.outer then
+    -- The common case (one nozzle or several equal-length nozzles).
+    local inView = spIsUnitVisible(unitID, bounds.inner, true)
+    visible, known = inView or false, inView ~= nil
+  else
     -- Recheck LOS, icon state and the camera every update. Start with the
     -- sphere that can confirm the previous result in one engine call.
     local shown, hidden
@@ -452,7 +463,7 @@ function AirJet:GroupVisibility(unitID, group, blocked, quality, isActive)
     for i = 1, #group do group[i].visible = visible end
     bounds.visible, bounds.partial = visible, nil
   end
-  return visible
+  return visible, known
 end
 
 return AirJet

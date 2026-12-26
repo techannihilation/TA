@@ -18,6 +18,7 @@ end
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
+local spGetAllProjectiles         = Spring.GetAllProjectiles
 local spGetVisibleProjectiles     = Spring.GetVisibleProjectiles
 local spGetProjectilePosition     = Spring.GetProjectilePosition
 local spGetProjectileDefID        = Spring.GetProjectileDefID
@@ -127,6 +128,8 @@ local function ProjectileProfile(def, custom, visuals)
 			radius = profile.radius * 0.6,
 		}
 	end
+	-- Most weapons only need the new position of a continuing projectile.
+	profile.positionOnly = not (profile.beam or profile.groundHeightLimit or profile.fadeTime or profile.cruise)
 	return profile
 end
 
@@ -260,11 +263,9 @@ end
 
 -- Keep one record per visible or fading projectile. Expired records move to the
 -- tail of the dense list for reuse without scanning all previously used IDs.
-local projectileByID, projectilePool, activeCount = {}, {}, 0
+local projectileByID, projectilePool, activeCount, scan = {}, {}, 0, false
 
-local function UpdateProjectile(id, light)
-	local weaponID = spGetProjectileDefID(id)
-	local profile = projectileLightTypes[weaponID]
+local function UpdateProjectile(id, light, weaponID, profile)
 	if not weaponID then
 		local flags = spGetPieceProjectileParams(id)
 		if flags and flags % 32 >= 16 then profile = gibParams end -- FIRE
@@ -312,24 +313,25 @@ end
 local function CollectFades(frame, points, count, unchanged)
 	for i = activeCount, 1, -1 do
 		local light = projectilePool[i]
-		if light.drawn then
+		if light.drawn ~= scan then
 			light.drawn = nil
-		elseif light.beam or light.colMult <= 0 or (light.fadeEnd and frame >= light.fadeEnd) then
-			unchanged = false
-			projectileByID[light.pID] = nil
-			projectilePool[i], projectilePool[activeCount] = projectilePool[activeCount], light
-			activeCount = activeCount - 1
-		else
-			if not light.fadeEnd then
+			if light.beam or light.colMult <= 0 or (light.fadeEnd and frame >= light.fadeEnd) then
 				unchanged = false
-				light.fadeEnd = frame + FADE_TIME
-				light.startColMult = light.colMult
-				light.py = light.py + 10
+				projectileByID[light.pID] = nil
+				projectilePool[i], projectilePool[activeCount] = projectilePool[activeCount], light
+				activeCount = activeCount - 1
+			else
+				if not light.fadeEnd then
+					unchanged = false
+					light.fadeEnd = frame + FADE_TIME
+					light.startColMult = light.colMult
+					light.py = light.py + 10
+				end
+				light.colMult = light.startColMult * (light.fadeEnd - frame) / FADE_TIME
+				count = count + 1
+				unchanged = unchanged and points[count] == light
+				points[count] = light
 			end
-			light.colMult = light.startColMult * (light.fadeEnd - frame) / FADE_TIME
-			count = count + 1
-			unchanged = unchanged and points[count] == light
-			points[count] = light
 		end
 	end
 	return count, unchanged
@@ -358,60 +360,84 @@ end
 -- ally-team LOS. These can change between draws even if the game is paused.
 local cache = {}
 local heatLights, heatCount = {}, 0
-local function SameView()
-	local x, y, z = Spring.GetCameraPosition()
-	local rx, ry, rz = Spring.GetCameraRotation()
-	local v, h = Spring.GetCameraFOV()
-	local team = Spring.GetLocalAllyTeamID()
-	local _, fullView = Spring.GetSpectatingState()
-	if cache.x == x and cache.y == y and cache.z == z
-			and cache.rx == rx and cache.ry == ry and cache.rz == rz
-			and cache.v == v and cache.h == h and cache.team == team and cache.fullView == fullView then
-		return true
-	end
-	cache.x, cache.y, cache.z = x, y, z
-	cache.rx, cache.ry, cache.rz = rx, ry, rz
-	cache.v, cache.h, cache.team, cache.fullView = v, h, team, fullView
-	return false
-end
-
 function widget:UnsyncedHeightMapUpdate()
 	-- Re-evaluate beams clipped by the terrain and height-limited projectiles.
 	cache.beams = nil
 end
 
-local function GetProjectileLights(beams, beamCount, points, pointCount)
-	if not enableDeferred then return beams, beamCount, points, pointCount, false end
-	if profilesDirty then LoadWeaponDefs() end
-	local frame = Spring.GetGameFrame()
-	local sameFrame = lastCollectionFrame == frame
-	lastCollectionFrame = frame
-	-- Only the first collector owns the full prefix of both output arrays.
-	-- Fades and TTL advance on simulation ticks, including explosion lights.
-	local first = beamCount == 0 and pointCount == 0
-	local unchanged = sameFrame and first and not customLightsDirty
-	if SameView() and unchanged and cache.beams == beams and cache.points == points then
-		-- D-Gun distortion particles are emitted on every draw.
-		for i = 1, heatCount do
-			local light = heatLights[i]
-			AddDGunHeat(light.param.heat, light.px, light.py, light.pz)
+local nextIdleProbe = 0
+local function VisibleIDs(frame, reusable)
+	local team = Spring.GetLocalAllyTeamID()
+	local _, fullView = Spring.GetSpectatingState()
+	local sameObserver = cache.team == team and cache.fullView == fullView
+	cache.team, cache.fullView = team, fullView
+	if reusable and sameObserver and cache.empty then return cache.ids end
+
+	-- Avoid traversing the camera grid on an empty battlefield. Probe the
+	-- synced list once per tick at most, backing off for a second if any
+	-- projectiles are active elsewhere. Never use offscreen IDs for lights.
+	if activeCount == 0 and frame >= nextIdleProbe and spGetAllProjectiles then
+		local all = spGetAllProjectiles()
+		if not all[1] then
+			cache.empty, cache.x = true, nil
+			return all
 		end
-		return beams, cache.beamCount, points, cache.pointCount, true
+		nextIdleProbe = frame + 30
 	end
-	customLightsDirty = false
+	cache.empty = false
+
+	local x, y, z = Spring.GetCameraPosition()
+	local rx, ry, rz = Spring.GetCameraRotation()
+	local v, h = Spring.GetCameraFOV()
+	if reusable and sameObserver and cache.x == x and cache.y == y and cache.z == z
+			and cache.rx == rx and cache.ry == ry and cache.rz == rz
+			and cache.v == v and cache.h == h then
+		return cache.ids
+	end
+	cache.x, cache.y, cache.z = x, y, z
+	cache.rx, cache.ry, cache.rz = rx, ry, rz
+	cache.v, cache.h = v, h
+	return spGetVisibleProjectiles()
+end
+
+local function SameIDs(a, b)
+	if a == b then return true end
+	if not a or not b or #a ~= #b then return false end
+	for i = 1, #a do
+		if a[i] ~= b[i] then return false end
+	end
+	return true
+end
+
+local function CollectProjectiles(projectiles, frame, sameFrame, beams, beamCount, points, pointCount, unchanged)
+	local prefix = beamCount + pointCount
+	-- A boolean alternates on each scan. Hidden records are reset to nil,
+	-- so they cannot match either mark until actually seen again.
+	scan = not scan
 	heatCount = 0
-	cache.beams, cache.points = first and beams or nil, points
-	local projectiles = spGetVisibleProjectiles()
 	for i = 1, projectiles and #projectiles or 0 do
 		local id = projectiles[i]
 		local light = projectileByID[id]
 		if not sameFrame or not light or light.fadeEnd or light.usesTerrain then
-			light = UpdateProjectile(id, light)
+			-- Synced projectile IDs can be recycled. Only reuse static fields
+			-- after checking the current profile, including preset changes.
+			local weaponID = spGetProjectileDefID(id)
+			local profile = projectileLightTypes[weaponID]
+			if light and light.param == profile and profile.positionOnly and not light.fadeEnd then
+				local x, y, z = spGetProjectilePosition(id)
+				if x then
+					light.px, light.py, light.pz = x, y, z
+				else
+					light = nil
+				end
+			else
+				light = UpdateProjectile(id, light, weaponID, profile)
+			end
 			if light then unchanged = false end
 		end
 
 		if light then
-			light.drawn = true
+			light.drawn = scan
 			if light.beam then
 				beamCount = beamCount + 1
 				unchanged = unchanged and beams[beamCount] == light
@@ -423,7 +449,6 @@ local function GetProjectileLights(beams, beamCount, points, pointCount)
 				if light.param.heat then
 					heatCount = heatCount + 1
 					heatLights[heatCount] = light
-					AddDGunHeat(light.param.heat, light.px, light.py, light.pz)
 				end
 			end
 		else
@@ -433,7 +458,43 @@ local function GetProjectileLights(beams, beamCount, points, pointCount)
 		end
 	end
 
-	pointCount, unchanged = CollectFades(frame, points, pointCount, unchanged)
+	-- Recoil emits each visible ID once. If every record was seen, none
+	-- can start or continue a fade, so skip the pass through the pool.
+	if beamCount + pointCount - prefix < activeCount then
+		pointCount, unchanged = CollectFades(frame, points, pointCount, unchanged)
+	end
+	return beamCount, pointCount, unchanged
+end
+
+local function GetProjectileLights(beams, beamCount, points, pointCount)
+	if not enableDeferred then return beams, beamCount, points, pointCount, false end
+	if profilesDirty then LoadWeaponDefs() end
+	local frame = Spring.GetGameFrame()
+	local sameFrame = lastCollectionFrame == frame
+	lastCollectionFrame = frame
+	-- Only the first collector owns the full prefix of both output arrays.
+	local first = beamCount == 0 and pointCount == 0
+	local unchanged = sameFrame and first and not customLightsDirty
+	local reusable = sameFrame and first and cache.beams == beams and cache.points == points
+	local projectiles = VisibleIDs(frame, reusable)
+	-- A moving camera still needs Recoil's visibility test. If the result
+	-- has the same IDs in the same order, all synced data is still current.
+	local reuse = reusable and SameIDs(projectiles, cache.ids)
+	if reuse then
+		beamCount, pointCount = cache.projectileBeams, cache.projectilePoints
+	else
+		beamCount, pointCount, unchanged = CollectProjectiles(projectiles, frame, sameFrame,
+			beams, beamCount, points, pointCount, unchanged)
+		cache.beams, cache.points, cache.ids = first and beams or nil, points, projectiles
+		cache.projectileBeams, cache.projectilePoints = beamCount, pointCount
+	end
+	-- D-Gun distortion particles are emitted on every draw.
+	for i = 1, heatCount do
+		local light = heatLights[i]
+		AddDGunHeat(light.param.heat, light.px, light.py, light.pz)
+	end
+	if reuse and unchanged then return beams, cache.beamCount, points, cache.pointCount, true end
+	customLightsDirty = false
 	beamCount = CollectCustomLights(customBeamLights, frame, beams, beamCount)
 	pointCount = CollectCustomLights(explosionLights, frame, points, pointCount)
 	cache.beamCount, cache.pointCount = beamCount, pointCount

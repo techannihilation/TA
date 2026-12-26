@@ -3,7 +3,7 @@
 if not widget or not gl.GetVBO or not gl.GetVAO or not gl.GetEngineUniformBufferDef
     or not Spring.GetUnitDrawFlag then return end
 
-local EnergyGlow = {}
+local EnergyGlow = {batchChanges = {}}
 EnergyGlow.__index = EnergyGlow
 
 local Batch = VFS.Include("lups/headers/instancebatch.lua")
@@ -111,54 +111,98 @@ function EnergyGlow.Create(options)
   }, EnergyGlow)
 end
 
-function EnergyGlow:Destroy()
-  -- The last emitter's group can disappear before the next draw.
-  local batch = layers[self.layer]
-  if batch then batch.dirty = true end
+-- Keep one dense slot per active emitter. Camera movement should only
+-- change the slots that enter or leave the view, even on a large base.
+local function setSlot(batch, slot, fx)
+  fx.glowSlot = slot
+  batch.emitters[slot], batch.ids[slot] = fx, fx.unit
+  local p, c, data, n = fx.pos, fx.color, batch.data, (slot - 1) * stride
+  data[n+1], data[n+2], data[n+3], data[n+4] = p[1], p[2], p[3], fx.size
+  data[n+5], data[n+6], data[n+7], data[n+8] = c[1], c[2], c[3], fx.piecenum or 0
+  data[n+9] = fx.lightMult
+  data[n+10], data[n+11], data[n+12], data[n+13] = 0, 0, 0, 0
+  local moved = batch.moved
+  moved[#moved+1] = slot
 end
 
-local function rebuild(batch, groups)
-  local ids, data, count = batch.ids, batch.data, 0
-  for unitID, group in pairs(groups) do
-    if group.gpuReady then
-      for i = 1, #group do
-        local fx = group[i]
-        if fx.visible then
-          local p, c, n = fx.pos, fx.color, count * stride
-          data[n+1], data[n+2], data[n+3], data[n+4] = p[1], p[2], p[3], fx.size
-          data[n+5], data[n+6], data[n+7], data[n+8] = c[1], c[2], c[3], fx.piecenum or 0
-          data[n+9] = fx.lightMult
-          data[n+10], data[n+11], data[n+12], data[n+13] = 0, 0, 0, 0
-          count = count + 1
-          ids[count] = unitID
+local function detach(self)
+  local slot = self.glowSlot
+  if not slot then return end
+  local batch = layers[self.layer]
+  local last = batch.count
+  if slot ~= last then setSlot(batch, slot, batch.emitters[last]) end
+  batch.emitters[last], batch.ids[last] = nil, nil
+  batch.count, self.glowSlot = last - 1, nil
+end
+
+EnergyGlow.Destroy = detach
+
+local function refresh(batch, id, group)
+  if not group then return end
+  local flag = group.visible and getDrawFlag(id) or 0
+  local ready = flag > 0 and flag < 128
+  if not group.dirty and group.gpuReady == ready then return end
+  group.gpuReady, group.dirty = ready, false
+  for i = 1, #group do
+    local fx = group[i]
+    if ready and fx.visible then
+      if not fx.glowSlot then
+        batch.count = batch.count + 1
+        setSlot(batch, batch.count, fx)
+      end
+    elseif fx.glowSlot then
+      detach(fx)
+    end
+  end
+end
+
+local function upload(batch)
+  local moved, count = batch.moved, batch.count
+  if #moved == 0 then return end
+  if count > 0 then
+    if batch:Reserve(count) or #moved > 16 or #moved * 16 >= count then
+      batch.instances:Upload(batch.data, -1, 0, 1, count * stride)
+      batch.instances:InstanceDataFromUnitIDs(batch.ids, 4)
+    else
+      for i = 1, #moved do
+        local slot = moved[i]
+        if slot <= count then
+          batch.instances:Upload(batch.data, -1, slot-1, (slot-1)*stride+1, slot*stride)
+          batch.instances:InstanceDataFromUnitIDs(batch.ids[slot], 4, slot-1)
         end
       end
     end
   end
-  for i = #ids, count+1, -1 do ids[i] = nil end
-  batch.count, batch.dirty = count, false
-  if count == 0 then return end
-  batch:Reserve(count)
-  batch.instances:Upload(data, -1, 0, 1, count * stride)
-  batch.instances:InstanceDataFromUnitIDs(ids, 4)
+  for i = #moved, 1, -1 do moved[i] = nil end
 end
 
 function EnergyGlow.DrawLayer(groups, layer)
   local batch = layers[layer]
   if not batch then
     batch = Batch.new({-1,-1, 1,-1, 1,1, -1,1}, {0,1,2, 0,2,3}, layout)
-    batch.ids, batch.dirty = {}, true
+    batch.ids, batch.emitters, batch.moved = {}, {}, {}
     layers[layer] = batch
   end
-  -- Draw flags are refreshed after LuaUI Update. Only upload changed sets.
-  for unitID, group in pairs(groups) do
-    local flag = group.visible and getDrawFlag(unitID) or 0
-    local ready = flag > 0 and flag < 128
-    if group.dirty or group.gpuReady ~= ready then
-      group.dirty, group.gpuReady, batch.dirty = false, ready, true
-    end
+  -- LUPS visibility changes and Recoil draw flags are independent. Share
+  -- the pending visibility changes across positive and negative layers.
+  local changes = EnergyGlow.batchChanges
+  if next(changes) then
+    for _, b in pairs(layers) do b.changes = changes end
+    EnergyGlow.batchChanges = {}
   end
-  if batch.dirty then rebuild(batch, groups) end
+  local lo, hi = Spring.GetDrawFrame()
+  local frame = hi * 65536 + lo
+  if batch.count >= 256 and batch.frame == frame - 1 then
+    if batch.changes then
+      for id in pairs(batch.changes) do refresh(batch, id, groups[id]) end
+    end
+    local ids = LupsChangedUnits(frame)
+    for i = 1, #ids do refresh(batch, ids[i], groups[ids[i]]) end
+  else
+    for id, group in pairs(groups) do refresh(batch, id, group) end
+  end
+  batch.frame, batch.changes = frame, nil
+  upload(batch)
   if batch.count == 0 then return end
   gl.UseShader(shader)
   gl.Uniform(timer, Spring.GetGameSeconds())
@@ -172,7 +216,7 @@ function EnergyGlow.DrawEnergyLights(effects, depthOnly)
   gl.UseShader(lightShader)
   gl.Uniform(lightParams, Spring.GetGameSeconds(), effects.getGlobalBrightness(), effects.getGlobalRadius(), depthOnly and 1 or 0)
   for _, batch in pairs(layers) do
-    if batch.count > 0 and not batch.dirty then batch:Draw() end
+    if batch.count > 0 and #batch.moved == 0 then batch:Draw() end
   end
 end
 

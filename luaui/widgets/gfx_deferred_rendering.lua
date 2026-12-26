@@ -21,7 +21,7 @@ local beams = {data = {}, capacity = 0, layout = {
   points.layout[1], points.layout[2],
   {id = 2, name = "beamVector", size = 3},
 }}
-local glowShader, hasGlow, lastCollector, energyLights
+local glowShader, firstGlow, lastGlow, lastCollector, energyLights
 local sceneDepth, distantEnergy
 local textures = {
   "$model_gbuffer_normtex", "$model_gbuffer_zvaltex",
@@ -127,7 +127,7 @@ local function upload(batch, lights, count)
       n = n + 11
     else
       local glow = param.type == "Cannon" and not param.gib and param.glowradius or 0
-      if glow > 0 then hasGlow = true end
+      if glow > 0 then firstGlow, lastGlow = firstGlow or i, i end
       data[n+8] = glow
       n = n + 8
     end
@@ -162,18 +162,19 @@ function widget:Update()
   end
   for i = beamLightCount + 1, prevBeams do beamLights[i] = nil end
   for i = pointLightCount + 1, prevPoints do pointLights[i] = nil end
-  hasGlow = false
+  firstGlow, lastGlow = nil, nil
   WG.deferredLightsActive = needsMaterials or beamLightCount + pointLightCount > 0
   upload(points, pointLights, pointLightCount)
   upload(beams, beamLights, beamLightCount)
 end
 
 function widget:DrawWorld()
-  if not hasGlow then return end
+  if not firstGlow then return end
   gl.Blending(GL.SRC_ALPHA, GL.ONE)
   gl.Texture(0, "LuaUI/Images/glow2.dds")
   gl.UseShader(glowShader)
-  points.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, pointLightCount)
+  -- Exclude the explosion and muzzle flash tail from the billboard pass.
+  points.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, lastGlow - firstGlow + 1, firstGlow - 1)
   gl.UseShader(0)
   gl.Texture(0, false)
   gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)

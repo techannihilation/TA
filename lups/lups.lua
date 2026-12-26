@@ -250,6 +250,18 @@ local timedParticles = {}
 local visibilityDirty = true
 
 local RenderSequence = {}  --// mult-dim table with: [layer][partClass][unitID][fx]
+-- Most scenes use only a few of the 101 possible layers. Build the sorted
+-- index once as new layers appear, keeping the original numeric pass order.
+local layers, opaqueLayers = {}, {}
+local function registerLayer(list, index)
+  if index < -50 or index > 50 or index % 1 ~= 0 then return end
+  for i = 1, #list do
+    if list[i] == index then return end
+    if list[i] > index then push(list, i, index) return end
+  end
+  list[#list+1] = index
+end
+
 local effectsInDelay = {}  --// fxs which use the delay tag, and waiting for their spawn
 local partIDCount = 0  --// increasing ID used to identify the particles
 
@@ -388,7 +400,10 @@ function AddParticles(Class,Options,__id)
     end
 
     local space = ((not newParticles.worldspace) and newParticles.unit) or (-1)
-    local fxTable = CreateSubTables(RenderSequence,{newParticles.layer,particleClass,space})
+    local layer = newParticles.layer
+    if not RenderSequence[layer] then registerLayer(layers, layer) end
+    if particleClass.BeginDrawOpaque then registerLayer(opaqueLayers, layer) end
+    local fxTable = CreateSubTables(RenderSequence,{layer,particleClass,space})
     newParticles.fxTable = fxTable
     fxTable[#fxTable+1] = newParticles
     if particleClass.unordered then newParticles.slot = #fxTable end
@@ -541,6 +556,27 @@ function LupsJetRefraction()
   return jetRefraction
 end
 
+-- This Recoil query walks every render unit. Share its read-only result
+-- between AirJet, ThundAirJet and EnergyGlow for the current draw only.
+local changedFrame, changedIDs, subscribed
+local function receiveChanges(ids)
+  local lo, hi = Spring.GetDrawFrame()
+  changedFrame, changedIDs = hi * 65536 + lo, ids
+end
+
+function LupsChangedUnits(frame)
+  -- Subscribe only when a large batch actually uses the draw delta.
+  -- With CUS disabled, a skipped update or a camera jump, query Recoil.
+  if widget and not subscribed then
+    subscribed = handler:RegisterGlobal("Lups_RenderChanges", receiveChanges)
+  end
+  if frame ~= changedFrame then
+    changedIDs = Spring.GetRenderUnitsDrawFlagChanged()
+    changedFrame = frame
+  end
+  return changedIDs
+end
+
 local function IsUnitPositionKnown(unitID)
   if LocalAllyTeamID < 0 then
     return true
@@ -642,9 +678,7 @@ end
 local function DrawDistortionLayers()
   glBlending(GL_ONE,GL_ONE)
 
-  for i=-50,50 do
-    Draw("Distortion",i)
-  end
+  for i = 1, #layers do Draw("Distortion", layers[i]) end
 
   glBlending(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA)
 end
@@ -661,11 +695,10 @@ local function DrawParticlesOpaque()
     visibilityDirty = true -- Recompute projected jet size even while paused.
   end
 
+  if #opaqueLayers == 0 then return end
   glDepthTest(true)
   glDepthMask(true)
-  for i=-50,50 do
-    Draw("Opaque",i)
-  end
+  for i = 1, #opaqueLayers do Draw("Opaque", opaqueLayers[i]) end
   glDepthMask(false)
   glDepthTest(false)
 end
@@ -676,11 +709,15 @@ local function DrawParticles()
   glDepthTest(true)
 
   --// Draw() (layers: -50 upto 0)
-  glAlphaTest(GL_GREATER, 0)
-  for i=-50,0 do
-    Draw("",i)
+  local first = 1
+  if layers[first] and layers[first] <= 0 then
+    glAlphaTest(GL_GREATER, 0)
+    while layers[first] and layers[first] <= 0 do
+      Draw("", layers[first])
+      first = first + 1
+    end
+    glAlphaTest(false)
   end
-  glAlphaTest(false)
 
   --// DrawDistortion()
   if anyDistortionsVisible and LupsDistortionsEnabled() then
@@ -690,12 +727,11 @@ local function DrawParticles()
   end
 
   --// Draw() (layers: 1 upto 50)
-  glAlphaTest(GL_GREATER, 0)
-  for i=1,50 do
-    Draw("",i)
+  if first <= #layers then
+    glAlphaTest(GL_GREATER, 0)
+    for i = first, #layers do Draw("", layers[i]) end
+    glAlphaTest(false)
   end
-
-  glAlphaTest(false)
   glDepthTest(false)
 end
 
@@ -706,17 +742,15 @@ local function DrawParticlesWater()
   glDepthTest(true)
 
   --// DrawOpaque()
-  glDepthMask(true)
-  for i=-50,50 do
-    Draw("Opaque",i)
+  if #opaqueLayers > 0 then
+    glDepthMask(true)
+    for i = 1, #opaqueLayers do Draw("Opaque", opaqueLayers[i]) end
+    glDepthMask(false)
   end
-  glDepthMask(false)
 
   --// Draw() (layers: -50 upto 50)
   glAlphaTest(GL_GREATER, 0)
-  for i=-50,50 do
-    Draw("",i)
-  end
+  for i = 1, #layers do Draw("", layers[i]) end
   glAlphaTest(false)
 end
 
@@ -848,10 +882,12 @@ local function CreateVisibleFxList()
         local visibleGroup
         local blocked = unitID >= 0 and GetUnitDrawStatus(unitID)
         if groupVisibility and unitID >= 0 then
-          visibleGroup = groupVisibility(class, unitID, group, blocked, quality, GetUnitIsActive)
-          -- A visible jet already passed IsUnitVisible. Validate the rest
-          -- here instead of scanning the entire fleet again in GameFrame.
-          if not visibleGroup and (not group[1] or not spValidUnitID(unitID)) then
+          local known
+          visibleGroup, known = groupVisibility(class, unitID, group, blocked, quality, GetUnitIsActive)
+          -- IsUnitVisible returns false for a valid hidden unit, and nil
+          -- if the engine couldn't resolve it. Only revalidate the latter
+          -- and groups that skipped the visibility check altogether.
+          if not visibleGroup and not known and (not group[1] or not spValidUnitID(unitID)) then
             for i = 1, #group do
               removeCnt = removeCnt + 1
               removeFX[removeCnt] = group[i].id
@@ -959,7 +995,7 @@ local lastGameFrame = 0
 local function GameFrame(_,n)
   thisGameFrame = n
 
-  if ((not next(particles)) and (not effectsInDelay[1])) then return end
+  if particlesCount == 0 and not effectsInDelay[1] then return end
 
   --// create delayed FXs
   if (effectsInDelay[1]) then
@@ -1052,7 +1088,7 @@ local function UpdateVisibility()
   anyFXVisible = false
   GG.Lups.DrawEnergyLights = nil
   anyDistortionsVisible = false
-  if (next(particles)) then
+  if particlesCount > 0 then
     local scale = projectedScale()
     -- A typical 10-elmo nozzle fades from 4 pixels down to 2.
     jetRefraction = LupsDistortionsEnabled() and math.min(1, math.max(0, scale * 5 - 1)) or 0
@@ -1206,6 +1242,7 @@ local function Initialize()
 end
 
 local function Shutdown()
+  if subscribed then handler:DeregisterGlobal("Lups_RenderChanges") end
   for fncname,fnc in pairs(GG.Lups) do
     handler:DeregisterGlobal('Lups_'..fncname)
   end
