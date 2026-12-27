@@ -27,169 +27,139 @@ function widget:GetInfo()
   }
 end
 
-local GetTeamUnits 		= Spring.GetTeamUnits
-local GetMyTeamID		= Spring.GetMyTeamID
-local SetUnitGroup		= Spring.SetUnitGroup
-local GetSpectatingState= Spring.GetSpectatingState
-local GetUnitDefID 		= Spring.GetUnitDefID
-local GetUnitStockpile	= Spring.GetUnitStockpile
-local GiveOrderToUnit	= Spring.GiveOrderToUnit
+local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
+local limits = VFS.Include("LuaRules/Configs/stockpile_limits.lua")
+local getTeam = Spring.GetMyTeamID
+local getDef = Spring.GetUnitDefID
+local getStockpile = Spring.GetUnitStockpile
+local pending, pendingIDs = {}, {}
+local recovering = 0
+
+local function setTarget(value)
+	local n = tonumber(value)
+	if n and n >= 0 and n <= 2147483647 then MaxStockpile = math.floor(n) end
+end
 
 function widget:SetConfigData(data)
-	MaxStockpile = data.MaxStockpile
-	return
+	setTarget(data.MaxStockpile)
 end
 
 function widget:GetConfigData()
-	return 
-	{
-		MaxStockpile= MaxStockpile,
-	}
+	return {MaxStockpile = MaxStockpile}
 end
 
-function ChangeMaxStockPile(_,_,words)
-    MaxStockpile = tonumber(words[1]) or MaxStockpile
-    Spring.Echo("Automatic stockpile set to" .. MaxStockpile)
-	UpdateStockPileAllUnits(true)
+-- Group by the exact deficit, including ammunition already under construction.
+-- Only an explicit /stockpilecount may cancel excess manual orders.
+local function collect(groups, id, defID, trim)
+	local stock, queued = getStockpile(id)
+	if not stock then return end
+	local target = math.min(MaxStockpile, limits[defID] or MaxStockpile)
+	local delta = math.max(-queued, target - stock - queued)
+	if delta == 0 or (delta < 0 and not trim) then return end
+	local ids = groups[delta]
+	if not ids then
+		ids = {}
+		groups[delta] = ids
+	end
+	ids[#ids + 1] = id
 end
 
-function maybeRemoveSelf()
-    if Spring.GetSpectatingState() and (Spring.GetGameFrame() > 0 or gameStarted) then
-        widgetHandler:RemoveWidget(self)
-    end
+local function send(groups)
+	for delta, ids in pairs(groups) do
+		local orders = {}
+		local right = delta < 0 and CMD.OPT_RIGHT or 0
+		local remaining = math.abs(delta)
+		while remaining > 0 do
+			local amount, flags = 1, 0
+			if remaining >= 100 then
+				amount, flags = 100, CMD.OPT_CTRL + CMD.OPT_SHIFT
+			elseif remaining >= 20 then
+				amount, flags = 20, CMD.OPT_CTRL
+			elseif remaining >= 5 then
+				amount, flags = 5, CMD.OPT_SHIFT
+			end
+			orders[#orders + 1] = {CMD.STOCKPILE, {}, right + flags}
+			remaining = remaining - amount
+		end
+		batch.queue(ids, orders)
+	end
 end
 
-function widget:GameStart()
-    gameStarted = true
-    maybeRemoveSelf()
+-- A unit may be created, transferred or fire several times in one frame.
+local function refill(id)
+	-- Live events take precedence over a stale entry in the reconnect backlog.
+	local index = pending[id]
+	if index and (WG.catchingUp or index > recovering) then return end
+	local slot = #pendingIDs + 1
+	pending[id], pendingIDs[slot] = slot, id
+	if WG.catchingUp then recovering = slot end
 end
 
-function widget:PlayerChanged(playerID)
-    maybeRemoveSelf()
+function widget:GameFramePost()
+	local last = #pendingIDs
+	if last == 0 then return end
+	if WG.catchingUp then return end
+
+	-- Drain up to four historical units per frame alongside all live events.
+	local groups, team = {}, getTeam()
+	local first = math.max(1, recovering - 3)
+	for i = first, last do
+		local id = pendingIDs[i]
+		pendingIDs[i] = nil
+		if pending[id] == i then
+			pending[id] = nil
+			local defID = getDef(id)
+			if defID and UnitDefs[defID].canStockpile and Spring.GetUnitTeam(id) == team then
+				collect(groups, id, defID, false)
+			end
+		end
+	end
+	recovering = first - 1
+	send(groups)
+end
+
+local function updateAll(trim)
+	local groups = {}
+	if trim then pending, pendingIDs, recovering = {}, {}, 0 end
+	for _, id in ipairs(Spring.GetTeamUnits(getTeam())) do
+		local defID = getDef(id)
+		if defID and UnitDefs[defID].canStockpile then
+			if WG.catchingUp and not trim then
+				refill(id)
+			else
+				collect(groups, id, defID, trim)
+			end
+		end
+	end
+	send(groups)
+end
+
+local function changeTarget(_, _, words)
+	setTarget(words[1])
+	Spring.Echo("Automatic stockpile set to " .. MaxStockpile)
+	updateAll(true)
 end
 
 function widget:Initialize()
-    if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
-        maybeRemoveSelf()
-    end
-    --Spring.SendCommands{"luaui disablewidget Stockpiler"} -- Disable the old stockpiler widget which could conflict
-    widgetHandler:AddAction("stockpilecount", ChangeMaxStockPile, nil, "t")
-
-	-- stockpile all existing units
-	UpdateStockPileAllUnits()
-end
-
--- Coalesce missed refills by unit, never by historical ammunition count.
-local pending, pendingIDs = {}, {}
-local function refill(unitID)
-	if WG.catchingUp then
-		if not pending[unitID] then
-			pending[unitID] = true
-			pendingIDs[#pendingIDs + 1] = unitID
-		end
+	if Spring.GetSpectatingState() and (Spring.IsReplay() or Spring.GetGameFrame() > 0) then
+		widgetHandler:RemoveWidget(self)
 		return
 	end
-	pending[unitID] = nil
-	DoStockPile(unitID)
+	widgetHandler:AddAction("stockpilecount", changeTarget, nil, "t")
+	updateAll(false)
 end
 
-function widget:GameFrame()
-	if #pendingIDs == 0 or WG.catchingUp then return end
-	local team = GetMyTeamID()
-	-- One refill can require several stockpile commands.
-	for i = #pendingIDs, math.max(1, #pendingIDs - 3), -1 do
-		local id = pendingIDs[i]
-		pendingIDs[i] = nil
-		if pending[id] and Spring.GetUnitTeam(id) == team then
-			local ud = UnitDefs[GetUnitDefID(id)]
-			if ud and ud.canStockpile then DoStockPile(id) end
-		end
-		pending[id] = nil
-	end
+function widget:GameStart()
+	if Spring.GetSpectatingState() then widgetHandler:RemoveWidget(self) end
 end
 
--- Only an explicit /stockpilecount change may trim manual orders.
-function UpdateStockPileAllUnits(trimQueue)
-	local allUnits = GetTeamUnits(GetMyTeamID())
-	for _, unitID in pairs(allUnits) do
-		local unitDefID = GetUnitDefID(unitID)
-		local ud = UnitDefs[unitDefID]
-		if ( ud and ud.canStockpile ) then
-			if trimQueue then
-				pending[unitID] = nil
-				CancelExcessStockpile(unitID)
-				DoStockPile(unitID)
-			else
-				refill(unitID)
-			end
-		end
-	end
+function widget:PlayerChanged()
+	if Spring.GetGameFrame() > 0 then self:GameStart() end
 end
 
-function DoStockPile( unitID )
-	local stock,queued = GetUnitStockpile(unitID)
-	if ( queued and stock ) then
-		local count = stock + queued - MaxStockpile
-		while ( count < 0 ) do
-			if (count < -100) then
-				GiveOrderToUnit(unitID, CMD.STOCKPILE, {}, { "ctrl", "shift" })
-				count = count + 100
-			elseif (count < -20) then
-				GiveOrderToUnit(unitID, CMD.STOCKPILE, {}, { "ctrl" })
-				count = count + 20
-			elseif (count < -5) then
-				GiveOrderToUnit(unitID, CMD.STOCKPILE, {}, { "shift" })
-				count = count + 5
-			else
-				GiveOrderToUnit(unitID, CMD.STOCKPILE, {}, { "" })
-				count = count + 1
-			end
-		end
-	end
+function widget:UnitCreated(id, defID, team)
+	if defID and UnitDefs[defID].canStockpile and team == getTeam() then refill(id) end
 end
 
-function CancelExcessStockpile( unitID )
-	local stock,queued = GetUnitStockpile(unitID)
-	if ( queued and stock ) then
-		local count = stock + queued - MaxStockpile
-		while ( count > 0 ) do
-			if (count > 100) then
-				GiveOrderToUnit(unitID, CMD.STOCKPILE, {}, { "right", "ctrl", "shift" })
-				count = count - 100
-			elseif (count > 20) then
-				GiveOrderToUnit(unitID, CMD.STOCKPILE, {}, { "right", "ctrl" })
-				count = count - 20
-			elseif (count > 5) then
-				GiveOrderToUnit(unitID, CMD.STOCKPILE, {}, { "right", "shift" })
-				count = count - 5
-			else
-				GiveOrderToUnit(unitID, CMD.STOCKPILE, {}, { "right" })
-				count = count - 1
-			end
-		end
-	end
-end
-
-function widget:UnitCreated(unitID, unitDefID, unitTeam)
-	local ud = UnitDefs[unitDefID]
-	if ((ud ~= nil) and (unitTeam == GetMyTeamID())) then
-		if (ud.canStockpile) then
-			refill(unitID)
-		end
-	end
-end
-
-function widget:UnitGiven(unitID, unitDefID, unitTeam)
-	widget:UnitCreated(unitID, unitDefID, unitTeam)
-end
-
-function widget:UnitCaptured(unitID, unitDefID, unitTeam)
-	widget:UnitCreated(unitID, unitDefID, unitTeam)
-end
-
-function widget:StockpileChanged(unitID, unitDefID, unitTeam, weaponNum, oldCount, newCount)
-	if ( unitTeam == GetMyTeamID() ) then
-		refill(unitID)
-	end
-end
-
+widget.UnitGiven = widget.UnitCreated
+widget.StockpileChanged = widget.UnitCreated

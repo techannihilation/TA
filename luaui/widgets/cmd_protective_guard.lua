@@ -10,419 +10,254 @@ function widget:GetInfo()
 	}
 end
 
+local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
+local CMD_FORCE_MOVE = VFS.Include("LuaRules/Configs/customcmds.lua", nil, VFS.GAME).FORCE_MOVE
+local GetUnitPosition = Spring.GetUnitPosition
+local GetUnitCurrentCommand = Spring.GetUnitCurrentCommand
+local abs, atan2, cos, sin = math.abs, math.atan2, math.cos, math.sin
+local max, min, ceil = math.max, math.min, math.ceil
+local circle = math.pi * 2
+local maxX, maxZ = Game.mapSizeX - 32, Game.mapSizeZ - 32
+local guards, targets, stateChanges = {}, {}, {}
 
-
--- LOCAL DEFINITIONS
-
-local sqrt = math.sqrt
-local random = math.random
-local pi = math.pi
-local halfPi = pi / 2
-local twicePi = pi * 2
-local cos = math.cos
-local sin = math.sin
-local atan2 = math.atan2
-local abs = math.abs
-local max = math.max
-local min = math.min
-local ceil = math.ceil
-
-local mapBuffer = 32
-
-local targets = {}
-local guards = {}
-local defSpeed = {}
-local defKind = {} -- 1 is immobile, 2 is mobile without weapons, 3 is mobile with weapons
-local defSize = {}
-local defRange = {}
-local widgetCommands = {}
-
-local sizeX = Game.mapSizeX
-local sizeZ = Game.mapSizeZ
-local bufferedSizeX = sizeX - mapBuffer
-local bufferedSizeZ = sizeZ - mapBuffer
-
--- commands that cause guarding to stop
 local interruptCmd = {
-	[0] = true,
-	[10] = true,
-	[15] = true,
-	[16] = true,
-	[20] = true,
-	[21] = true,
-	[25] = true,
-	[40] = true,
-	[90] = true,
-	[125] = true,
-	[130] = true,
-	[140] = true,
+	[CMD.STOP] = true, [CMD.MOVE] = true, [CMD_FORCE_MOVE] = true,
+	[CMD.PATROL] = true, [CMD.FIGHT] = true, [CMD.ATTACK] = true,
+	[CMD.AREA_ATTACK] = true, [CMD.GUARD] = true, [CMD.REPAIR] = true,
+	[CMD.RECLAIM] = true, [CMD.RESURRECT] = true, [CMD.CAPTURE] = true,
+	[CMD.WAIT] = true, [CMD.INSERT] = true, [CMD.REMOVE] = true, [140] = true,
 }
 
-
-
---- LOCAL FUNCTIONS
-
-local function ConstrainToMap(x, z)
-	x = max(min(x, bufferedSizeX), mapBuffer)
-	z = max(min(z, bufferedSizeZ), mapBuffer)
-	return x, z
+local function unitSize(def)
+	return ceil(8 * math.sqrt(def.xsize * def.xsize + def.zsize * def.zsize))
 end
 
-local function RandomAway(x, z, dist, angle)
-	if angle == nil then angle = random() * twicePi end
-	local nx = x + dist * cos(angle)
-	local nz = z - dist * sin(angle)
-	return ConstrainToMap(nx, nz)
+local function constrain(x, z)
+	return max(32, min(maxX, x)), max(32, min(maxZ, z))
 end
 
-local function Distance(x1, z1, x2, z2)
-	local xd = x1 - x2
-	local zd = z1 - z2
-	return sqrt(xd*xd + zd*zd)
+local function distanceSq(x, z, tx, tz)
+	local dx, dz = x - tx, z - tz
+	return dx * dx + dz * dz
 end
 
-local function ApplyVector(x, z, vx, vz, frames)
-	if frames == nil then frames = 30 end
-	return ConstrainToMap(x + (vx * 30), z + (vz * 30))
+local function setMoveState(guard, state)
+	if guard.state == state then return end
+	guard.state = state
+	stateChanges[guard.id] = state
 end
 
-local function ManhattanDistance(x1, z1, x2, z2)
-	local xd = abs(x1 - x2)
-	local yd = abs(z1 - z2)
-	return xd + yd
-end
-
-local function GetLongestWeaponRange(unitDefID)
-	local weaponRange = 0
-	local unitDef = UnitDefs[unitDefID]
-	local weapons = unitDef["weapons"]
-	for i=1, #weapons do
-		local weaponDefID = weapons[i]["weaponDef"]
-		local weaponDef = WeaponDefs[weaponDefID]
-		if weaponDef["range"] > weaponRange then
-			weaponRange = weaponDef["range"]
+local function flushStates()
+	local groups = {}
+	for id, state in pairs(stateChanges) do
+		local group = groups[state]
+		if not group then
+			group = {}
+			groups[state] = group
 		end
+		group[#group + 1] = id
+		stateChanges[id] = nil
 	end
-	return weaponRange
-end
-
-local function GetUnitDefInfo()
-	local speeds = {}
-	local types = {}
-	local sizes = {}
-	local ranges = {}
-	for uDefID, uDef in pairs(UnitDefs) do
-		speeds[uDefID] = uDef.speed
-		if uDef.canMove then
-			if uDef.canAttack and not uDef.canAssist and not uDef.canRepair and not uDef.canFly then
-				types[uDefID] = 3
-			else
-				types[uDefID] = 2
-			end
-		else
-			types[uDefID] = 1
-		end
-		local x = uDef.xsize * 8
-		local z = uDef.zsize * 8
-		sizes[uDefID] = ceil(sqrt((x^2) + (z)^2))
-		ranges[uDefID] = GetLongestWeaponRange(uDefID)
-	end
-	return speeds, types, sizes, ranges
-end
-
-local function GiveCommand(unitID, cmdID, cmdParams)
-	local command = Spring.GiveOrderToUnit(unitID, cmdID, cmdParams, {})
-	if command == true then
-		local cmd = { unitID = unitID, cmdID = cmdID, cmdParams = cmdParams }
-		table.insert(widgetCommands, cmd)
+	for state, group in pairs(groups) do
+		batch.same(group, CMD.MOVE_STATE, {state}, 0)
 	end
 end
 
-local function SetGuardMoveState(guard, moveState)
-	if not WG.catchingUp and guard.moveState ~= moveState then
-		Spring.GiveOrderToUnit(guard.unitID, CMD.MOVE_STATE, {moveState}, {})
-		guard.moveState = moveState
-	end
+local function removeGuard(guard, lost)
+	local target = guard.target
+	target.guards[guard.id] = nil
+	guards[guard.id] = nil
+	if guard.angle then target.reslot = true end
+	if not next(target.guards) then targets[target.id] = nil end
+	if not lost and not WG.catchingUp then setMoveState(guard, guard.initialState) end
 end
 
-local function AssignGuard(guardID, targetID)
-	local guardDefID = Spring.GetUnitDefID(guardID)
-	local targetDefID = Spring.GetUnitDefID(targetID)
-	if defSpeed[guardDefID] > defSpeed[targetDefID] then
-		if targets[targetID] == nil then
-			-- make a new target
-			targets[targetID] = { defID = targetDefID, guards = {}, guardDistance = (defSize[targetDefID] / 2) + 100 }
-			if defKind[targetDefID] == 1 then
-				-- if it's a building, store the position
-				targets[targetID].x, targets[targetID].y, targets[targetID].z = Spring.GetUnitPosition(targetID)
-			end
-		end
-		local target = targets[targetID]
-		local states = Spring.GetUnitStates(guardID)
-		local guard = { unitID = guardID, defID = Spring.GetUnitDefID(guardID), guarding = true, initialMoveState = states["movestate"], moveState = states["movestate"] }
-		table.insert(target.guards, guard)
-		guards[guardID] = targetID
-		SetGuardMoveState(guard, 0)
-	end
-end
-
-local function RemoveGuard(guardID)
-	local targetID = guards[guardID]
+local function assignGuard(id, defID, targetID, initialState)
+	local def = UnitDefs[defID]
+	if not (def.canMove and def.canAttack) or def.canAssist or def.canRepair or def.canFly then return end
+	local targetDef = UnitDefs[Spring.GetUnitDefID(targetID)]
+	if not targetDef or def.speed <= targetDef.speed or not Spring.IsUnitAllied(targetID) then return end
 	local target = targets[targetID]
-	if target == nil then return false end
-	for gi, guard in pairs(target.guards) do
-		if guard.unitID == guardID then
-			if guard.angle then target.needSlotting = true end
-			if not WG.catchingUp then
-				Spring.GiveOrderToUnit(guard.unitID, CMD.MOVE_STATE, {guard.initialMoveState}, {})
-			end
-			table.remove(target.guards, gi)
-			if #target.guards == 0 then
-				targets[targetID] = nil
-			end
-			guards[guardID] = nil
-			return true
-		end
+	if not target then
+		local radius = unitSize(targetDef) / 2
+		target = {
+			id = targetID, guards = {}, radius = radius, distance = radius + 100,
+			mobile = targetDef.canMove, angle = math.random() * circle,
+		}
+		targets[targetID] = target
 	end
-	return false
+	local _, state = Spring.GetUnitStates(id, false)
+	local guard = {
+		id = id, target = target, initialState = initialState or state, state = state,
+		size = unitSize(def), combatRadius = def.maxWeaponRange + def.speed,
+	}
+	target.guards[id], guards[id] = guard, guard
 end
 
-local function RemoveTarget(targetID)
-	local target = targets[targetID]
-	if target == nil then return false end
-	for gi, guard in pairs(target.guards) do
-		guards[guard.unitID] = nil
-	end
-	targets[targetID] = nil
-	return true
-end
-
-
-
--- SPRING CALLINS
-
-function widget:Initialize()
-	if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
-	    widget:PlayerChanged()
-  	end
-	defSpeed, defKind, defSize, defRange = GetUnitDefInfo()
-end
-
-function widget:PlayerChanged(playerID)
+function widget:PlayerChanged()
 	if Spring.GetSpectatingState() and Spring.GetGameFrame() > 0 then
 		widgetHandler:RemoveWidget(self)
 	end
 end
 
-function widget:GameStart()
-	widget:PlayerChanged()
+function widget:Initialize()
+	self:PlayerChanged()
 end
 
-function widget:UnitCommand(unitID, unitDefID, unitTeam, cmdID, cmdOpts, cmdParams, cmdTag)
-	if not interruptCmd[cmdID] or cmdID<0 then return end
-	-- check if this is a command issued from this widget
-	for ci, cmd in pairs(widgetCommands) do
-		if unitID == cmd.unitID and cmdID == cmd.cmdID then
-			local paramsMatch = true
-			for pi, param in pairs(cmdParams) do
-				if cmd.cmdParams[pi] ~= param then
-					paramsMatch = false
-					break
-				end
-			end
-			if paramsMatch then
-				table.remove(widgetCommands, ci)
+function widget:GameStart()
+	self:PlayerChanged()
+end
+
+-- Stop issuing formation moves as soon as the player clicks. UnitCommand
+-- can arrive after the next formation tick, especially on high latency links.
+function widget:UnitCommandNotify(id, cmd)
+	local guard = guards[id]
+	if guard and interruptCmd[cmd] then guard.holdUntil = Spring.GetGameFrame() + 150 end
+end
+
+function widget:CommandNotify(cmd)
+	if next(guards) and interruptCmd[cmd] then
+		local units = Spring.GetSelectedUnits()
+		for i = 1, #units do self:UnitCommandNotify(units[i], cmd) end
+	end
+	return false
+end
+
+function widget:UnitCommand(id, defID, team, cmd, params, opts, tag, playerID)
+	if not interruptCmd[cmd] or opts.internal or team ~= Spring.GetMyTeamID() then return end
+	local guard = guards[id]
+	local own = playerID == Spring.GetMyPlayerID()
+	if guard then
+		-- Match just the pending network echo for this guard, not other players'
+		-- commands. Positions in the packet are single-precision floats.
+		if own and guard.pending == cmd and opts.coded == 0 then
+			if (cmd == CMD.MOVE and abs(params[1] - guard.mx) < 0.02 and abs(params[3] - guard.mz) < 0.02)
+					or (cmd == CMD.GUARD and params[1] == guard.target.id) then
+				guard.pending = nil
 				return
 			end
 		end
+		removeGuard(guard)
 	end
-	-- this is not a widget command
-	if cmdID == CMD.GUARD then
-		if defKind[unitDefID] == 3 then
-			local targetID = cmdParams[1]
-			local currentTargetID = guards[unitID]
-			if currentTargetID ~= targetID then
-				if currentTargetID ~= nil then
-					-- if already guarding something, stop
-					RemoveGuard(unitID)
-				end
-				AssignGuard(unitID, targetID)
-			end
-		end
-	else
-		if guards[unitID] then
-			RemoveGuard(unitID)
-		end
+	-- Never replace a manually queued route or automate a teammate's orders.
+	if cmd == CMD.GUARD and not opts.shift and not WG.catchingUp and (own or playerID == -1) then
+		assignGuard(id, defID, params[1], guard and guard.initialState)
 	end
 end
 
-function widget:UnitDestroyed(unitID, unitDefID, teamID, attackerID, attackerDefID, attackerTeamID)
-	if guards[unitID] then
-		RemoveGuard(unitID)
-	elseif targets[unitID] then
-		RemoveTarget(unitID)
+function widget:UnitDestroyed(id)
+	if guards[id] then removeGuard(guards[id], true) end
+	stateChanges[id] = nil
+	local target = targets[id]
+	if target then
+		for _, guard in pairs(target.guards) do removeGuard(guard) end
 	end
 end
 
-function widget:UnitTaken(unitID, unitDefID, unitTeam, newTeam)
-	if guards[unitID] then
-		RemoveGuard(unitID)
-	end
+widget.UnitTaken = widget.UnitDestroyed
+
+function widget:UnitDamaged(id)
+	local target, guard = targets[id], guards[id]
+	if target then target.underFireUntil = Spring.GetGameFrame() + 150 end
+	if guard and guard.angle then guard.target.underFireUntil = Spring.GetGameFrame() + 150 end
 end
 
-function widget:GameFrame(gameFrame)
-	if WG.catchingUp then return end
-	if gameFrame % 30 == 0 then
-		for targetID, target in pairs(targets) do
-			if target.underFire ~= nil then
-				-- target is no longer under fire after 5 seconds
-				if gameFrame > target.underFire + 150 then
-					target.underFire = nil
-				end
-			end
-			local tx = target.x
-			local tz = target.z
-			local ty = target.y
-			local vx = 0
-			local vz = 0
-			local vy = 0
-			if tx == nil then
-				vx, vy, vz = Spring.GetUnitVelocity(targetID)
-				tx, ty, tz = Spring.GetUnitPosition(targetID)
-				tx, tz = ApplyVector(tx, tz, vx, vz)
-			end
-			local slotThese = {}
-			for gi, guard in pairs(target.guards) do
-				local gx, gy, gz = Spring.GetUnitPosition(guard.unitID)
-				local dist = Distance(tx, tz, gx, gz)
-				if dist > target.guardDistance * 3 then
-					if not guard.guarding then
-						GiveCommand(guard.unitID, CMD.GUARD, {targetID})
-						SetGuardMoveState(guard, 0)
-						guard.guarding = true
-					end
-					if guard.angle then target.needSlotting = true end
+local function byAngle(a, b)
+	return a.order < b.order
+end
+
+local function assignSlots(target, slots, tx, tz)
+	-- Sort once on membership/heading changes, instead of searching every
+	-- remaining slot for every guard. Keep the angular order around the target.
+	local step = circle / #slots
+	local volume = 0
+	for i = 1, #slots do
+		local guard = slots[i]
+		volume = volume + guard.size
+		local angle = guard.angle or atan2(tz - guard.z, guard.x - tx)
+		guard.order = (angle - target.angle + step * 0.5) % circle
+	end
+	if #slots > 1 then table.sort(slots, byAngle) end
+	for i = 1, #slots do
+		slots[i].angle = target.angle + (i - 1) * step
+	end
+	target.distance = target.radius + max(100, ceil(volume / 7.5))
+	target.reslot = false
+end
+
+local function updateTarget(target, frame, ids, orders)
+	local tx, _, tz = GetUnitPosition(target.id)
+	if not tx then return end
+	local vx, vz = 0, 0
+	if target.mobile then
+		vx, _, vz = Spring.GetUnitVelocity(target.id)
+		tx, tz = constrain(tx + vx * 30, tz + vz * 30)
+	end
+	local underFire = target.underFireUntil and frame <= target.underFireUntil
+	local slots, follow = {}, {}
+	for id, guard in pairs(target.guards) do
+		local x, _, z = GetUnitPosition(id)
+		if x and not Spring.GetUnitNoSelect(id) and (not guard.holdUntil or frame >= guard.holdUntil) then
+			if guard.pending and frame >= guard.expires then guard.pending = nil end
+			if distanceSq(x, z, tx, tz) > 9 * target.distance * target.distance then
+				if guard.angle then
 					guard.angle = nil
-				else
-					guard.guarding = false
-					if guard.angle == nil then target.needSlotting = true end
-					if target.underFire then
-						SetGuardMoveState(guard, 2)
-					else
-						SetGuardMoveState(guard, 1)
-					end
-					table.insert(slotThese, guard)
+					target.reslot = true
 				end
-			end
-			-- find angle slots if needed and move units to them
-			local divisor = #slotThese
-			local guardVolume = 0
-			if divisor > 0 then
-				local angles
-				if divisor < 3 and (target.lastVX ~= vx or target.lastVZ ~= vz) then target.needSlotting = true end -- one or two guards should guard in front of unit first
-				if target.needSlotting then
-					local angleAdd = twicePi / divisor
-					local angle
-					if divisor < 3 and (abs(vx) > 0 or abs(vz) > 0) then 
-						 -- one or two guards should guard in front of unit first
-						angle = atan2(-vz, vx)
-						target.lastAngle = angle
-					elseif target.lastAngle then
-						angle = target.lastAngle
-					else
-						angle = random() * twicePi
-						target.lastAngle = angle
-					end
-					angles = {}
-					for i = 1, divisor do
-						local a = angle + (angleAdd * (i - 1))
-						if a > twicePi then a = a - twicePi end 
-						table.insert(angles, a)
-					end
+				setMoveState(guard, 0)
+				if not guard.pending and GetUnitCurrentCommand(id) ~= CMD.GUARD then
+					follow[#follow + 1] = id
+					guard.pending, guard.expires = CMD.GUARD, frame + 150
 				end
-				local guardDist = target.guardDistance
-				if target.underFire then guardDist = guardDist * 0.75 end
-				for gi, guard in pairs(slotThese) do
-					local attacking
-					local cmdQueue = Spring.GetUnitCommands(guard.unitID, 1)
-					if cmdQueue[1] then
-						if cmdQueue[1].id == CMD.ATTACK then attacking = true end
-					end
-					local maxDist = defSize[guard.defID]
-					if attacking then
-						if target.underFire then
-							maxDist = (defRange[guard.defID] + defSpeed[guard.defID]) * 0.25
-						else
-							maxDist = (defRange[guard.defID] + defSpeed[guard.defID]) * 0.75
-						end
-					end
-					if target.needSlotting then
-						guardVolume = guardVolume + defSize[guard.defID]
-						local bestAngle
-						if guard.angle == nil then
-							local leastDist = 1000
-							for ai, a in pairs(angles) do
-								local mx, mz = RandomAway(tx, tz, guardDist, a)
-								local slotDist = Distance(tx, tz, mx, mz)
-								if slotDist < leastDist then
-									leastDist = slotDist
-									bestAngle = ai
-								end
-							end
-						else
-							local leastDist = twicePi
-							for ai, a in pairs(angles) do
-								local angleDist
-								if a > pi and guard.angle < pi then
-									angleDist = (a - pi) + guard.angle
-								elseif a < pi and guard.angle > pi then
-									angleDist = a + (guard.angle - pi)
-								else
-									angleDist = abs(a - guard.angle)
-								end
-								if angleDist < leastDist then
-									leastDist = angleDist
-									bestAngle = ai
-								end
-							end
-						end
-						if bestAngle then
-							guard.angle = table.remove(angles, bestAngle)
-						else
-							guard.angle = table.remove(angles)
-						end
-					end
-					-- move into position if needed
-					local mx, mz = RandomAway(tx, tz, guardDist, guard.angle)
-					local slotDist = Distance(tx, tz, mx, mz)
-					if slotDist > maxDist then
-						local my = Spring.GetGroundHeight(mx, mz)
-						GiveCommand(guard.unitID, CMD.MOVE, {mx, my, mz})
-					end
-				end
+			else
+				setMoveState(guard, underFire and 2 or 1)
+				if not guard.angle then target.reslot = true end
+				guard.x, guard.z = x, z
+				slots[#slots + 1] = guard
 			end
-			if target.needSlotting then
-				target.guardDistance = (defSize[target.defID] / 2) + max(100, ceil(guardVolume / 7.5))
+		end
+	end
+	if #follow > 0 then batch.same(follow, CMD.GUARD, {target.id}, 0) end
+	if #slots == 0 then
+		target.distance = target.radius + 100
+		return
+	end
+	if #slots < 3 and (vx ~= 0 or vz ~= 0) then
+		local angle = atan2(-vz, vx)
+		if angle ~= target.angle then target.angle, target.reslot = angle, true end
+	end
+	if target.reslot then assignSlots(target, slots, tx, tz) end
+	local distance = target.distance * (underFire and 0.75 or 1)
+	for i = 1, #slots do
+		local guard = slots[i]
+		if not guard.pending then
+			local mx, mz = constrain(tx + distance * cos(guard.angle), tz - distance * sin(guard.angle))
+			local cmd, _, _, x, _, z = GetUnitCurrentCommand(guard.id)
+			local tolerance = guard.size
+			if cmd == CMD.GUARD then
+				-- Seat the guard in its slot before switching to the wider
+				-- tolerance used to avoid reissuing a move for small drifts.
+				tolerance = guard.size * 0.5
+			elseif cmd == CMD.ATTACK then
+				tolerance = guard.combatRadius * (underFire and 0.25 or 0.75)
 			end
-			target.needSlotting = false
-			target.lastVX = vx
-			target.lastVZ = vz
+			if distanceSq(guard.x, guard.z, mx, mz) > tolerance * tolerance
+					and not (cmd == CMD.MOVE and distanceSq(x, z, mx, mz) <= guard.size * guard.size) then
+				ids[#ids + 1] = guard.id
+				orders[#orders + 1] = {CMD.MOVE, {mx, Spring.GetGroundHeight(mx, mz), mz}, 0}
+				guard.pending, guard.expires = CMD.MOVE, frame + 150
+				guard.mx, guard.mz = mx, mz
+			end
 		end
 	end
 end
 
-function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponDefID, projectileID, attackerID, attackerDefID, attackerTeam)
-	for targetID, target in pairs(targets) do
-		if target.unitID == unitID then
-			target.underFire = Spring.GetGameFrame()
-		else
-			for gi, guard in pairs(target.guards) do
-				if guard.unitID == unitID and not guard.guarding then
-					target.underFire = Spring.GetGameFrame()
-					break
-				end
-			end
-		end
-		if target.underFire then break end
+function widget:GameFrame(frame)
+	if WG.catchingUp then return end
+	if frame % 30 == 0 and next(targets) then
+		local ids, orders = {}, {}
+		for _, target in pairs(targets) do updateTarget(target, frame, ids, orders) end
+		if #ids > 0 then batch.paired(ids, orders) end
 	end
+	if next(stateChanges) then flushStates() end
 end

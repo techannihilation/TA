@@ -26,15 +26,11 @@ end
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
 
-local GetSelectedUnits = Spring.GetSelectedUnits
-local GetUnitCommands  = Spring.GetUnitCommands
-local GetUnitPosition  = Spring.GetUnitPosition
-local GiveOrderToUnit  = Spring.GiveOrderToUnit
-local GetUnitHealth    = Spring.GetUnitHealth
+local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
+local GetUnitCurrentCommand = Spring.GetUnitCurrentCommand
+local ceil = math.ceil
 
-local buildList = {}
-
-function widget:PlayerChanged(playerID)
+function widget:PlayerChanged()
   if Spring.GetSpectatingState() then
     widgetHandler:RemoveWidget(self)
   end
@@ -42,99 +38,89 @@ end
 
 function widget:Initialize()
   if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
-    widget:PlayerChanged()
-  end
-  for _,unitID in ipairs(Spring.GetTeamUnits(Spring.GetMyTeamID())) do
-    local _, _, _, _, buildProgress = GetUnitHealth(unitID)
-    if (buildProgress < 1) then widget:UnitCreated(unitID) end    
+    self:PlayerChanged()
   end
 end
 
 function widget:GameStart()
-    widget:PlayerChanged()
+  self:PlayerChanged()
 end
 
-local function toLocString(posX,posY,posZ)
-  return (math.ceil(posX - 0.5) .. "_" .. math.ceil(posZ - 0.5))
+local function sameOrder(id, params, buildID, bx, bz, currentID, opts, tag, ...)
+  if buildID and currentID == buildID then
+    local x, _, z = ...
+    return z and ceil(x - 0.5) == bx and ceil(z - 0.5) == bz
+  end
+  if currentID ~= id or #params ~= select("#", ...) then return false end
+  for i = 1, #params do
+    if params[i] ~= select(i, ...) then return false end
+  end
+  return true
 end
 
-function widget:UnitCreated(unitID, unitDefID, unitTeam)
-  local locString = toLocString(GetUnitPosition(unitID))
-  buildList[locString] = unitID
-end
-
-function widget:UnitFinished(unitID, unitDefID, unitTeam)
-  local locString = toLocString(GetUnitPosition(unitID))
-  buildList[locString] = nil
-end
-
-function widget:UnitDestroyed(unitID, unitDefID, unitTeam)
-  local locString = toLocString(GetUnitPosition(unitID))
-  buildList[locString] = nil
-end
-
-function widget:CommandNotify(id, params, options)
-  if (options.coded == 16) then
-    if (id == CMD.REPAIR) then
-      local selUnits = GetSelectedUnits()
-      local blockUnits = {}
-      for _,unitID in ipairs(selUnits) do
-        local cQueue = GetUnitCommands(unitID, 1)
-        if (#cQueue > 0) then
-          if (cQueue[1].id < 0) and (params[1] == buildList[toLocString(cQueue[1].params[1], 0, cQueue[1].params[3])]) then
-            blockUnits[unitID] = true
-          elseif (cQueue[1].id == CMD.REPAIR) and (params[1] == cQueue[1].params[1]) then
-            blockUnits[unitID] = true
-          end
-        end
-      end
-      if next(blockUnits) then
-        for _,unitID in ipairs(selUnits) do
-          if not blockUnits[unitID] then
-            GiveOrderToUnit(unitID, id, params, options)
-          else
-            local cQueue = GetUnitCommands(unitID,50)
-            for _,v in ipairs(cQueue) do
-              if (v.tag ~= cQueue[1].tag) then
-                GiveOrderToUnit(unitID,v.id,v.params,{"shift"})
-              end
-            end
-          end
-        end
-        return true
-      else
-        return false
-      end
-    elseif (id == CMD.ATTACK) then
-      local selUnits = GetSelectedUnits()
-      local blockUnits = {}
-      for _,unitID in ipairs(selUnits) do
-        local cQueue = GetUnitCommands(unitID,50)
-        if (#cQueue > 0) and (params[1] == cQueue[1].params[1]) then
-          blockUnits[unitID] = true
-        end
-      end
-      if next(blockUnits) then
-        for _,unitID in ipairs(selUnits) do
-          if not blockUnits[unitID] then
-            GiveOrderToUnit(unitID, id, params, options)
-          else
-            local cQueue = GetUnitCommands(unitID,50)
-            for _,v in ipairs(cQueue) do
-              if (v.tag ~= cQueue[1].tag) then
-                GiveOrderToUnit(unitID,v.id,v.params,{"shift"})
-              end
-            end
-          end
-        end
-        return true
-      else
-        return false
-      end  
+local function cancelTail(unitID, groups)
+  -- Remove only tags seen at click time. Shift-replaying the queue can add
+  -- commands again if they finished or were cancelled while the order travelled.
+  local count = Spring.GetUnitCommandCount(unitID)
+  -- 40 tag floats fit alongside OrderBatch.same's 4000 IDs in an 8192-byte packet.
+  for first = 2, count, 40 do
+    local tags = {}
+    for i = first, math.min(first + 39, count) do
+      local _, _, tag = GetUnitCurrentCommand(unitID, i)
+      tags[#tags + 1] = tag
     end
+    local key = table.concat(tags, ",")
+    local group = groups[key]
+    if not group then
+      group = { tags = tags, units = {} }
+      groups[key] = group
+    end
+    group.units[#group.units + 1] = unitID
   end
 end
 
+function widget:CommandNotify(id, params, options)
+  if options.coded ~= CMD.OPT_RIGHT or (id ~= CMD.REPAIR and id ~= CMD.ATTACK) then
+    return false
+  end
 
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
+  -- Repairing an unfinished building may also mean continuing its build order.
+  local buildID, bx, bz
+  if id == CMD.REPAIR and #params == 1 and Spring.GetUnitIsBeingBuilt(params[1]) then
+    local x, _, z = Spring.GetUnitPosition(params[1])
+    local defID = Spring.GetUnitDefID(params[1])
+    if x and defID then
+      buildID, bx, bz = -defID, ceil(x - 0.5), ceil(z - 0.5)
+    end
+  end
+
+  local units = Spring.GetSelectedUnits()
+  local pending, groups = {}, {}
+  for i = 1, #units do
+    local unitID = units[i]
+    if sameOrder(id, params, buildID, bx, bz, GetUnitCurrentCommand(unitID)) then
+      cancelTail(unitID, groups)
+    else
+      pending[#pending + 1] = unitID
+    end
+  end
+  if #pending == #units then return false end
+
+  if #pending > 0 then batch.same(pending, id, params, options.coded) end
+  if not next(groups) then return true end
+  local ids, orders = {}, {}
+  for _, group in pairs(groups) do
+    local unitID = group.units[1]
+    -- With a shared command ID and options, even 320 distinct five-tag
+    -- removals fit (24 bytes per unit). Only pair controllable, selectable IDs.
+    if #group.units == 1 and #group.tags <= 5 and Spring.GetUnitTeam(unitID) == Spring.GetMyTeamID()
+        and not Spring.GetUnitNoSelect(unitID) then
+      ids[#ids + 1] = unitID
+      orders[#orders + 1] = {CMD.REMOVE, group.tags, 0}
+    else
+      batch.same(group.units, CMD.REMOVE, group.tags, 0)
+    end
+  end
+  if #ids > 0 then batch.paired(ids, orders) end
+  return true
+end

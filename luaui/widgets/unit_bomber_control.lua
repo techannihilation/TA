@@ -10,152 +10,115 @@ function widget:GetInfo()
 	}
 end
 
---fixed for 0.83 (by vbs)
+local bombers = {
+	armlance = true, armsb = true, armcyclone = true, armpnix = true, armcybr = true,
+	armgripn = true, armthund = true, armseap = true, corhurc = true, corsb = true,
+	corshad = true, cortitan = true, coreclipse = true, corseap = true,
+	tllbomber = true, tllabomber = true, tlltorpp = true, tllseab = true,
+}
 
-local bombers={armlance=true, armsb=true, armcyclone=true, corsb=true, armpnix=true, armcybr=true, armgripn=true, armthund=true, armsb=true, corhurc=true, corsb=true, corshad=true, cortitan=true, tllbomber=true, tllabomber=true, tlltorpp=true, coreclipse=true, tllseab=true, corseap=true, armseap=true, talon_shade, talon_handgod, talon_eclipse, talon_trident, gok_dirgesinger, rumad_bomber_lvl1, rumad_bomber_lvl2, rumad_bomber_lvl3}
-local bomber_uds={}
-
-local GetUnitWeaponState   = Spring.GetUnitWeaponState
-local GetUnitDefID         = Spring.GetUnitDefID
-local GiveOrderToUnit      = Spring.GiveOrderToUnit
-local GetGameFrame         = Spring.GetGameFrame
-local GetMyTeamID          = Spring.GetMyTeamID
-local GetUnitTeam          = Spring.GetUnitTeam
-local GetGameFrame         = Spring.GetGameFrame
-local GetUnitCommands      = Spring.GetUnitCommands
-local GetUnitStates        = Spring.GetUnitStates
-local GetTeamUnits         = Spring.GetTeamUnits
+local getWeaponState = Spring.GetUnitWeaponState
+local getCommand = Spring.GetUnitCurrentCommand
+local getStates = Spring.GetUnitStates
+local getNoSelect = Spring.GetUnitNoSelect
+local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
 
 local CMD_ATTACK = CMD.ATTACK
 local CMD_WANTED_SPEED = 38825
 local CMD_REMOVE = CMD.REMOVE
-local CMD_WAIT = CMD.WAIT
+local SHIFT = CMD.OPT_SHIFT
 
-local my_bombers={}
+local primaryWeapon = {}
+local tracked = {}
+local myTeam
+local refreshAfterCatchUp = false
 
-local function AddUnit(unit_id, unit_udid_)
-	local unit_udid=unit_udid_
-	if GetUnitTeam(unit_id)==GetMyTeamID() then --my unit
-		if unit_udid==nil then
-			unit_udid=GetUnitDefID(unit_id)
-		end
-		local ud=UnitDefs[unit_udid]
-		if ud and bomber_uds[unit_udid] then
-			if  ud.primaryWeapon then
-				local _,reloaded_,reloadFrame = GetUnitWeaponState(unit_id,ud.primaryWeapon)
-				my_bombers[unit_id]={reloaded=reloaded_, reload_frame}
-				--Spring.Echo("bomber added")
-			end
-		end
+local function track(id, defID)
+	local weapon = primaryWeapon[defID]
+	if weapon then
+		tracked[id] = {weapon = weapon, reloadFrame = getWeaponState(id, weapon, "reloadFrame")}
 	end
 end
 
-function widget:UnitCreated(unit_id, unit_udid, unit_tid)
-	if unit_tid==GetMyTeamID() then
-		AddUnit(unit_id,unit_udid)
+function widget:UnitCreated(id, defID, team)
+	if team == myTeam then track(id, defID) end
+end
+
+function widget:UnitDestroyed(id)
+	tracked[id] = nil
+end
+
+widget.UnitGiven = widget.UnitCreated
+widget.UnitTaken = widget.UnitDestroyed
+
+function widget:PlayerChanged()
+	if Spring.IsReplay() or (Spring.GetSpectatingState() and Spring.GetGameFrame() > 0) then
+		widgetHandler:RemoveWidget(self)
+		return
+	end
+	local team = Spring.GetMyTeamID()
+	if team == myTeam then return end
+	myTeam = team
+	tracked = {}
+	for _, id in ipairs(Spring.GetTeamUnits(team)) do
+		track(id, Spring.GetUnitDefID(id))
 	end
 end
 
-local function RemoveUnit(unit_id)
-	my_bombers[unit_id]=nil
-end
-
-function widget:UnitDestroyed(unit_id, unit_udid, unit_tid)
-	RemoveUnit(unit_id)
-end
-
-
-function widget:UnitGiven(unit_id, unit_udid, old_team, new_team)
-	RemoveUnit(unit_id)
-	if new_team==GetMyTeamID() then
-		AddUnit(unit_id,unit_udid)
-	end
-end
-
-
-local function UpdateUnitsList()
-	local my_team=GetMyTeamID()
-	my_bombers={}
-	for _,unit_id in ipairs(GetTeamUnits(my_team)) do
-		AddUnit(unit_id,nil)
-	end
-end
-
-function widget:PlayerChanged(playerID)
-    if Spring.GetSpectatingState() and Spring.GetGameFrame() > 0 then
-        widgetHandler:RemoveWidget(self)
-    end
-end
+widget.GameStart = widget.PlayerChanged
 
 function widget:Initialize()
-    if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
-        widget:PlayerChanged()
-    end
-	for i,ud in pairs(UnitDefs) do
-		if bombers[ud.name] then
-			bomber_uds[i]=ud
-			--bomber_uds[i]=true
-			ud.reloadTime    = 0
-			ud.primaryWeapon = 0
-			ud.shieldPower   = 0
-			for i=1,#ud.weapons do
-				local WeaponDefID = ud.weapons[i].weaponDef;
-				local WeaponDef   = WeaponDefs[ WeaponDefID ];
-				if (WeaponDef.reload>ud.reloadTime) then
-					ud.reloadTime    = WeaponDef.reload;
-					ud.primaryWeapon = i;
+	for defID, def in pairs(UnitDefs) do
+		if bombers[def.name] then
+			local longest = 0
+			for i = 1, #def.weapons do
+				local reload = WeaponDefs[def.weapons[i].weaponDef].reload
+				if reload > longest then
+					longest, primaryWeapon[defID] = reload, i
 				end
 			end
 		end
 	end
-	UpdateUnitsList()
+	self:PlayerChanged()
 end
 
-function widget:GameStart()
-    widget:PlayerChanged()
+local function hasNextOrder(id)
+	for index = 2, 50 do
+		local cmd = getCommand(id, index)
+		if not cmd then return false end
+		if cmd ~= CMD_WANTED_SPEED then return true end
+	end
+	return false
 end
 
-local current_team=1234567
-
-function widget:Update(dt)
-	local gameFrame = GetGameFrame()
-    if ((gameFrame%15)<1) then
-		local my_team=GetMyTeamID()
-		if my_team~=current_team then
-			current_team=my_team
-			UpdateUnitsList()
-		end
-    end
-	if ((gameFrame%3)<1) then
-		for bomber_id,bomber_data in pairs(my_bombers) do
-		    local udid = GetUnitDefID(bomber_id)
-			local ud = UnitDefs[udid or -1]
-			if ud and ud.primaryWeapon then
-				local _,reloaded,reload_frame = GetUnitWeaponState(bomber_id, ud.primaryWeapon)
-				local did_shot=(bomber_data.reloaded and not reloaded) or (bomber_data.reload_frame~=reload_frame)
-				bomber_data.reloaded=reloaded
-				bomber_data.reload_frame=reload_frame
-				if did_shot and not WG.catchingUp then
-					local commands=GetUnitCommands(bomber_id,50)
-					if commands and commands[1] and commands[1].id==CMD_ATTACK and commands[2] then
-						local got_next_orders=false
-						for i=2,#commands do
-							if commands[i].id ~= CMD_WANTED_SPEED then
-								got_next_orders=true
-								break
-							end
-						end
-						if got_next_orders then
-							--Spring.Echo(CMD[commands[2].id])
-							GiveOrderToUnit(bomber_id, CMD_REMOVE,{commands[1].tag},{})
-							local states=GetUnitStates(bomber_id)
-							if states and (states['repeat']) then
-								GiveOrderToUnit(bomber_id, commands[1].id,commands[1].params,{'shift'})
-							end
-						end
-					end
+-- Rebase after catch-up without polling the entire fleet during replayed
+-- frames. A previous bombing run must not consume a new attack.
+function widget:GameFramePost(frame)
+	if WG.catchingUp then
+		refreshAfterCatchUp = true
+		return
+	end
+	if frame % 3 ~= 0 and not refreshAfterCatchUp then return end
+	local ids, orders
+	for id, state in pairs(tracked) do
+		local previous = state.reloadFrame
+		local reloadFrame = getWeaponState(id, state.weapon, "reloadFrame")
+		state.reloadFrame = reloadFrame
+		-- EMP also advances reloadFrame, but the weapon stays on cooldown.
+		if previous and previous <= frame and reloadFrame and reloadFrame > frame and not refreshAfterCatchUp then
+			local cmd, _, tag = getCommand(id)
+			if cmd == CMD_ATTACK and tag and hasNextOrder(id) and getNoSelect(id) == false then
+				if not ids then ids, orders = {}, {} end
+				ids[#ids + 1] = id
+				orders[#orders + 1] = {CMD_REMOVE, {tag}, 0}
+				local _, _, _, repeating = getStates(id, false, true)
+				if repeating then
+					ids[#ids + 1] = id
+					orders[#orders + 1] = {CMD_ATTACK, {select(4, getCommand(id))}, SHIFT}
 				end
 			end
 		end
 	end
+	refreshAfterCatchUp = false
+	if ids then batch.paired(ids, orders) end
 end

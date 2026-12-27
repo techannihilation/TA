@@ -24,6 +24,7 @@ local spGetUnitIsBuilding   = Spring.GetUnitIsBuilding
 local spGetUnitHealth       = Spring.GetUnitHealth
 local spGetUnitCommands     = Spring.GetUnitCommands
 local spGiveOrderToUnit     = Spring.GiveOrderToUnit
+local spGiveOrderArrayToUnit = Spring.GiveOrderArrayToUnit
 local spGetTeamResources    = Spring.GetTeamResources
 local spGetUnitResources    = Spring.GetUnitResources
 local spGetUnitPosition     = Spring.GetUnitPosition
@@ -433,7 +434,11 @@ end
 -- Resource property analysis for MM / energy logic
 --------------------------------------------------------------------------------
 
+local makerDefs = VFS.Include("LuaRules/Configs/maker_defs.lua")
+local resourceProperties = {}
+
 local function getResourceProperties(unitDefID, unitDef)
+  if resourceProperties[unitDefID] then return resourceProperties[unitDefID] end
   if not unitDef and unitDefID then
     unitDef = UnitDefs[unitDefID]
   end
@@ -473,18 +478,23 @@ local function getResourceProperties(unitDefID, unitDef)
   if cp.metal_maker == "1" or cp.metalMaker == "1" then
     isMetalMaker = true
   end
-  if WG and WG.energyConversion and WG.energyConversion[unitDefID] then
+  -- TechA's conversion gadget supplies the capacity and efficiency, not
+  -- UnitDef.metalMake. Rank makers by the same full-output rate as the gadget.
+  local maker = makerDefs[unitDefID]
+  if maker then
+    metalPerSecond = maker.c * maker.e
     isMetalMaker = true
   end
 
   local isEnergyProducer = (energyPerSecond or 0) > 0
 
-  return {
+  resourceProperties[unitDefID] = {
     metalPerSecond   = metalPerSecond,
     energyPerSecond  = energyPerSecond,
     isMetalMaker     = isMetalMaker,
     isEnergyProducer = isEnergyProducer,
   }
+  return resourceProperties[unitDefID]
 end
 
 --------------------------------------------------------------------------------
@@ -532,36 +542,31 @@ end
 -- MM / energy assist redirection
 --------------------------------------------------------------------------------
 
-local function insertAssistOrder(builderID, targetID)
-  if not builderID or not targetID then
-    return
+local function redirectBuilderToAssist(builderID, builderState, currentTargetID, targetDefID, assistTargetID)
+  -- Only replace the active build. When assisting via REPAIR or GUARD, a
+  -- queued build of the same type may belong to a different construction site.
+  local queue = spGetUnitCommands(builderID, 2)
+  local current = queue and queue[1]
+  if not current then return end
+  if current.id == CMD_REPAIR and current.params[1] ~= currentTargetID then return end
+  local index = current.id == CMD_MOVE and 2 or 1
+  local tags = queue[index] and queue[index].id == -targetDefID and buildTagsToRemove(queue, index)
+  if not tags and (current.id == CMD_MOVE or current.id < 0 or current.id == CMD.WAIT) then return end
+  -- ALT addresses queue position zero. Without it Recoil looks for tag zero.
+  local params = {0, CMD_REPAIR, 0, assistTargetID}
+  local sent
+  if tags then
+    sent = spGiveOrderArrayToUnit(builderID, {
+      {CMD_REMOVE, tags, CMD.OPT_CTRL},
+      {CMD_INSERT, params, CMD.OPT_ALT},
+    })
+  else
+    sent = spGiveOrderToUnit(builderID, CMD_INSERT, params, CMD.OPT_ALT)
   end
-  -- Insert REPAIR at the front of the queue
-  spGiveOrderToUnit(builderID, CMD_INSERT, {0, CMD_REPAIR, 0, targetID}, {"shift"})
-end
-
-local function redirectBuilderToAssist(builderID, builderState, currentTargetID, assistTargetID)
-  if not builderID or not builderState or not currentTargetID or not assistTargetID then
-    return
+  if sent then
+    builderState.previousBuilding = currentTargetID
+    abandonedTargetIDs[currentTargetID] = true
   end
-
-  local targetDefID = spGetUnitDefID(currentTargetID)
-  if not targetDefID then
-    return
-  end
-
-  local cmdQueue, curIndex = scanBuildQueue(builderID, targetDefID)
-  if cmdQueue and curIndex then
-    local tagsToRemove = buildTagsToRemove(cmdQueue, curIndex)
-    if tagsToRemove then
-      spGiveOrderToUnit(builderID, CMD_REMOVE, tagsToRemove, {"ctrl"})
-    end
-  end
-
-  builderState.previousBuilding = currentTargetID
-  abandonedTargetIDs[currentTargetID] = true
-
-  insertAssistOrder(builderID, assistTargetID)
 end
 
 local function runAssistLogic(builderID, builderState, targetID, targetDefID, targetDef, canSkipStructurally)
@@ -580,9 +585,10 @@ local function runAssistLogic(builderID, builderState, targetID, targetDefID, ta
   end
 
   local energyStall = isEnergyStalling()
-  local metalStall  = isMetalStalling()
-  local energyTrendOk = isEnergyTrendPositive()
-  local metalTrendOk  = isMetalTrendPositive()
+  local needsEnergy = resProps.isMetalMaker and energyStall
+  local needsMaker = resProps.isEnergyProducer and not resProps.isMetalMaker and not energyStall and isMetalStalling()
+  local needsUpgrade = resProps.isMetalMaker and isEnergyTrendPositive() and not isMetalTrendPositive()
+  if not (needsEnergy or needsMaker or needsUpgrade) then return end
 
   local x, _, z = spGetUnitPosition(builderID, true)
   if not x or not z then
@@ -625,22 +631,22 @@ local function runAssistLogic(builderID, builderState, targetID, targetDefID, ta
   local assistTargetID = nil
 
   -- If building metal maker but energy is stalling, prioritize nearby energy producer
-  if resProps.isMetalMaker and energyStall and bestEnergyID then
+  if needsEnergy and bestEnergyID then
     assistTargetID = bestEnergyID
   end
 
   -- If building non-maker energy, metal is stalling and energy trend is OK, assist better metal maker
-  if not assistTargetID and resProps.isEnergyProducer and not resProps.isMetalMaker and not energyStall and metalStall and bestMMID then
+  if not assistTargetID and needsMaker and bestMMID then
     assistTargetID = bestMMID
   end
 
   -- If already building a weak metal maker and energy is plentiful, redirect to a stronger one
-  if not assistTargetID and resProps.isMetalMaker and energyTrendOk and not metalTrendOk and bestMMID and bestMMScore > resProps.metalPerSecond * 1.2 then
+  if not assistTargetID and needsUpgrade and bestMMID and bestMMScore > resProps.metalPerSecond * 1.2 then
     assistTargetID = bestMMID
   end
 
   if assistTargetID then
-    redirectBuilderToAssist(builderID, builderState, targetID, assistTargetID)
+    redirectBuilderToAssist(builderID, builderState, targetID, targetDefID, assistTargetID)
   end
 end
 
@@ -714,9 +720,11 @@ local function builderIteration(frame)
     end
   end
 
+  if not next(builderTargets) then return end
+
   -- Second pass: for all active targets, determine if there is an immobile builder in range
   local targetHasImmobileSupport = {}
-  if next(targetBuilderCount) ~= nil then
+  do
     -- Collect immobile builders and their positions/ranges
     local immobileBuilders = {}
     for builderID, data in pairs(builders) do
