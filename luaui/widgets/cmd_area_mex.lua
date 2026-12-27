@@ -18,293 +18,238 @@ end
 -- Using WG.metalSpots instead of analyzing map at initialize()
 -- Erased non BA configs (since this version is only packed within BA)
 
-local maxMetalData = 40000 --2500000
-local pathToSave = "LuaUI/Widgets_TA/MetalMaps/" -- where to store mexmaps (MaDDoX: edited for BA 9.5x)
------------------
---command notification and mex placement
-
-local CMD_AREA_MEX       = 10100
-
-local CMD_OPT_SHIFT = CMD.OPT_SHIFT
-
-local spGetSelectedUnits = Spring.GetSelectedUnits
-local spInsertUnitCmdDesc = Spring.InsertUnitCmdDesc
+local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
+local CMD_AREA_MEX = 10100
 local spGetGroundHeight = Spring.GetGroundHeight
-local spGiveOrderToUnit = Spring.GiveOrderToUnit
-local spGetUnitPosition = Spring.GetUnitPosition 
-local spGetTeamUnits = Spring.GetTeamUnits
-local spGetMyTeamID = Spring.GetMyTeamID
-local spGetUnitDefID = Spring.GetUnitDefID
-local team = Spring.GetMyTeamID()
 local spTestBuildOrder = Spring.TestBuildOrder
+local spGetUnitDefID = Spring.GetUnitDefID
+local toggledMetal, retoggleLos
 
-local spGetActiveCommand = Spring.GetActiveCommand
-local spGetMapDrawMode = Spring.GetMapDrawMode
-local spSendCommands = Spring.SendCommands
-
-local toggledMetal
-
-local mexIds = {}
-local mexes = {}
-local isCom = {}
-for _,UnitDef in pairs(UnitDefs) do
-	if UnitDef.extractsMetal and UnitDef.extractsMetal > 0 then
-		mexIds[UnitDef.id] = UnitDef.id
-	end
-	if UnitDefs.customParams and UnitDefs.customParams.iscommander then
-		isCom[unitDefID.id] = true
-	end
+local mexRate = {}
+for defID, ud in pairs(UnitDefs) do
+	if ud.extractsMetal and ud.extractsMetal > 0 then mexRate[defID] = ud.extractsMetal end
 end
 
-local sqrt = math.sqrt
-local tasort = table.sort
-local taremove = table.remove
-
-local mexBuilderDef = {}
-
-local mexBuilder = {}
-
-
-local function Distance(x1,z1,x2,z2)
-	local dis = (x1-x2)*(x1-x2)+(z1-z2)*(z1-z2)
-	return dis
-end
-
-function widget:UnitCreated(unitID, unitDefID)
-
-	local ud = UnitDefs[unitDefID]
-		if isCom[unitDefID] then
-			return
-		else
-		if mexBuilderDef[ud] then
-			mexBuilder[unitID] = mexBuilderDef[ud]
-
-			return
+-- Cache the original build menu order per type, including types without mexes.
+local byDef = {}
+local function builderOptions(defID)
+	if byDef[defID] == nil then
+		local options = {}
+		for _, option in ipairs(UnitDefs[defID].buildOptions) do
+			if mexRate[option] then options[#options + 1] = option end
 		end
-  		if ud.buildOptions then
-			for i, option in ipairs(ud.buildOptions) do 
-			if mexIds[option] then
-					if mexBuilderDef[ud] then
-						mexBuilderDef[ud].buildings = mexBuilderDef[ud].buildings+1
-						mexBuilderDef[ud].building[mexBuilderDef[ud].buildings] = mexIds[option]*-1
-					else
-						mexBuilderDef[ud] = {buildings = 1, building = {[1] = mexIds[option]*-1}}
-					end
-					mexBuilder[unitID] = mexBuilderDef[ud]
-				end
-			end
-		end
-  	end
+		byDef[defID] = options[1] and options or false
+	end
+	return byDef[defID]
 end
 
 function widget:Update()
-	local _,cmd,_ = spGetActiveCommand()
-	if (cmd == CMD_AREA_MEX) then
-		if (spGetMapDrawMode() ~= 'metal') then
-			if Spring.GetMapDrawMode() == "los" then
-				retoggleLos = true
-			end
-			spSendCommands({'ShowMetalMap'})
+	local _, cmd = Spring.GetActiveCommand()
+	if cmd == CMD_AREA_MEX then
+		local mode = Spring.GetMapDrawMode()
+		if mode ~= 'metal' then
+			if mode == 'los' then retoggleLos = true end
+			Spring.SendCommands({'ShowMetalMap'})
 			toggledMetal = true
 		end
-	else
-		if toggledMetal then
-			spSendCommands({'ShowStandard'})
-		    if retoggleLos then
-		        Spring.SendCommands("togglelos")
-				retoggleLos = nil
-		    end
-			toggledMetal = false
-		end
-	end	
+	elseif toggledMetal then
+		Spring.SendCommands({'ShowStandard'})
+		if retoggleLos then Spring.SendCommands("togglelos") end
+		toggledMetal, retoggleLos = false, false
+	end
 end
 
-function AreAlliedUnits(unitID) -- Is unitID allied with me ?
-return Spring.AreTeamsAllied(Spring.GetMyTeamID(), Spring.GetUnitTeam(unitID))
+local function distanceSq(x, z, spot)
+	local dx, dz = x - spot.x, z - spot.z
+	return dx * dx + dz * dz
 end
 
-function NoAlliedMex(x,z, batchextracts) -- Is there any better and allied mex at this location (returns false if there is)
-	local mexesatspot = Spring.GetUnitsInCylinder(x,z, Game.extractorRadius)
-		for ct, uid in pairs(mexesatspot) do
-			if mexIds[Spring.GetUnitDefID(uid)] and AreAlliedUnits(uid) and UnitDefs[Spring.GetUnitDefID(uid)].extractsMetal >= batchextracts then
-				return false
-			end	
+local function hasAlliedMex(spot, rate, team)
+	for _, id in ipairs(Spring.GetUnitsInCylinder(spot.x, spot.z, Game.extractorRadius)) do
+		local existing = mexRate[spGetUnitDefID(id)]
+		if existing and existing >= rate and Spring.AreTeamsAllied(team, Spring.GetUnitTeam(id)) then
+			return true
 		end
+	end
+	return false
+end
+
+local function nearer(a, b)
+	return a.d < b.d
+end
+
+local function route(mexes, params, rate, x, z)
+	local team = Spring.GetMyTeamID()
+	local radiusSq = math.max(params[4] or 0, Game.extractorRadius)^2
+	local remaining, spots = {}, {}
+	for _, mex in pairs(mexes) do
+		if distanceSq(params[1], params[3], mex) < radiusSq and not hasAlliedMex(mex, rate, team) then
+			remaining[#remaining + 1] = {x = mex.x, z = mex.z}
+		end
+	end
+	-- Keep the same nearest-neighbour ordering, including ties on symmetric maps.
+	while #remaining > 0 do
+		for i = 1, #remaining do
+			local spot = remaining[i]
+			spot.d = distanceSq(x, z, spot)
+		end
+		table.sort(remaining, nearer)
+		local nextSpot = table.remove(remaining, 1)
+		spots[#spots + 1] = nextSpot
+		x, z = nextSpot.x, nextSpot.z
+	end
+	return spots
+end
+
+local function canBuild(defID, x, z)
+	return spTestBuildOrder(defID, x, spGetGroundHeight(x, z), z, 1) ~= 0
+end
+
+local function findSite(defID, spot)
+	local x, z = spot.x, spot.z
+	if canBuild(defID, x, z) then return x, z end
+
+	-- Preserve the existing blocked-site search. Only a positive-offset
+	-- hit commits a site. Other quadrants end the row or move the search origin.
+	local radius = Game.extractorRadius
+	for dx = 0, radius do
+		local limit = math.sqrt(radius * radius - dx * dx)
+		for dz = 0, limit do
+			if canBuild(defID, x + dx, z + dz) then
+				return x + dx, z + dz
+			elseif canBuild(defID, x - dx, z + dz) or canBuild(defID, x + dx, z - dz) then
+				break
+			elseif canBuild(defID, x - dx, z - dz) then
+				x, z = x - dx, z - dz
+				spot.x, spot.z = x, z
+				break
+			end
+		end
+	end
+end
+
+local function buildQueue(spots, options, first, step)
+	local orders, moved = {}, false
+	for i = first, #spots, step do
+		local spot = spots[i]
+		local startX, startZ = spot.x, spot.z
+		for j = 1, #options do
+			local defID = options[j]
+			local x, z = findSite(defID, spot)
+			if x then
+				orders[#orders + 1] = {-defID, {x, spGetGroundHeight(x, z), z}, CMD.OPT_SHIFT}
+				break
+			end
+		end
+		if spot.x ~= startX or spot.z ~= startZ then moved = true end
+	end
+	return orders, moved
+end
+
+local function buildMexes(builders, menus, spots, split)
+	if #spots == 0 then return end
+	-- Ctrl/Meta deals spots round-robin, or builders round-robin if there
+	-- are more builders. Identical menus on the same route share one queue.
+	local step = split and math.min(#builders, #spots) or 1
+	local groups, cache = {}, {}
+	for i = 1, #builders do
+		local id = builders[i]
+		local menu = menus[id]
+		local first = (i - 1) % step + 1
+		local routes = cache[menu]
+		if not routes then
+			routes = {}
+			cache[menu] = routes
+		end
+		local group = routes[first]
+		if not group then
+			local orders, moved = buildQueue(spots, menu, first, step)
+			group = {ids = {}, orders = orders}
+			groups[#groups + 1] = group
+			if moved then
+				cache = {}
+			else
+				routes[first] = group
+			end
+		end
+		group.ids[#group.ids + 1] = id
+	end
+	local ids, orders = {}, {}
+	for i = 1, #groups do
+		local group = groups[i]
+		if #group.ids == 1 and #group.orders == 1 then
+			local unitID = group.ids[1]
+			if Spring.GetUnitNoSelect(unitID) == false then
+				ids[#ids + 1], orders[#orders + 1] = unitID, group.orders[1]
+			end
+		else
+			batch.queue(group.ids, group.orders)
+		end
+	end
+	batch.paired(ids, orders)
+end
+
+function widget:CommandNotify(id, params, options)
+	if id ~= CMD_AREA_MEX then return end
+	local mexes = WG.GetMetalSpots and WG.GetMetalSpots()
+	if not mexes then return end
+
+	local units = Spring.GetSelectedUnits()
+	local menus, rate, lead = {}, 0, nil
+	for i = 1, #units do
+		local unitID = units[i]
+		local menu = builderOptions(spGetUnitDefID(unitID))
+		if menu then
+			menus[unitID] = menu
+			if mexRate[menu[1]] > rate then
+				rate, lead = mexRate[menu[1]], unitID
+			end
+		end
+	end
+	if not lead then return end
+
+	-- Weaker builders guard the preceding best builder, or the first best
+	-- builder for helpers at the start of the selection.
+	local builders, helpers, guards = {}, {}, {}
+	local x, z = 0, 0
+	local guard = {CMD.GUARD, {lead}, CMD.OPT_SHIFT}
+	for i = 1, #units do
+		local unitID = units[i]
+		local menu = menus[unitID]
+		if menu and mexRate[menu[1]] == rate then
+			local ux, _, uz = Spring.GetUnitPosition(unitID)
+			x, z = x + ux, z + uz
+			builders[#builders + 1] = unitID
+			lead = unitID
+		elseif menu and Spring.GetUnitNoSelect(unitID) == false then
+			if guard[2][1] ~= lead then guard = {CMD.GUARD, {lead}, CMD.OPT_SHIFT} end
+			helpers[#helpers + 1] = unitID
+			guards[#guards + 1] = guard
+		end
+	end
+	if #helpers > 0 then
+		if guards[1] == guards[#guards] then
+			if options.shift then
+				batch.same(helpers, CMD.GUARD, guard[2], CMD.OPT_SHIFT)
+			else
+				batch.queue(helpers, {{CMD.STOP, {}, CMD.OPT_RIGHT}, guard})
+			end
+		else
+			if not options.shift then batch.same(helpers, CMD.STOP, {}, CMD.OPT_RIGHT) end
+			batch.paired(helpers, guards)
+		end
+	end
+
+	local spots = route(mexes, params, rate, x / #builders, z / #builders)
+	if not options.shift then batch.same(builders, CMD.STOP, {}, CMD.OPT_RIGHT) end
+	buildMexes(builders, menus, spots, options.ctrl or options.meta)
 	return true
 end
 
-function widget:CommandNotify(id, params, options)	
-	if (id == CMD_AREA_MEX) then
-		mexes = WG.GetMetalSpots and WG.GetMetalSpots()
-		if not mexes then return end
-
-		local cx, cy, cz, cr = params[1], params[2], params[3], params[4]
-		if (not cr) or (cr < Game.extractorRadius) then
-			cr = Game.extractorRadius
-		end
-		local cr = cr
-		
-		local xmin = cx-cr
-		local xmax = cx+cr
-		local zmin = cz-cr
-		local zmax = cz+cr
-		
-		local commands = {}
-		local orderedCommands = {}
-		local dis = {}
-		
-		local ux = 0
-		local uz = 0
-		local us = 0
-		
-		local aveX = 0
-		local aveZ = 0
-		
-		local units=spGetSelectedUnits()
-		local maxbatchextracts = 0
-		local batchMexBuilder = {}
-		local lastprocessedbestbuilder = nil
-		
-		for i, id in pairs(units) do 
-		if mexBuilder[id] then -- Get best extract rates, save best builderID
-			if UnitDefs[(mexBuilder[id].building[1])*-1].extractsMetal > maxbatchextracts then
-				maxbatchextracts = UnitDefs[(mexBuilder[id].building[1])*-1].extractsMetal
-				lastprocessedbestbuilder = id
-			end
-		end
-		end
-		
-		local batchSize = 0
-		local shift = options.shift
-
-		for i, id in pairs(units) do -- Check position, apply guard orders to "inferiors" builders and adds superior builders to current batch builders
-			if mexBuilder[id] then
-				if UnitDefs[(mexBuilder[id].building[1])*-1].extractsMetal == maxbatchextracts then
-				local x,_,z = spGetUnitPosition(id)
-				ux = ux+x
-				uz = uz+z
-				us = us+1
-				lastprocessedbestbuilder = id
-				batchSize = batchSize + 1
-				batchMexBuilder[batchSize] = id
-				else
-					if not shift then 
-					spGiveOrderToUnit(id, CMD.STOP, {} , CMD.OPT_RIGHT )
-					end
-				local cmdQueue = Spring.GetUnitCommands(id, 1)
-				spGiveOrderToUnit(id, CMD.GUARD, {lastprocessedbestbuilder} , {"shift"})
-				end
-			end
-		end
-		
-	
-		if (us == 0) then
-			return
-		else
-			aveX = ux/us
-			aveZ = uz/us
-		end
-	
-		for k, mex in pairs(mexes) do		
-			if (Distance(cx,cz,mex.x,mex.z) < cr^2) then -- circle area, slower
-				if NoAlliedMex(mex.x, mex.z, maxbatchextracts) == true then
-					commands[#commands+1] = {x = mex.x, z = mex.z, d = Distance(aveX,aveZ,mex.x,mex.z)}
-				end
-			
-			end
-		end
-	
-		local noCommands = #commands
-		while noCommands > 0 do
-	  
-			tasort(commands, function(a,b) return a.d < b.d end)
-			orderedCommands[#orderedCommands+1] = commands[1]
-			aveX = commands[1].x
-			aveZ = commands[1].z
-			taremove(commands, 1)
-			for k, com in pairs(commands) do		
-				com.d = Distance(aveX,aveZ,com.x,com.z)
-			end
-			noCommands = noCommands-1
-		end
-	
-		local shift = options.shift
-		local ctrl = options.ctrl or options.meta
-		for ct, id in pairs(batchMexBuilder) do
-			if not shift then 
-				spGiveOrderToUnit(id, CMD.STOP, {} , CMD.OPT_RIGHT )
-			end
-		end
-		
-			local shift = true
-		for ct, id in pairs(batchMexBuilder) do 
-
-				for i, command in ipairs(orderedCommands) do
-					local spotSize = 0 -- GetSpotSize(x, z)
-					if ((i % batchSize == ct % batchSize or i % #orderedCommands == ct % #orderedCommands) and ctrl) or not ctrl then
-					for j=1, mexBuilder[id].buildings do
-						local buildable = spTestBuildOrder(-mexBuilder[id].building[j],command.x,spGetGroundHeight(command.x,command.z),command.z,1)
-						newx, newz = command.x, command.z
-						if not (buildable ~= 0) then -- If location unavailable, check surroundings (extractorRadius - 25). Should consider replacing 25 with avg mex x,z sizes
-							for ox = 0, Game.extractorRadius do
-								for oz = 0, Game.extractorRadius do
-										if math.sqrt(ox^2 + oz^2) <= math.sqrt(Game.extractorRadius^2)-spotSize and spTestBuildOrder(-mexBuilder[id].building[j],command.x + ox,spGetGroundHeight(command.x + ox,command.z + oz),command.z + oz,1) ~= 0 then
-											buildable = spTestBuildOrder(-mexBuilder[id].building[j],command.x + ox,spGetGroundHeight(command.x + ox,command.z + oz),command.z + oz,1)
-											newx = command.x + ox
-											newz = command.z + oz
-											break
-										elseif math.sqrt(ox^2 + oz^2) <= math.sqrt(Game.extractorRadius^2)-spotSize and spTestBuildOrder(-mexBuilder[id].building[j],command.x - ox,spGetGroundHeight(command.x - ox,command.z + oz),command.z + oz,1) ~= 0 then
-											buildable = spTestBuildOrder(-mexBuilder[id].building[j],command.x + ox,spGetGroundHeight(command.x + ox,command.z + oz),command.z + oz,1)
-											newx = command.x - ox
-											newz = command.z + oz
-											break
-										
-										elseif math.sqrt(ox^2 + oz^2) <= math.sqrt(Game.extractorRadius^2)-spotSize and spTestBuildOrder(-mexBuilder[id].building[j],command.x + ox,spGetGroundHeight(command.x + ox,command.z - oz),command.z - oz,1) ~= 0 then
-											buildable = spTestBuildOrder(-mexBuilder[id].building[j],command.x + ox,spGetGroundHeight(command.x + ox,command.z + oz),command.z + oz,1)
-											newx = command.x + ox
-											newz = command.z - oz
-											break
-										
-										elseif math.sqrt(ox^2 + oz^2) <= math.sqrt(Game.extractorRadius^2)-spotSize and spTestBuildOrder(-mexBuilder[id].building[j],command.x - ox,spGetGroundHeight(command.x - ox,command.z - oz),command.z - oz,1) ~= 0 then
-											buildable = spTestBuildOrder(-mexBuilder[id].building[j],command.x + ox,spGetGroundHeight(command.x + ox,command.z + oz),command.z + oz,1)
-											command.x = command.x - ox
-											command.z = command.z - oz
-											break
-										end			
-									if buildable ~= 0 then
-										break
-									end
-								end
-								if buildable ~= 0 then
-									break
-								end
-							end
-						end
-						if buildable ~= 0 then
-							spGiveOrderToUnit(id, mexBuilder[id].building[j], {newx,spGetGroundHeight(newx,newz),newz} , {"shift"})
-							break
-						end
-					end
-				end
-				end
-			end
-		
-  
-		return true
-  
-	end
-  
-end
-
---------------------
-
 function widget:CommandsChanged()
-	local units=spGetSelectedUnits()
-	for i, id in pairs(units) do 
-		if mexBuilder[id] then
-			local customCommands = widgetHandler.customCommands
-			
-			table.insert(customCommands, {			
+	for defID in pairs(Spring.GetSelectedUnitsCounts()) do
+		if builderOptions(defID) then
+			table.insert(widgetHandler.customCommands, {
 				id      = CMD_AREA_MEX,
 				type    = CMDTYPE.ICON_AREA,
 				tooltip = 'Define an area to make mexes in',
@@ -321,9 +266,5 @@ function widget:Initialize()
 	if not WG.metalSpots then
 		Spring.Echo("<Area Mex> This widget requires the 'Metalspot Finder' widget to run.")
 		widgetHandler:RemoveWidget(self)
-	end
-	local units = spGetTeamUnits(spGetMyTeamID())
-	for i, id in ipairs(units) do 
-		widget:UnitCreated(id, spGetUnitDefID(id))
 	end
 end

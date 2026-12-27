@@ -50,6 +50,8 @@ widget.GameStart = widget.PlayerChanged
 
 function widget:UnitIdle(unitID, unitDefID, unitTeam)
 	if unitTeam ~= myTeamID or idle[unitID] then return end
+	-- ImmobileBuilder owns the offset META fight while it is active.
+	if WG.immobileBuilderDefs and WG.immobileBuilderDefs[unitDefID] then return end
 
 	local eligible = eligibleByDef[unitDefID]
 	if eligible == nil then
@@ -62,20 +64,21 @@ function widget:UnitIdle(unitID, unitDefID, unitTeam)
 
 	local _, moveState = getUnitStates(unitID, false)
 	if moveState and moveState ~= 0 then
-		idle[unitID] = true
+		idle[unitID] = unitDefID
 		idleCount = idleCount + 1
 	end
 end
 
-function widget:UnitCommand(unitID)
+local function removeIdle(_, unitID)
 	if idle[unitID] then
 		idle[unitID] = nil
 		idleCount = idleCount - 1
 	end
 end
 
-widget.UnitDestroyed = widget.UnitCommand
-widget.UnitTaken = widget.UnitCommand
+widget.UnitCommand = removeIdle
+widget.UnitDestroyed = removeIdle
+widget.UnitTaken = removeIdle
 
 -- Each pair costs 14 bytes plus a shared 17-byte header. Recoil limits messages to 8192 bytes.
 local batchSize = 512
@@ -94,9 +97,13 @@ function widget:GameFrame(frame)
 	nextOrderFrame = frame - frame % framesPerSecond + framesPerSecond
 
 	local count = 0
-	for unitID in pairs(idle) do
-		-- Recoil drops unselectable IDs without dropping their paired orders.
-		if not isUnitSelected(unitID) and getUnitNoSelect(unitID) == false then
+	local immobile = WG.immobileBuilderDefs
+	-- Recoil drops unselectable IDs without dropping their paired orders.
+	for unitID, defID in pairs(idle) do
+		if immobile and immobile[defID] then
+			-- The widget may have been enabled while this unit was pending.
+			removeIdle(self, unitID)
+		elseif not isUnitSelected(unitID) and getUnitNoSelect(unitID) == false then
 			local x, y, z = getUnitPosition(unitID)
 			if x then
 				count = count + 1

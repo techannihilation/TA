@@ -16,8 +16,7 @@ local spGetSpecState = Spring.GetSpectatingState
 local spTestBuildOrder = Spring.TestBuildOrder
 local spGetSelUnitCount = Spring.GetSelectedUnitsCount
 local spGetSelUnitsSorted = Spring.GetSelectedUnitsSorted
-local spGiveOrderToUnit = Spring.GiveOrderToUnit
-local spGiveOrderToUnitArray = Spring.GiveOrderToUnitArray
+local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
 
 local unitBuildOptions = {}
 for udefID, def in ipairs(UnitDefs) do
@@ -96,42 +95,35 @@ function widget:Update()
 		end
 	end
 
-	if buildCount > builderCount then
-		local ratio = floor(buildCount / builderCount)
-		local excess = buildCount - builderCount * ratio -- == buildCount % builderCount
-		local buildingInd = 0
-		for bi=1, builderCount do
-			for r=1, ratio do
-				buildingInd = buildingInd + 1
-				spGiveOrderToUnit(builders[bi], -buildID, buildLocs[buildingInd], {"shift"})
+	local groups = math.min(builderCount, buildCount)
+	if groups > 0 then
+		local moreBuilders = builderCount > buildCount
+		local total = math.max(builderCount, buildCount)
+		local ratio, excess = floor(total / groups), total % groups
+		local ids, orders = {}, {}
+		local first = 1
+		for i = 1, groups do
+			local count = ratio + (i <= excess and 1 or 0)
+			if moreBuilders and count > 1 then
+				local group = {}
+				for j = 1, count do group[j] = builders[first + j - 1] end
+				batch.same(group, -buildID, buildLocs[i], CMD.OPT_SHIFT)
+			else
+				-- Repeated IDs append consecutive sites to one builder. Include
+				-- the one-to-one remainder even when builders outnumber sites.
+				local unitID = builders[moreBuilders and first or i]
+				local site = moreBuilders and i or first
+				if Spring.GetUnitNoSelect(unitID) == false then
+					for j = site, site + count - 1 do
+						ids[#ids + 1] = unitID
+						orders[#orders + 1] = {-buildID, buildLocs[j], CMD.OPT_SHIFT}
+					end
+				end
 			end
-			if bi <= excess then
-				buildingInd = buildingInd + 1
-				spGiveOrderToUnit(builders[bi], -buildID, buildLocs[buildingInd], {"shift"})
-			end
+			first = first + count
 		end
-	else
-		local ratio = floor(builderCount / buildCount)
-		local excess = builderCount - buildCount * ratio -- == builderCount % buildCount
-		local builderInd = 0
-
-		for bi=1, buildCount do
-			local setUnits = {}
-			local setCount = 0
-			for r=1, ratio do
-				builderInd = builderInd + 1
-				setCount = setCount + 1
-				setUnits[setCount] = builders[builderInd]
-			end
-			if bi <= excess then
-				builderInd = builderInd + 1
-				setCount = setCount + 1
-				setUnits[setCount] = builders[builderInd]
-			end
-
-			spGiveOrderToUnitArray(setUnits, -buildID, buildLocs[bi], {"shift"})
-		end
+		batch.paired(ids, orders)
 	end
 
-	buildCount = 0
+	buildLocs, buildCount = {}, 0
 end
