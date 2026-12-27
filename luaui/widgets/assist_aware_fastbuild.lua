@@ -28,7 +28,7 @@ local spGetTeamResources    = Spring.GetTeamResources
 local spGetUnitResources    = Spring.GetUnitResources
 local spGetUnitPosition     = Spring.GetUnitPosition
 local spGetUnitsInCylinder  = Spring.GetUnitsInCylinder
-local spGetSelectedUnits    = Spring.GetSelectedUnits
+local spGetSelectedUnitsSorted = Spring.GetSelectedUnitsSorted
 
 local CMD_MOVE   = CMD.MOVE
 local CMD_REPAIR = CMD.REPAIR
@@ -43,6 +43,13 @@ local mainIterationModuloLimit = 5
 local MAX_CMDS                = 32
 local RESOURCE_HISTORY_LENGTH = 7
 local SKIP_PERCENTAGE = 0.01 -- 1%
+
+-- Nano turrets can be construction targets, but FastBuild never counts or orders them.
+local nanoDefs = {}
+for name in pairs(VFS.Include("gamedata/alldefs_config.lua")) do
+  local ud = UnitDefNames[name]
+  if ud then nanoDefs[ud.id] = true end
+end
 --------------------------------------------------------------------------------
 -- State
 --------------------------------------------------------------------------------
@@ -105,6 +112,7 @@ local function registerBuilder(unitID, unitDefID, unitTeam)
   if not unitDefID then
     unitDefID = spGetUnitDefID(unitID)
   end
+  if nanoDefs[unitDefID] then return end
   local ud = unitDefID and UnitDefs[unitDefID]
   if not isBuilderUnitDef(ud) then
     return
@@ -137,14 +145,7 @@ local function registerUnits()
     return
   end
   for i = 1, #teamUnits do
-    local unitID = teamUnits[i]
-    local unitDefID = spGetUnitDefID(unitID)
-    if unitDefID then
-      local ud = UnitDefs[unitDefID]
-      if isBuilderUnitDef(ud) then
-        registerBuilder(unitID, unitDefID, myTeamID)
-      end
-    end
+    registerBuilder(teamUnits[i], nil, myTeamID)
   end
 end
 
@@ -245,23 +246,23 @@ local function estimateBuilderRelease(builderID, secondsLeft)
     end
   end
 
-  -- Sample selected units as a rough heuristic on typical builder draw
-  local selected = spGetSelectedUnits()
-  if selected and #selected > 0 then
-    local totalMU, totalEU, count = 0, 0, 0
-    for i = 1, #selected do
-      local uid = selected[i]
-      local smu, _, seu = spGetUnitResources(uid)
-      if smu or seu then
-        totalMU = totalMU + (smu or 0)
-        totalEU = totalEU + (seu or 0)
-        count   = count + 1
+  -- Exclude entire nano groups from both the resource sample and its divisor.
+  local totalMU, totalEU, count = 0, 0, 0
+  for defID, units in pairs(spGetSelectedUnitsSorted()) do
+    if not nanoDefs[defID] then
+      for i = 1, #units do
+        local smu, _, seu = spGetUnitResources(units[i])
+        if smu or seu then
+          totalMU = totalMU + (smu or 0)
+          totalEU = totalEU + (seu or 0)
+          count   = count + 1
+        end
       end
     end
-    if count > 0 then
-      metalReleasePerSec  = metalReleasePerSec  + (totalMU / count)
-      energyReleasePerSec = energyReleasePerSec + (totalEU / count)
-    end
+  end
+  if count > 0 then
+    metalReleasePerSec  = metalReleasePerSec  + (totalMU / count)
+    energyReleasePerSec = energyReleasePerSec + (totalEU / count)
   end
 
   return metalReleasePerSec, energyReleasePerSec
@@ -491,7 +492,7 @@ end
 --------------------------------------------------------------------------------
 
 -- Implements:
--- A) If any immobile builder is in build range of the target, skip allowed.
+-- A) If a registered immobile builder is in range of the target, skip allowed.
 -- B) If more than one builder is currently building this target, skip allowed.
 -- C) Otherwise (single constructor and no immobile in range), skip forbidden.
 local function canBuilderSkipStructurally(builderID, builderState, targetID, targetBuilderCount, targetHasImmobileSupport)
