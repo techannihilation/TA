@@ -44,6 +44,7 @@ function widget:GameStart()
 end
 
 function widget:UnitFinished(unitID, unitDefID, unitTeam)
+	if WG.catchingUp then return end
  local ud = UnitDefs[unitDefID]
  if (ud and ud.isFactory) then
    Spring.GiveOrderToUnit(unitID, CMD.REPEAT, { 1 }, {})

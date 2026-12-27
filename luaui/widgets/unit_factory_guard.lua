@@ -160,7 +160,7 @@ function widget:UnitFromFactory(unitID, unitDefID, unitTeam, factID, factDefID, 
 
 	ClearGroup(unitID, factID)
 
-	if (userOrders) then
+	if WG.catchingUp or userOrders then
 		return -- already has user assigned orders
 	end
 	

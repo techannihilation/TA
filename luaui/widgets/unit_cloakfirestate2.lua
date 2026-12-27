@@ -92,7 +92,7 @@ if cmdID == CMD_CLOAK and cmdParams[1] == 1 then
 	end
 	local states = GetUnitStates(unitID)
 	cloakUnit[unitID] = states.firestate --store last state
-	if states.firestate ~= 0 then
+	if states.firestate ~= 0 and not WG.catchingUp then
 		STATIC_STATE_TABLE[1] = 0
 		GiveOrderToUnit(unitID, CMD.FIRE_STATE, STATIC_STATE_TABLE, 0)
 	end
@@ -102,7 +102,7 @@ elseif cmdID == CMD_CLOAK and cmdParams[1] == 0 then
 		return
 	end
 	local states = GetUnitStates(unitID)
-	if states.firestate == 0 then
+	if states.firestate == 0 and not WG.catchingUp then
 		local targetState = cloakUnit[unitID]
 		STATIC_STATE_TABLE[1] = targetState
 		GiveOrderToUnit(unitID, CMD.FIRE_STATE, STATIC_STATE_TABLE, 0) --revert to last state

@@ -79,6 +79,35 @@ function widget:Initialize()
 	UpdateStockPileAllUnits()
 end
 
+-- Coalesce missed refills by unit, never by historical ammunition count.
+local pending, pendingIDs = {}, {}
+local function refill(unitID)
+	if WG.catchingUp then
+		if not pending[unitID] then
+			pending[unitID] = true
+			pendingIDs[#pendingIDs + 1] = unitID
+		end
+		return
+	end
+	pending[unitID] = nil
+	DoStockPile(unitID)
+end
+
+function widget:GameFrame()
+	if #pendingIDs == 0 or WG.catchingUp then return end
+	local team = GetMyTeamID()
+	-- One refill can require several stockpile commands.
+	for i = #pendingIDs, math.max(1, #pendingIDs - 3), -1 do
+		local id = pendingIDs[i]
+		pendingIDs[i] = nil
+		if pending[id] and Spring.GetUnitTeam(id) == team then
+			local ud = UnitDefs[GetUnitDefID(id)]
+			if ud and ud.canStockpile then DoStockPile(id) end
+		end
+		pending[id] = nil
+	end
+end
+
 -- Only an explicit /stockpilecount change may trim manual orders.
 function UpdateStockPileAllUnits(trimQueue)
 	local allUnits = GetTeamUnits(GetMyTeamID())
@@ -86,8 +115,13 @@ function UpdateStockPileAllUnits(trimQueue)
 		local unitDefID = GetUnitDefID(unitID)
 		local ud = UnitDefs[unitDefID]
 		if ( ud and ud.canStockpile ) then
-			if trimQueue then CancelExcessStockpile(unitID) end
-			DoStockPile(unitID)
+			if trimQueue then
+				pending[unitID] = nil
+				CancelExcessStockpile(unitID)
+				DoStockPile(unitID)
+			else
+				refill(unitID)
+			end
 		end
 	end
 end
@@ -140,7 +174,7 @@ function widget:UnitCreated(unitID, unitDefID, unitTeam)
 	local ud = UnitDefs[unitDefID]
 	if ((ud ~= nil) and (unitTeam == GetMyTeamID())) then
 		if (ud.canStockpile) then
-			DoStockPile( unitID )
+			refill(unitID)
 		end
 	end
 end
@@ -155,7 +189,7 @@ end
 
 function widget:StockpileChanged(unitID, unitDefID, unitTeam, weaponNum, oldCount, newCount)
 	if ( unitTeam == GetMyTeamID() ) then
-		DoStockPile( unitID )
+		refill(unitID)
 	end
 end
 

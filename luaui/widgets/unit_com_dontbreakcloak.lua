@@ -46,7 +46,7 @@ function widget:GameStart()
 end
 
 function widget:UnitCommand(uID, uDefID, uTeam, cmdID, cmdParams, cmdOpts)
-  if cmdID < 0 then return end
+  if cmdID < 0 or WG.catchingUp then return end
 	if (cmdID == CMD_CLOAK) and isCommander[uDefID] and (uTeam == spGetMyTeamID()) then
     widget:PlayerChanged()
   	if cmdParams[1] == 1 then

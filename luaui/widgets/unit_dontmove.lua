@@ -154,6 +154,7 @@ function widget:Initialize()
 end
 
 function widget:UnitFromFactory(unitID, unitDefID, unitTeam)
+	if WG.catchingUp then return end
   local ud = UnitDefs[unitDefID]
   if ((ud ~= nil) and (unitTeam == SpGetMyTeamID())) then
     if (unitSet[ud.name]) then

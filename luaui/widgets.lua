@@ -103,7 +103,6 @@ local flexCallIns = {
   'GamePaused',
   'GameFrame',
   'GameFramePost',
-  'GameProgress',
   'GameSetup',
   'TeamDied',
   'TeamChanged',
@@ -148,7 +147,6 @@ local flexCallIns = {
   'UnitMoveFailed',
   'MetaUnitAdded',
   'MetaUnitRemoved',
-  'RecvLuaMsg',
   'StockpileChanged',
   'SelectionChanged',
   'DrawGenesis',
@@ -184,6 +182,8 @@ end
 
 local callInLists = {
   'FontsChanged',
+  'GameProgress', -- needed for automation even with the top bar disabled
+  'RecvLuaMsg',
   'GamePreload',
   'GameStart',
   'Shutdown',
@@ -1824,7 +1824,38 @@ function widgetHandler:PlayerRemoved(playerID, reason)
 end
 
 
+-- Recoil delivers the server frame ahead of the buffered simulation. Only
+-- suspend automatic orders. Unit tracking, manual input and LuaRules stay live.
+local progressFrame, progressTime, pendingStamp
+local resumeGap = 5
+local progressInterval = 5 * Game.gameSpeed
+
+local function setCatchUp(frame)
+  progressFrame = frame
+  progressTime = frame and Spring.GetTimer()
+  widgetHandler.WG.catchingUp = frame ~= nil
+end
+
 function widgetHandler:GameFrame(frameNum)
+  if frameNum == 1 and not Spring.IsReplay() then
+    -- Share the existing top bar timestamp even if the HUD is disabled.
+    local now = os.date("!*t")
+    self.WG.rejoinStamp = now.hour * 3600 + now.min * 60 + now.sec
+    pendingStamp = not progressFrame and self.WG.rejoinStamp
+    Spring.SendLuaUIMsg("rejnProg " .. self.WG.rejoinStamp)
+  elseif frameNum == progressInterval then
+    pendingStamp = nil
+  end
+  if progressFrame and frameNum >= progressFrame - resumeGap then
+    -- The server keeps running between samples. Bound the estimate to one
+    -- broadcast interval so a missing update cannot leave automation disabled.
+    local elapsed = Spring.DiffTimers(Spring.GetTimer(), progressTime)
+    local _, speed = Spring.GetGameSpeed()
+    local advance = math.min(elapsed * speed * Game.gameSpeed, progressInterval)
+    if frameNum >= progressFrame + advance - resumeGap then
+      setCatchUp(nil)
+    end
+  end
   for _,w in ipairs(self.GameFrameList) do
     w:GameFrame(frameNum)
   end
@@ -1839,6 +1870,16 @@ function widgetHandler:GameFramePost(frameNum)
 end
 
 function widgetHandler:GameProgress(frame)
+  pendingStamp = nil
+  if not Spring.IsReplay() then
+    local localFrame = Spring.GetGameFrame()
+    local gap = frame - localFrame
+    if gap > resumeGap and (progressFrame or localFrame == 0 or gap >= 4 * Game.gameSpeed) then
+      setCatchUp(frame)
+    elseif progressFrame and gap <= resumeGap then
+      setCatchUp(nil)
+    end
+  end
   for _,w in ipairs(self.GameProgressList) do
     w:GameProgress(frame)
   end
@@ -2190,6 +2231,16 @@ end
 
 
 function widgetHandler:RecvLuaMsg(msg, playerID)
+  -- The first progress packet can arrive after several historical frames.
+  -- Only our own cached start message can bridge that gap. Never use another
+  -- player's clock or extrapolate a whole match from a wall-clock timestamp.
+  if pendingStamp and playerID == Spring.GetMyPlayerID() then
+    local stamp = tonumber(msg:match("^rejnProg (%d+)$"))
+    if stamp and stamp < 86400 then
+      if stamp ~= pendingStamp then setCatchUp(progressInterval) end
+      pendingStamp = nil
+    end
+  end
   local retval = false
   for _,w in ipairs(self.RecvLuaMsgList) do
     if (w:RecvLuaMsg(msg, playerID)) then
