@@ -1,7 +1,7 @@
 function gadget:GetInfo()
 	return {
 		name    = "CUS GL4",
-		desc    = "Implements CustomUnitShaders for GL4 rendering pipeline",
+		desc    = "Custom unit shaders and Faction Construction FX",
 		version = "0.5",
 		author  = "ivand, Beherith",
 		date    = "20220310",
@@ -36,7 +36,6 @@ end
 --
 
 -- Cloakedunits for alpha
--- Underconstructionunits
 
 
 -- Textures:
@@ -56,8 +55,6 @@ end
 
 
 -- TODO:
--- Under construction shader via uniform
--- (READ THE ONE FROM HEALTHBARS!)
 -- DONE treadoffset unitUniform
 -- DONE: BITOPTIONS UNIFOOOOORM!
 -- normalmapping
@@ -108,10 +105,6 @@ end
 -- Done: GetTextures() is not the best implementation at the moment
 
 -- NOTE: in general, a function call is about 10x faster than a table lookup....
-
--- DONE: how to handle units under construction? They cant be their own completely separate shit, cause of textures...
--- might still make sense to do so
--- they are handled by completely ignoring them
 
 -- DONE: fully blank normal map for non-normal mapped units (or else risk having to write a shader for that bin, which wont even get used
 
@@ -165,8 +158,6 @@ end
 -- DONE: shared deferred and forward via ultimate cleverness!
 
 -- DONE: Specular highlights should also bloom, not just emissive!
-
--- DONE: Cleaner Shutdown and reloadcusgl4 and disablecusgl4
 
 -- TODO: Get BRDFLUT from API_PBR_ENABLER (OR build your own float16 texture)
 
@@ -296,7 +287,7 @@ local overriddenFeatures = {} -- this remains positive
 -- numobjects = 0,  -- a 'pointer to the end'
 -- }
 
-local unitDrawBins = nil -- this also controls wether cusgl4 is on at all!
+local unitDrawBins
 
 local objectIDtoDefID = {}
 
@@ -309,8 +300,6 @@ local INITIAL_VAO_SIZE = 32
 
 local objectTypeAttribID = 6 -- this is the attribute index for instancedata in our VBO
 local instancing = VFS.Include("LuaRules/Gadgets/Include/cus_mesh_instances.lua")
-
-local initiated = false
 
 -- Typical call:  if hasbit(x, bit(3)) then ...
 local function HasBit(x, p)
@@ -537,7 +526,6 @@ local function CompileLuaShader(shader, definitions, plugIns, addName, material)
 		Spring.Echo("Custom Unit Shaders. " .. addName .. " shader compilation failed")
 		dumpShaderCodeToInfolog(shader.definitions, shader.vertex, "vs" .. addName)
 		dumpShaderCodeToInfolog(shader.definitions, shader.fragment, "fs" .. addName)
-		gadgetHandler:RemoveGadget()
 		return nil
 	end
 
@@ -552,29 +540,29 @@ local function CompileLuaShader(shader, definitions, plugIns, addName, material)
 	return luaShader
 end
 
-local function compileMaterialShader(template, name)
+local function compileMaterialShader(template, name, suffix)
 	local material = uniformBins[name == "tree" and "feature" or name]
-	local forwardShader = CompileLuaShader(template.shader, template.shaderDefinitions, template.shaderPlugins,
-		name .. "_forward", material)
-	local shadowShader = CompileLuaShader(template.shadow, template.shadowDefinitions, template.shaderPlugins,
-		name .. "_shadow", material)
-	local deferredShader = CompileLuaShader(template.deferred, template.deferredDefinitions, template.shaderPlugins,
-		name .. "_deferred", material)
-	local reflectionShader = CompileLuaShader(template.reflection, template.reflectionDefinitions, template.shaderPlugins,
-		name .. "_reflection", material)
-
-	shaders[1][name] = forwardShader
-	shaders[0][name] = deferredShader
+	name = name .. suffix
+	-- Register each successful program immediately so Shutdown can release
+	-- a partially compiled material if the driver rejects a later pass.
+	local function compile(pass, key, source, defs, plugins, label)
+		local shader = CompileLuaShader(source, defs, plugins, name .. label, material)
+		shaders[pass][key] = shader
+		return shader
+	end
+	if not compile(1, name, template.shader, template.shaderDefinitions, template.shaderPlugins, "_forward")
+		or not compile(16, name, template.shadow, template.shadowDefinitions, template.shaderPlugins, "_shadow")
+		or not compile(0, name, template.deferred, template.deferredDefinitions, template.shaderPlugins, "_deferred")
+		or not compile(5, name, template.reflection, template.reflectionDefinitions, template.shaderPlugins, "_reflection")
+	then
+		return false
+	end
 	if material.constantNormal then
-		-- Compile once for the common faction atlases. Reuse the full pass's
-		-- geometry and bindings when only dynamic lights read model buffers.
 		local defs = deepcopy(template.deferredDefinitions)
 		defs[#defs + 1] = "#define CUS_LIGHTS_ONLY"
-		shaders[0].lightsOnly = CompileLuaShader(template.deferred, defs, template.shaderPlugins,
-			name .. "_lights", material)
+		return compile(0, "lightsOnly" .. suffix, template.deferred, defs, template.shaderPlugins, "_lights")
 	end
-	shaders[5][name] = reflectionShader
-	shaders[16][name] = shadowShader
+	return true
 end
 
 -- Order of textures in shader:
@@ -955,6 +943,82 @@ local function UpdateObject(objectID, drawFlag)
 	overrides[id] = drawFlag
 end
 
+-- Faction Construction FX runs entirely in unsynced CUS.
+-- Only visible nanoframes occupy slots. Keep selection (6), HSV (8..10)
+-- and cloak (12) intact. Slot 7 packs faction + half the actual build
+-- progress; static model bounds in slots 13..15 are written once on entry.
+local constructionFX = VFS.Include("LuaRules/Gadgets/Include/construction_fx.lua")
+local construction, buildIDs, buildValues = {}, {}, {}
+local buildCounts = {}
+local buildModes = { arm = 1, core = 2, cor = 2, tll = 3, talon = 4, gok = 5, rumad = 6 }
+local buildDefs, buildUniform = {}, {0}
+local spGetUnitIsBeingBuilt = Spring.GetUnitIsBeingBuilt
+local setBuildUniform = gl.SetUnitBufferUniforms
+
+local function StartConstruction(id, progress)
+	local defID = objectIDtoDefID[id]
+	local def = buildDefs[defID]
+	if not def then
+		local ud = UnitDefs[defID]
+		-- Some walls omit faction and a few older defs use e.g. "gok_".
+		local faction = (ud.customParams.faction or ud.name):lower():match("^%a+")
+		local dim = Spring.GetUnitDefDimensions(defID)
+		local base = math.min(0, dim.miny)
+		def = {
+			mode = buildModes[faction] or 1,
+			bounds = {base, math.max(1, dim.maxy - base),
+				math.max(1, dim.maxx, -dim.minx, dim.maxz, -dim.minz)},
+		}
+		buildDefs[defID] = def
+	end
+	local material = objectDefToUniformBin[defID]
+	buildCounts[material] = (buildCounts[material] or 0) + 1
+	local slot = #buildIDs + 1
+	buildIDs[slot], construction[id] = id, slot
+	local value = def.mode + progress * 0.5
+	buildValues[slot], buildUniform[1] = value, value
+	setBuildUniform(id, def.bounds, 13)
+	setBuildUniform(id, buildUniform, 7)
+	if def.mode == 4 or def.mode == 6 then constructionFX.Add(id) end
+end
+
+local function ClearConstruction(id)
+	local material = objectDefToUniformBin[objectIDtoDefID[id]]
+	buildCounts[material] = buildCounts[material] - 1
+	local slot, last = construction[id], #buildIDs
+	local moved = buildIDs[last]
+	buildIDs[slot], buildValues[slot], construction[moved] = moved, buildValues[last], slot
+	buildIDs[last], buildValues[last], construction[id] = nil, nil, nil
+	constructionFX.Remove(id)
+	if Spring.ValidUnitID(id) then
+		buildUniform[1] = 0
+		setBuildUniform(id, buildUniform, 7)
+	end
+end
+
+-- Health is not build progress. Sample once per sim tick, spreading large
+-- groups over three ticks. UnitFinished always restores the model immediately.
+local function UpdateConstruction(frame)
+	local count = #buildIDs
+	local stride = count > 384 and 3 or 1
+	-- Anchor the rotation to slot numbers even while new builds are added.
+	local first = count - ((count - frame) % stride)
+	for slot = first, 1, -stride do
+		local id = buildIDs[slot]
+		local building, progress = spGetUnitIsBeingBuilt(id)
+		if building then
+			local old = buildValues[slot]
+			local value = math.floor(old) + progress * 0.5
+			if value ~= old then
+				buildValues[slot], buildUniform[1] = value, value
+				setBuildUniform(id, buildUniform, 7)
+			end
+		elseif building == false then
+			ClearConstruction(id)
+		end
+	end
+end
+
 local function RemoveObject(objectID)
 	local objectDefID = objectIDtoDefID[objectID]
 	if not objectDefID then return end
@@ -962,10 +1026,10 @@ local function RemoveObject(objectID)
 	for k = 1, #active do
 		RemoveObjectFromBin(objectID, objectDefID, active[k])
 	end
+	if construction[objectID] then ClearConstruction(objectID) end
 	objectIDtoDefID[objectID] = nil
 	if objectID >= 0 then
 		overriddenUnits[objectID] = nil
-		-- processedUnits[objectID] = nil
 		Spring.SetUnitEngineDrawMask(objectID, 255)
 	else
 		overriddenFeatures[-1 * objectID] = nil
@@ -976,7 +1040,6 @@ local function RemoveObject(objectID)
 	--Spring.Debug.TableEcho(unitDrawBins)
 end
 
-local spGetUnitIsBeingBuilt = Spring.GetUnitIsBeingBuilt
 local spGetUnitIsCloaked = Spring.GetUnitIsCloaked
 
 local function ProcessUnits(units, drawFlags)
@@ -987,12 +1050,15 @@ local function ProcessUnits(units, drawFlags)
 			if previous then RemoveObject(unitID) end
 		elseif flag ~= previous then
 			-- Only query construction and cloak state for changes that can draw.
-			local _, progress = spGetUnitIsBeingBuilt(unitID)
-			if (not progress or progress >= 1) and not spGetUnitIsCloaked(unitID) then
+			local building, progress = spGetUnitIsBeingBuilt(unitID)
+			if (not building or setBuildUniform) and not spGetUnitIsCloaked(unitID) then
 				if previous then
 					UpdateObject(unitID, flag)
 				else
 					AddObject(unitID, flag)
+					if building and overriddenUnits[unitID] then
+						StartConstruction(unitID, progress)
+					end
 				end
 			end
 		end
@@ -1032,11 +1098,13 @@ local function ExecuteDrawPass(drawPass)
 	for _, shaderName in ipairs(shaderOrder) do
 		local data = bins[shaderName]
 		if data then
-			local shader = shaders[drawPass][shaderName]
+			local program = shaderName
 			if drawPass == 0 and shaderName == "unit" and Script.LuaUI("CUSLightsOnly")
 					and Script.LuaUI.CUSLightsOnly() then
-				shader = shaders[0].lightsOnly
+				program = "lightsOnly"
 			end
+			if (buildCounts[shaderName] or 0) > 0 then program = program .. "_build" end
+			local shader = shaders[drawPass][program]
 			local slots = shader.textureSlots
 			local active = false
 			for uniformBinID, materials in pairs(data) do
@@ -1092,8 +1160,6 @@ local function ExecuteDrawPass(drawPass)
 	return batches, units, shaderswaps
 end
 
-local updateframe = 0
-
 local destroyedUnitIDs = {} -- maps unitID to drawflag
 local destroyedUnitDrawFlags = {}
 local numdestroyedUnits = 0
@@ -1104,7 +1170,7 @@ local numdestroyedFeatures = 0
 
 local collectVisible = false
 local function initGL4()
-	if initiated then return end
+	if unitDrawBins then return end
 
 	shaders[0] = {}
 	for k = 1, #drawBinKeys do
@@ -1128,9 +1194,23 @@ local function initGL4()
 	Spring.Echo("[CUS GL4] Initializing bins")
 	local unitMaterials = initBinsAndTextures()
 	Spring.Echo("[CUS GL4] Compiling Shaders")
-	for material in pairs(unitMaterials) do compileMaterialShader(unitsNormalMapTemplate, material) end
-	compileMaterialShader(featuresNormalMapTemplate, "feature")
-	compileMaterialShader(treesNormalMapTemplate, "tree")
+	-- Keep the expensive clipping path out of normal unit programs. Compile
+	-- both up front so the first construction never stalls the render loop.
+	local define = {"#define CUS_CONSTRUCTION"}
+	local buildTemplate = setBuildUniform and appendShaderDefinitionsToTemplate(unitsNormalMapTemplate, {
+		shaderDefinitions = define, deferredDefinitions = define,
+		shadowDefinitions = define, reflectionDefinitions = define,
+	})
+	for material in pairs(unitMaterials) do
+		if not compileMaterialShader(unitsNormalMapTemplate, material, "")
+			or (buildTemplate and not compileMaterialShader(buildTemplate, material, "_build")) then
+			return gadgetHandler:RemoveGadget()
+		end
+	end
+	if not compileMaterialShader(featuresNormalMapTemplate, "feature", "")
+		or not compileMaterialShader(treesNormalMapTemplate, "tree", "") then
+		return gadgetHandler:RemoveGadget()
+	end
 
 	modelsVertexVBO = gl.GetVBO(GL.ARRAY_BUFFER, false)
 	modelsIndexVBO = gl.GetVBO(GL.ELEMENT_ARRAY_BUFFER, false)
@@ -1147,7 +1227,6 @@ local function initGL4()
 	Spring.Echo("[CUS GL4] Collecting units")
 	collectVisible = true
 	Spring.Echo("[CUS GL4] Ready")
-	initiated = true
 end
 
 local function tableEcho(data, name, indent, tableChecked)
@@ -1177,45 +1256,14 @@ local function tableEcho(data, name, indent, tableChecked)
 	Spring.Echo(indent .. "},")
 end
 
-local function ReloadCUSGL4(optName, line, words, playerID)
-	if initiated then return end
-	if playerID ~= Spring.GetMyPlayerID() then
-		return
-	end
-	Spring.Echo("[CustomUnitShadersGL4] Reloading")
-	gadget:Shutdown()
-	gadget:Initialize()
-	initGL4()
-end
-
-local function DisableCUSGL4(optName, _, _, playerID)
-	if playerID ~= Spring.GetMyPlayerID() then
-		return
-	end
-	Spring.Echo("[CustomUnitShadersGL4] Disabling")
-	gadget:Shutdown()
-end
-
-
 function gadget:GameFrame(n)
+	if buildIDs[1] then UpdateConstruction(n) end
 	if not itsXmas and SYNCED.itsXmas then
 		itsXmas = true
-		initiated = false
-		ReloadCUSGL4(nil, nil, nil, Spring.GetMyPlayerID())
+		-- Rebuild seasonal materials without registering the chat actions twice.
+		gadget:Shutdown()
+		initGL4()
 	end
-end
-
-local updaterate = 1
-local function CUSGL4updaterate(optName, line, words, playerID)
-	if playerID ~= Spring.GetMyPlayerID() then
-		return
-	end
-	if updaterate == 1 then
-		updaterate = 10
-	else
-		updaterate = 1
-	end
-	Spring.Echo("[CustomUnitShadersGL4] Updaterate set to", updaterate)
 end
 
 local function DebugCUSGL4(optName, line, words, playerID)
@@ -1320,20 +1368,17 @@ local function MarkBinCUSGL4(optName, line, words, playerID)
 end
 
 function gadget:Initialize()
-	gadgetHandler:AddChatAction("reloadcusgl4", ReloadCUSGL4)
-	gadgetHandler:AddChatAction("disablecusgl4", DisableCUSGL4)
-	gadgetHandler:AddChatAction("cusgl4updaterate", CUSGL4updaterate)
 	gadgetHandler:AddChatAction("debugcusgl4", DebugCUSGL4)
 	gadgetHandler:AddChatAction("dumpcusgl4", DumpCUSGL4)
 	gadgetHandler:AddChatAction("markbincusgl4", MarkBinCUSGL4)
-	if not initiated and tonumber(Spring.GetConfigInt("cus2", 1) or 1) == 1 then
-		initGL4()
-	end
+	initGL4()
 end
 
 function gadget:Shutdown()
 	if debugmode then tableEcho(unitDrawBins, 'unitDrawBins') end
 
+	for i = #buildIDs, 1, -1 do ClearConstruction(buildIDs[i]) end
+	constructionFX.Shutdown()
 	-- All VAOs are discarded together. Skip per-object swaps and uploads.
 	for id in pairs(overriddenUnits) do Spring.SetUnitEngineDrawMask(id, 255) end
 	for id in pairs(overriddenFeatures) do Spring.SetFeatureEngineDrawMask(id, 255) end
@@ -1351,10 +1396,6 @@ function gadget:Shutdown()
 	modelsIndexVBO = nil
 
 	unitDrawBins = nil
-	initiated = false
-	--gadgetHandler:RemoveChatAction("disablecusgl4")
-	--gadgetHandler:RemoveChatAction("reloadcusgl4")
-	--gadgetHandler:RemoveChatAction("cusgl4updaterate")
 end
 
 local function UpdateUnit(unitID, flag)
@@ -1373,16 +1414,25 @@ function gadget:RenderUnitDestroyed(unitID, unitDefID)
 end
 
 function gadget:UnitFinished(unitID)
+	-- LuaRules receives enemy finishes too. Keep the instance in its batch.
+	if construction[unitID] then
+		ClearConstruction(unitID)
+		return
+	end
 	UpdateUnit(unitID, Spring.GetUnitDrawFlag(unitID))
 end
 
-function gadget:UnitGiven(unitID)
+local function RefreshUnit(_, unitID)
 	local flag = Spring.GetUnitDrawFlag(unitID)
 	if flag and flag > 0 and flag < 32 then
 		UpdateUnit(unitID, 0)
 		UpdateUnit(unitID, flag)
 	end
 end
+
+-- Both ownership changes and reverse construction can keep the same draw flags.
+gadget.UnitGiven = RefreshUnit
+gadget.UnitReverseBuilt = RefreshUnit
 
 function gadget:UnitCloaked(unitID)
 	UpdateUnit(unitID, 0)
@@ -1399,53 +1449,55 @@ function gadget:FeatureDestroyed(featureID)
 	destroyedFeatureDrawFlags[numdestroyedFeatures] = 0
 end
 
+function gadget:DrawWorld()
+	if buildIDs[1] then constructionFX.Draw() end
+end
+
 function gadget:DrawWorldPreUnit()
 	if unitDrawBins == nil then return end
 
-	updateframe = (updateframe + 1) % updaterate
-	if updateframe == 0 then
-		local units, drawFlagsUnits, features, drawFlagsFeatures
-		if collectVisible then
-			-- A reload can happen before Recoil calculates the next frame.
-			-- Seed the current view once, including unchanged visible units.
-			units, drawFlagsUnits = Spring.GetRenderUnits(31, true)
-			features, drawFlagsFeatures = Spring.GetRenderFeatures(31, true)
-			collectVisible = false
-		else
-			units, drawFlagsUnits = Spring.GetRenderUnitsDrawFlagChanged(true)
-			-- Large LUPS batches use these same unsynced IDs. A camera jump
-			-- is cheaper to query locally than to copy across Lua states.
-			if #units <= 128 and Script.LuaUI("Lups_RenderChanges") then
-				Script.LuaUI.Lups_RenderChanges(units)
-			end
-			features, drawFlagsFeatures = Spring.GetRenderFeaturesDrawFlagChanged(true)
+	-- Recoil reports changes against the previous draw frame only.
+	local units, drawFlagsUnits, features, drawFlagsFeatures
+	if collectVisible then
+		-- A reload can happen before Recoil calculates the next frame.
+		-- Seed the current view once, including unchanged visible units.
+		units, drawFlagsUnits = Spring.GetRenderUnits(31, true)
+		features, drawFlagsFeatures = Spring.GetRenderFeatures(31, true)
+		collectVisible = false
+	else
+		units, drawFlagsUnits = Spring.GetRenderUnitsDrawFlagChanged(true)
+		-- Large LUPS batches use these same unsynced IDs. A camera jump
+		-- is cheaper to query locally than to copy across Lua states.
+		if #units <= 128 and Script.LuaUI("Lups_RenderChanges") then
+			Script.LuaUI.Lups_RenderChanges(units)
 		end
-		if debugmode and (#destroyedUnitIDs > 0 or #units > 0) then Spring.Echo("Processing", #units, #destroyedUnitIDs) end
-		if numdestroyedUnits > 0 then
-			ProcessUnits(destroyedUnitIDs, destroyedUnitDrawFlags)
-			for i = numdestroyedUnits, 1, -1 do
-				destroyedUnitIDs[i] = nil
-				destroyedUnitDrawFlags[i] = nil
-			end
-			numdestroyedUnits = 0
+		features, drawFlagsFeatures = Spring.GetRenderFeaturesDrawFlagChanged(true)
+	end
+	if debugmode and (#destroyedUnitIDs > 0 or #units > 0) then Spring.Echo("Processing", #units, #destroyedUnitIDs) end
+	if numdestroyedUnits > 0 then
+		ProcessUnits(destroyedUnitIDs, destroyedUnitDrawFlags)
+		for i = numdestroyedUnits, 1, -1 do
+			destroyedUnitIDs[i] = nil
+			destroyedUnitDrawFlags[i] = nil
 		end
+		numdestroyedUnits = 0
+	end
 
-		if numdestroyedFeatures > 0 then
-			ProcessFeatures(destroyedFeatureIDs, destroyedFeatureDrawFlags)
-			for i = numdestroyedFeatures, 1, -1 do
-				destroyedFeatureIDs[i] = nil
-				destroyedFeatureDrawFlags[i] = nil
-			end
-			numdestroyedFeatures = 0
+	if numdestroyedFeatures > 0 then
+		ProcessFeatures(destroyedFeatureIDs, destroyedFeatureDrawFlags)
+		for i = numdestroyedFeatures, 1, -1 do
+			destroyedFeatureIDs[i] = nil
+			destroyedFeatureDrawFlags[i] = nil
 		end
+		numdestroyedFeatures = 0
+	end
 
-		if #units > 0 then ProcessUnits(units, drawFlagsUnits) end
-		if #features > 0 then ProcessFeatures(features, drawFlagsFeatures) end
-		for i = 1, #pendingBins do
-			FlushBin(pendingBins[i])
-			pendingBins[i].queued = nil
-			pendingBins[i] = nil
-		end
+	if #units > 0 then ProcessUnits(units, drawFlagsUnits) end
+	if #features > 0 then ProcessFeatures(features, drawFlagsFeatures) end
+	for i = 1, #pendingBins do
+		FlushBin(pendingBins[i])
+		pendingBins[i].queued = nil
+		pendingBins[i] = nil
 	end
 end
 

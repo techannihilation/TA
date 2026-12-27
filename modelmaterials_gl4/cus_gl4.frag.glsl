@@ -157,7 +157,7 @@ const ShadowQuality shadowQualityPresets[SHADOW_QUALITY_PRESETS] = ShadowQuality
 /***********************************************************************/
 // Varyings
 in Data {
-	vec4 pieceVertexPosOrig; // .w contains model maxY
+	vec3 pieceVertexPosOrig;
 	vec4 worldVertexPos; //.w contains cloakTime
 	// TBN matrix components
 	vec3 worldNormal;
@@ -170,6 +170,10 @@ in Data {
 
 	vec2 uvCoords;
 	flat uint paletteAndSelection;
+	#ifdef CUS_CONSTRUCTION
+		vec3 buildPos;
+		flat vec4 buildParams;
+	#endif
 	float selectionFacing;
 
 	// shadowPosition
@@ -183,7 +187,7 @@ in Data {
 	flat float selfIllumMod;
 	flat float healthFraction;
 	flat int unitID;
-	flat vec4 userDefined2;
+	flat vec3 userDefined2;
 };
 
 
@@ -767,10 +771,186 @@ vec3 NormalBlendUnpackedRNM(vec3 n1, vec3 n2) {
 /***********************************************************************/
 
 
+#ifdef CUS_CONSTRUCTION
+float buildNoise(vec3 v) {
+	v = fract(v * vec3(0.1031, 0.1030, 0.0973));
+	v += dot(v, v.yzx + 33.33);
+	return fract((v.x + v.y) * v.z);
+}
+
+vec2 buildHex(vec2 p) {
+	const vec2 size = vec2(1.0, 1.73205);
+	vec2 a = mod(p, size) - size * 0.5;
+	vec2 b = mod(p - size * 0.5, size) - size * 0.5;
+	return dot(a, a) < dot(b, b) ? a : b;
+}
+
+// Clip before material sampling, including in the shadow and lights-only passes.
+// Return the age of the newly assembled surface and reuse its cell data for
+// shading. A negative age marks solid geometry already past the animated band.
+vec4 buildSurface(int mode) {
+	const vec4 solid = vec4(-1.0);
+	float t = buildParams.y;
+	if (t <= 0.0) discard;
+	if (t >= 1.0) return solid;
+
+	float height = buildParams.z;
+	float radius = buildParams.w;
+	float y = buildPos.y / height;
+	if (mode > 6) {
+		// Subpixel details collapse into a simple faction-coloured band.
+		float d = t - y;
+		if (d < 0.0) discard;
+		return d < 0.24 ? vec4(d, 0.0, 0.0, 0.0) : solid;
+	}
+
+	float d = t * height - buildPos.y;
+	if (mode == 3) { // TLL forge
+		d += t * 24.0;
+		if (d < 0.0) discard;
+		if (d > 224.0) return solid;
+		float seed = buildNoise(floor(buildPos / vec3(7.0, 5.0, 7.0)));
+		float rise = buildNoise(floor(buildPos / vec3(16.0, 21.0, 16.0)));
+		d -= 8.0 * seed + 16.0 * rise;
+		if (d < 0.0) discard;
+		return vec4(d, seed, rise, 0.0);
+	}
+	if (mode == 4) { // TALON nano
+		d += t * 14.0;
+		if (d < 0.0) discard;
+		if (d > 126.0) return solid;
+		float seed = buildNoise(floor(buildPos * 0.4));
+		d -= 14.0 * seed;
+		if (d < 0.0) discard;
+		return vec4(d, seed, 0.0, 0.0);
+	}
+
+	vec3 n = abs(worldNormal);
+	vec2 side = vec2(n.x > n.z ? buildPos.z : buildPos.x, buildPos.y);
+	vec2 face = n.y > max(n.x, n.z) ? buildPos.xz : side;
+	if (mode == 1) { // ARM blueprint
+		// Evaluate derivatives before neighbouring pixels cross the build plane.
+		vec2 uv = face * 0.1;
+		vec2 delta = abs(fract(uv - 0.5) - 0.5) / max(fwidth(uv), vec2(0.0001));
+		if (d < 0.0) discard;
+		return d < 74.0 ? vec4(d, delta, 0.0) : solid;
+	}
+	if (mode == 2) { // CORE interlocking armour plates
+		float row = floor(y * 11.0);
+		d = t * 12.9 - row;
+		if (d < 0.0) discard;
+		if (d > 5.7) return solid;
+		vec2 uv = vec2(side.x / radius * 4.4 + 0.5 * mod(row, 2.0), y * 11.0);
+		float order = buildNoise(vec3(floor(uv), sign(buildPos.x + buildPos.z)));
+		d -= order * 1.8;
+		if (d < 0.0) discard;
+		return vec4(d, fract(uv), order);
+	}
+	if (mode == 5) { // GOK hex plates
+		d += t * 19.0;
+		if (d < 0.0) discard;
+		if (d > 77.0) return solid;
+		vec2 coord = face / 17.0;
+		vec2 cell = buildHex(coord);
+		float seed = buildNoise(vec3(floor((coord - cell) * 4.0 + 0.01), 0.0));
+		d -= 19.0 * seed;
+		if (d < 0.0) discard;
+		return vec4(d, cell, seed);
+	}
+	// RUMAD amber crystal facets
+	d = t * 1.22 - y;
+	if (d < 0.0) discard;
+	if (d > 0.53) return solid;
+	vec2 q = face / radius * vec2(6.7, 3.8);
+	q.x += q.y * 0.48;
+	vec2 f = fract(q);
+	float mineral = buildNoise(vec3(floor(q), step(1.0, f.x + f.y)));
+	float peak = abs(fract(side.x / radius * 5.2) - 0.5) * 2.0;
+	d -= 0.12 * peak + 0.098 * mineral;
+	if (d < 0.0) discard;
+	return vec4(d, f, mineral);
+}
+
+#if RENDERING_MODE != 2 && !defined(CUS_LIGHTS_ONLY)
+vec3 buildColor(int mode, vec4 surface, vec3 base, vec3 V) {
+	const vec3 distantTint[6] = vec3[6](
+		vec3(0.10, 0.59, 1.0), vec3(1.0, 0.19, 0.028), vec3(1.0, 0.42, 0.04),
+		vec3(0.15, 0.96, 0.20), vec3(0.60, 0.32, 1.0), vec3(0.98, 0.285, 0.025)
+	);
+	float d = surface.x;
+	vec2 uv = surface.yz;
+	float seed = surface.w;
+	float t = buildParams.y;
+	vec3 color;
+	if (mode > 6) {
+		color = mix(base, distantTint[mode - 7], 1.0 - smoothstep(0.0, 0.24, d));
+	} else if (mode == 3) {
+		float heat = exp2(-d * 0.060);
+		color = mix(base, vec3(0.21, 0.034, 0.004), min(1.0, heat * 1.8));
+		color += vec3(1.0, 0.26, 0.012) * heat * (1.0 + uv.x * 0.65);
+		color += vec3(1.0, 0.85, 0.32) * exp2(-d * 0.245) * (1.0 + uv.y);
+		float coal = buildNoise(floor(buildPos * 0.45));
+		color += vec3(1.0, 0.69, 0.2) * step(0.89, coal) * exp2(-d * 0.038);
+	} else if (mode == 4) {
+		float heat = exp2(-d * 0.078);
+		vec3 nano = mix(vec3(0.02, 0.86, 0.27), vec3(0.45, 1.0, 0.035), uv.x);
+		color = mix(base, base * 0.39 + vec3(0.008, 0.20, 0.057), heat);
+		color += nano * (heat * (0.15 + 0.91 * step(0.61, uv.x)) + exp2(-d * 0.22) * 0.43);
+		color += vec3(0.6, 1.0, 0.39) * step(0.91, uv.x) * exp2(-d * 0.07);
+	} else {
+		float rim = 1.0 - abs(dot(normalize(worldNormal), V));
+		if (mode == 1) {
+			float grid = 1.0 - smoothstep(0.1, 1.0, min(uv.x, uv.y));
+			float hatch = 0.5 + 0.5 * cos(buildPos.y * 1.35 - t * 50.0);
+			vec3 blueprint = vec3(0.004, 0.042, 0.19) + base * 0.14;
+			blueprint += vec3(0.1, 0.59, 1.0) * (0.65 * grid + 0.17 * hatch + 0.92 * rim * rim);
+			color = mix(blueprint, base, smoothstep(29.0, 74.0, d));
+			color += vec3(0.14, 0.72, 1.4) * exp2(-d * 0.2);
+			color += vec3(0.96, 1.0, 1.0) * (1.0 - smoothstep(0.0, 2.8, d));
+			color += vec3(0.03, 0.38, 1.0) * exp2(-abs(54.0 - d) * 0.6);
+		} else if (mode == 2) {
+			vec2 edge = min(uv, 1.0 - uv);
+			float weld = 1.0 - smoothstep(0.018, 0.075, min(edge.x, edge.y * 0.70));
+			float bars = step(0.51, fract(uv.x * 4.0 + uv.y * 0.95)) * step(0.62, uv.y) * step(uv.y, 0.94);
+			float rivet = 1.0 - smoothstep(0.018, 0.05, length((edge - vec2(0.105, 0.18)) * vec2(1.0, 0.55)));
+			vec3 steel = vec3(0.19, 0.012, 0.008) + 0.17 * base + vec3(0.39, 0.023, 0.003) * (0.30 + 0.7 * seed);
+			steel *= 1.0 - bars * 0.80;
+			steel += vec3(1.0, 0.19, 0.028) * (weld + rim * 0.27);
+			steel += vec3(1.0, 0.69, 0.16) * (rivet + (1.0 - smoothstep(0.0, 0.125, d)) * 0.92);
+			color = mix(steel, base, smoothstep(1.0, 2.77, d));
+			color += vec3(0.72, 0.054, 0.003) * exp2(-abs(d - 2.28) * 5.0);
+		} else if (mode == 5) {
+			float border = max(abs(uv.x), dot(abs(uv), vec2(0.5, 0.866025)));
+			vec3 plates = vec3(0.045, 0.018, 0.13) + base * 0.26 + vec3(0.32, 0.08, 0.54) * seed;
+			plates += vec3(0.6, 0.32, 1.0) * (smoothstep(0.41, 0.498, border) + 0.8 * rim * rim);
+			color = mix(plates, base, smoothstep(3.0, 58.0, d));
+			color += vec3(0.84, 0.6, 1.2) * exp2(-d * 0.15);
+		} else {
+			vec2 edge = min(uv, 1.0 - uv);
+			float facet = min(min(edge.x, edge.y), abs(uv.x + uv.y - 1.0) * 0.7);
+			float gleam = pow(0.5 + 0.5 * sin(6.28 * seed + 22.0 * t), 7.0);
+			vec3 crystal = mix(vec3(0.112, 0.036, 0.009), vec3(0.98, 0.285, 0.025), seed * seed) + base * 0.11;
+			crystal += vec3(0.93, 0.315, 0.054) * (gleam * 0.58 + rim * rim * 0.59 + exp2(-facet * 49.0) * 0.61);
+			color = mix(crystal, base, smoothstep(0.09, 0.31, d));
+			color += vec3(1.0, 0.53, 0.145) * exp2(-d * 29.0);
+		}
+	}
+	float fade = (mode == 2 || mode == 6) ? 0.935 : 0.955;
+	return mix(color, base, smoothstep(fade, 1.0, t));
+}
+#endif
+#endif
+
 #if (RENDERING_MODE != 2) //non-shadow pass
 // Fragment shader main()
 void main(void){
 	#line 30540
+
+	#ifdef CUS_CONSTRUCTION
+		int buildMode = int(buildParams.x);
+		vec4 surface = vec4(-1.0);
+		if (buildMode != 0) surface = buildSurface(buildMode);
+	#endif
 
 	vec2 myUV = uvCoords;
 
@@ -1168,112 +1348,8 @@ void main(void){
 
 	outColor.rgb *= brightnessFactor; // this is to correct for lack of env mapping, the nastiest hack there has ever been...
 
-	//iblDiffuse, iblSpecular
-	//outColor.rgb = iblSpecular;
-	
-	#if ENABLE_OPTION_HEALTH_TEXTURING
-		// Under Construction effect
-		// We really need to know the full height of the model here :/
-		float buildProgress = userDefined2.w;
-		if (buildProgress > -0.5){
-			// myPerlin contains 4 channels of noise with decreasing frequency from r to a
-			myPerlin= myPerlin;
-			
-			// Height is the relative height of the fragment in the model compared to the full height
-			float height = clamp(pieceVertexPosOrig.w/1.0,0,1);
-
-			// Helper sinusoidal patterns:
-			float sintime = 0.5 + 0.5 * sin(simFrame * 0.1); // pulses every 3 seconds
-			float sintimefast = 0.5 + 0.5 * sin(simFrame * 0.15); // pulses faster
-			float sinprogress = 0.5 + 0.5 * sin(buildProgress * 0.01 * 3.1415); // pulses every percent of buildProgress
-			//outColor.rgb += buildeff;
-			
-			// progressLevels are a vec4 of values that progressively increase from 0 to 1,
-			// with a power curve, each next faster than the other, meaning .x is the bottom level, .w is the top level
-			vec4 progressLevels = vec4(buildProgress);
-			progressLevels = pow(progressLevels, vec4(3.0, 1.5, 0.7, 0.35));
-			// Add perlin and ensure that perlin doesnt cause inaccuracy at the top of the model:
-			progressLevels = mix(progressLevels, vec4(myPerlin.g + myPerlin.b*sin(simFrame * 0.042342)), 0.05 * smoothstep(0.00, 0.05, 1.0 - buildProgress));
-			
-			vec4 levelLines = clamp(1.0 - 100 * abs(progressLevels - vec4(height)), 0,1);
-
-			// levelFactor is 1 when the height of a fragment is within 1% of a progressLevel, 0 otherwise.
-			float levelFactor = dot(levelLines, vec4(1.0));
-	
-			// BuildGrid is defined as the distance from the 8 elmo world grid that the model is built on.
-			// Meaning it is 0 on the grid, and 4 in the middle
-			//vec3 buildGrid = 1.0 - abs(fract((worldVertexPos.xyz / 8.0)) - 0.5) * 2.0;
-
-			// buildGridFactor is the minimum of all distances from the grid:
-			//buildGrid = smoothstep(vec3(0.0), vec3(0.05), buildGrid);
-			//float buildGridFactor = 1.0 - clamp( buildGrid.x * buildGrid.y * buildGrid.z, 0.0, 1.0);
-
-			// Compute anti-aliased world-space grid lines
-			vec3 fragSize = fwidth(worldVertexPos.xyz);
-			float fragSizeFactor = 1.0/  dot(vec3(1.0),fragSize);
-			vec3 buildGrid = abs(fract(worldVertexPos.xyz/8.0 - 0.5) - 0.5) * (8)/fragSize;
-			float line = 1.0 - min(min(buildGrid.x, buildGrid.y), buildGrid.z);
-			line = clamp(line * smoothstep(-0.5, 1.0, fragSizeFactor),0.0,1.0);
-			
-			// A dynamic grid which starts at 12 elmos size, then shrinks to 2 elmos size at 100% buildProgress
-			float gridSize = clamp((1.0 - buildProgress) * 10 + 2, 2, 12);
-			vec3 grid = step(0.5, clamp(1.0 - 10* fract((pieceVertexPosOrig.xyz) / gridSize), 0.0, 1.0));
-
-
-			
-			// The entire model will always get the 8 elmo buildgrid:
-			//outColor.rgb = mix(outColor.rgb, vec3(1.0, 0.0, 1.0), buildGridFactor);
-			//outColor.rgb = vec3(buildGridFactor); 
-			vec3 pulseTeamColor = mix(teamCol.rgb, teamCol.rgb * 1.78, sintimefast );
-
-			// Second to bottom level, ensure that we dont emit light
-			if (height > progressLevels.x){
-				float unemissive = 1.0 - smoothstep(progressLevels.x, progressLevels.y, height);
-				outSpecularColor.rgb *= unemissive;
-				outColor -= emissiveness * albedoColor * (1.0-  unemissive);
-				emissiveness = emissiveness * unemissive;
-				//outColor.rgb = vec3(unemissive);
-			}
-
-			// Middle level, use texture normals
-			if (height > progressLevels.y){
-				outColor.rgb = mix(outColor.rgb, pulseTeamColor.rgb,  smoothstep(progressLevels.y, progressLevels.z, height));
-			}
-
-			// Second to top level, use texture normals
-			if (height > progressLevels.z){
-				outColor.rgb = pulseTeamColor.rgb * clamp(NdotL, 0.3, 1.0);
-			}
-
-			// very top, just teamColor with flat light, some pulsating, 
-			if (height > progressLevels.w){
-				float heightProgress = smoothstep(progressLevels.w, 1.0, height) ;
-				float flatlight = 0.3 + 0.7 * smoothstep(0.0, 1.0, clamp(dot(worldNormal, L) * 0.5 + 0.5, heightProgress * 0.2, 1.0));
-				outColor.rgb = pulseTeamColor.rgb * flatlight;
-				// Disable the normals pumped into deferred pipeline too:
-				N = worldNormal;
-				//outColor.rgb = vec3(heightProgress);
-				#if (RENDERING_MODE == 0)
-					// only modulate alpha on the forward pass
-					texColor2.a *= max(0.4, max(clamp(line,buildProgress,1), (1.0 - heightProgress)));
-				#endif
-			}
-
-			
-			// Always display a grid when building, but fade it out on the last 5% of buildProgress
-			float last5percent = smoothstep(0.0, 0.05, 1.0 - buildProgress);
-			outColor.rgb = mix(outColor.rgb, pulseTeamColor , line * last5percent);
-
-			// Always show level lines
-			outColor.rgb += vec3(levelFactor);
-
-			// Add bloom for the levels:
-			outSpecularColor+= vec3(levelFactor);
-
-			// Add bloom for the grid lines:
-			outSpecularColor+= pulseTeamColor * line * sintimefast * 2.0 ;
-	
-		}
+	#ifdef CUS_CONSTRUCTION
+		if (surface.x >= 0.0) outColor = buildColor(buildMode, surface, outColor, V);
 	#endif
 
 	// Only hovered fragments need the animated stripe, and only selected
@@ -1370,8 +1446,9 @@ void main(void){
 
 void main(void)
 {
-// TODO: if we really wanna have the construction effect here, then it would be prudent to also calc construction shadows here.
-// Note that this is decidedly not free :/ 
+#ifdef CUS_CONSTRUCTION
+	if (buildParams.x != 0.0) buildSurface(int(buildParams.x));
+#endif
 #ifdef HASALPHASHADOWS
 	vec4 texColor2 = texture(texture2, uvCoords, 0); // note that we bind tex2 to pos0 here!
 	if (texColor2.a < 0.5 ) discard;
