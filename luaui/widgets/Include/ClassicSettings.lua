@@ -25,23 +25,23 @@ local profiles = {
         decals=false, featuredrawdist=8000, water=0, darkenmap=0,
         darkenmap_darkenfeatures=false, snow=false, snowamount=1, snowauto=true,
         particles=0, lupseffectlevel=1, lupsdynamic=false, lups=false,
-        lupsnanoeffect=1, nanobeamamount=1, construction=false}},
+        lupsnanoeffect=1, nanobeamamount=1}},
     {"Fast", {lighteffects=false, grounddetail=90, featuredrawdist=8000,
         darkenmap=0, darkenmap_darkenfeatures=false, snow=false,
         particles=5000, lupseffectlevel=2, lupsdynamic=true, lups=false,
-        lupsnanoeffect=1, nanobeamamount=2, construction=false}},
+        lupsnanoeffect=1, nanobeamamount=2}},
     {"Balanced", {lighteffects=true, light=1.2, radius=1, laser=1.3, laserradius=0.8,
         grounddetail=140, featuredrawdist=12000,
         darkenmap=0, darkenmap_darkenfeatures=false,
         snow=true, snowamount=0.6, snowauto=true,
         particles=15000, lupseffectlevel=3, lupsdynamic=true, lups=true,
-        lupsnanoeffect=1, nanobeamamount=3, construction=true, highlight=0.4, shader=true, teamcolor=false}},
+        lupsnanoeffect=1, nanobeamamount=3}},
     {"High", {lighteffects=true, light=1.3, radius=1.3, laser=1.4, laserradius=0.9,
         grounddetail=180, featuredrawdist=16000,
         darkenmap=0, darkenmap_darkenfeatures=false,
         snow=true, snowamount=1, snowauto=true,
         particles=20000, lupseffectlevel=4, lupsdynamic=false, lups=true,
-        lupsnanoeffect=1, nanobeamamount=6, construction=true, highlight=0.4, shader=true, teamcolor=false}},
+        lupsnanoeffect=1, nanobeamamount=6}},
 }
 
 -- Older profiles saved the one-based Water index and decal lifetime.
@@ -239,13 +239,6 @@ local function collect(handler, wg, custom, pending)
         slider("commandopacity", "Command line opacity", wg.commandsfx.getOpacity(), 0.3, 1, 0.05, wg.commandsfx.setOpacity)
     end
     toggle("mousefx", "Mouse effects", "Mouse FX")
-    toggle("construction", "Construction highlight", "Under construction gfx")
-    if wg.underconstructiongfx then
-        local c = wg.underconstructiongfx
-        slider("highlight", "Highlight opacity", c.getOpacity(), 0.1, 0.5, 0.01, c.setOpacity)
-        add("shader", "Highlight edges", c.getShader(), c.setShader)
-        add("teamcolor", "Use team color", c.getTeamcolor(), c.setTeamcolor)
-    end
     for i = firstQualitySetting, #ordered do ordered[i].graphics = true end
 
     -- These identifiers are shared by the basic and detail views.
@@ -426,8 +419,7 @@ local function collect(handler, wg, custom, pending)
         {"Map", "grounddetail grassdetail decals featuredrawdist water darkenmap darkenmap_darkenfeatures " ..
             "snow snowmap snowamount snowauto"},
         {"Effects", "particles lupseffectlevel lupsdynamic lups " ..
-            "lighteffects light radius laser laserradius lupsnanoeffect nanobeamamount " ..
-            "construction highlight shader teamcolor"},
+            "lighteffects light radius laser laserradius lupsnanoeffect nanobeamamount"},
     })
     tab("Sound", "master battle replies ui musicplayer music")
     for _, pair in ipairs(profiles) do addProfile(pair[1], pair[2]) end

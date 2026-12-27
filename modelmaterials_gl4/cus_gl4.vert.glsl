@@ -105,8 +105,6 @@ const int bitOptions = CUS_MATERIAL_OPTIONS;
 //int bitOptions = 1 +  2 + 8 + 16 + 128 + 256 + 512;
 
 //uniform vec4 clipPlane2 = vec4(0.0, 0.0, 0.0, 1.0); //water clip plane
-//uniform vec4 clipPlane0 = vec4(0.0, 0.0, 0.0, 1.0); //upper construction clip plane
-//uniform vec4 clipPlane1 = vec4(0.0, 0.0, 0.0, 1.0); //lower construction clip plane
 uniform vec4 clipPlane0 = vec4(0.0, 0.0, 0.0, 1.0); //water clip plane
 
 
@@ -115,7 +113,7 @@ uniform vec4 clipPlane0 = vec4(0.0, 0.0, 0.0, 1.0); //water clip plane
 out Data {
 	// this amount of varyings is already more than we can handle safely
 	//vec4 modelVertexPos;
-	vec4 pieceVertexPosOrig; // .w contains model maxY
+	vec3 pieceVertexPosOrig;
 	vec4 worldVertexPos; //.w contains cloakTime
 	// TBN matrix components
 	vec3 worldNormal;
@@ -128,6 +126,10 @@ out Data {
 
 	vec2 uvCoords;
 	flat uint paletteAndSelection;
+	#ifdef CUS_CONSTRUCTION
+		vec3 buildPos;
+		flat vec4 buildParams;
+	#endif
 	float selectionFacing;
 
 	// shadowPosition
@@ -140,7 +142,7 @@ out Data {
 	flat float selfIllumMod;
 	flat float healthFraction;
 	flat int unitID;
-	flat vec4 userDefined2;
+	flat vec3 userDefined2;
 
 };
 
@@ -366,22 +368,15 @@ mat4 rotationMatrix(vec3 rot) {
 void main(void)
 {
 	unitID = int(UNITID);
-	userDefined2 = UNITUNIFORMS.userDefined[2];
-	userDefined2.w = UNITUNIFORMS.userDefined[0].x; // pass in construction progress 0-1
-
-	// 
+	userDefined2 = UNITUNIFORMS.userDefined[2].rgb;
 	vec4 piecePos = vec4(pos, 1.0);
 
 	uvCoords = uv.xy;
-	healthFraction = clamp(UNITUNIFORMS.health / UNITUNIFORMS.maxHealth, 0.0, 1.0);
-	
-	// Also mix in buildprogress into health fraction:
-	#if ENABLE_OPTION_HEALTH_TEXTURING
-		float buildProgress = UNITUNIFORMS.userDefined[0].x;
-		if (buildProgress > -0.5){
-			// healthFraction, cannot, in theory be more than buildProgress
-			healthFraction = clamp(healthFraction / max(0.00000001,buildProgress), 0.0, 1.0);
-		}
+	healthFraction = clamp(UNITUNIFORMS.health / max(UNITUNIFORMS.maxHealth, 0.0001), 0.0, 1.0);
+	#ifdef CUS_CONSTRUCTION
+		// Incomplete models have low health even when undamaged. Keep their geometry intact.
+		float build = UNITUNIFORMS.userDefined[1].w;
+		if (build > 0.5) healthFraction = 1.0;
 	#endif
 
 	#ifdef TREE_RANDOMIZATION
@@ -393,7 +388,7 @@ void main(void)
 	//	piecePos.xyz +=  piecePos.xyz * 10.0 * UNITUNIFORMS.userDefined[2].y; // number 9
 	#endif
 
-	pieceVertexPosOrig = piecePos;
+	pieceVertexPosOrig = piecePos.xyz;
 	vec3 modelVertexNormal = normal;
 
 	%%VERTEX_PRE_TRANSFORM%%
@@ -439,6 +434,19 @@ void main(void)
 
 	Transform modelToWorldTX = GetModelWorldTransform(instData.x);
 	vec4 worldPos = ApplyTransform(modelToWorldTX, modelPos);
+	#ifdef CUS_CONSTRUCTION
+		buildParams = vec4(0.0);
+		if (build > 0.5) {
+			vec3 bounds = UNITUNIFORMS.userDefined[3].yzw;
+			buildPos = modelPos.xyz;
+			buildPos.y -= bounds.x;
+			// Select one LOD for the whole model, also in deferred and shadow passes.
+			float depth = (cameraViewProj * vec4(modelToWorldTX.trSc.xyz, 1.0)).w;
+			float extent = max(bounds.y, 2.0 * bounds.z);
+			bool small = extent * viewGeometry.y * abs(cameraProj[1][1]) < 80.0 * depth;
+			buildParams = vec4(floor(build) + (small ? 6.0 : 0.0), fract(build) * 2.0, bounds.yz);
+		}
+	#endif
 	worldNormal = RotateByQuaternion(modelToWorldTX.quat, modelVertexNormal);
 	#ifdef CUS_CONSTANT_NORMAL
 		lightingNormal = RotateByQuaternion(modelToWorldTX.quat, modelSpaceTangent);
@@ -446,8 +454,6 @@ void main(void)
 		worldTangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceTangent);
 		worldBitangent = RotateByQuaternion(modelToWorldTX.quat, modelSpaceBitangent);
 	#endif
-
-	pieceVertexPosOrig.w = modelPos.y / (max(1.0, UNITUNIFORMS.userDefined[2].w)); //11 is unit height
 
 	#if (RENDERING_MODE != 2) //non-shadow pass
 
