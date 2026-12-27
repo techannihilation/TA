@@ -785,14 +785,12 @@ vec2 buildHex(vec2 p) {
 	return dot(a, a) < dot(b, b) ? a : b;
 }
 
-// Clip before material sampling, including in the shadow and lights-only passes.
-// Return the age of the newly assembled surface and reuse its cell data for
-// shading. A negative age marks solid geometry already past the animated band.
-vec4 buildSurface(int mode) {
-	const vec4 solid = vec4(-1.0);
+// Keep the signed distance to the build front until coverage is resolved.
+// A negative fourth component skips colouring on the finished surface.
+vec4 buildField(int mode) {
 	float t = buildParams.y;
 	if (t <= 0.0) discard;
-	if (t >= 1.0) return solid;
+	if (t >= 1.0) return vec4(1.0, 0.0, 0.0, -1.0);
 
 	float height = buildParams.z;
 	float radius = buildParams.w;
@@ -800,28 +798,23 @@ vec4 buildSurface(int mode) {
 	if (mode > 6) {
 		// Subpixel details collapse into a simple faction-coloured band.
 		float d = t - y;
-		if (d < 0.0) discard;
-		return d < 0.24 ? vec4(d, 0.0, 0.0, 0.0) : solid;
+		return vec4(d, 0.0, 0.0, d < 0.24 ? 0.0 : -1.0);
 	}
 
 	float d = t * height - buildPos.y;
 	if (mode == 3) { // TLL forge
 		d += t * 24.0;
-		if (d < 0.0) discard;
-		if (d > 224.0) return solid;
+		if (d < 0.0 || d > 224.0) return vec4(d, 0.0, 0.0, -1.0);
 		float seed = buildNoise(floor(buildPos / vec3(7.0, 5.0, 7.0)));
 		float rise = buildNoise(floor(buildPos / vec3(16.0, 21.0, 16.0)));
 		d -= 8.0 * seed + 16.0 * rise;
-		if (d < 0.0) discard;
 		return vec4(d, seed, rise, 0.0);
 	}
 	if (mode == 4) { // TALON nano
 		d += t * 14.0;
-		if (d < 0.0) discard;
-		if (d > 126.0) return solid;
+		if (d < 0.0 || d > 126.0) return vec4(d, 0.0, 0.0, -1.0);
 		float seed = buildNoise(floor(buildPos * 0.4));
 		d -= 14.0 * seed;
-		if (d < 0.0) discard;
 		return vec4(d, seed, 0.0, 0.0);
 	}
 
@@ -830,45 +823,58 @@ vec4 buildSurface(int mode) {
 	vec2 face = n.y > max(n.x, n.z) ? buildPos.xz : side;
 	if (mode == 1) { // ARM blueprint
 		// Evaluate derivatives before neighbouring pixels cross the build plane.
-		vec2 uv = face * 0.1;
+		vec2 uv = face / BUILD_GRID_SIZE;
 		vec2 delta = abs(fract(uv - 0.5) - 0.5) / max(fwidth(uv), vec2(0.0001));
-		if (d < 0.0) discard;
-		return d < 74.0 ? vec4(d, delta, 0.0) : solid;
+		return vec4(d, delta, d < 74.0 ? 0.0 : -1.0);
 	}
 	if (mode == 2) { // CORE interlocking armour plates
 		float row = floor(y * 11.0);
 		d = t * 12.9 - row;
-		if (d < 0.0) discard;
-		if (d > 5.7) return solid;
+		if (d < 0.0 || d > 5.7) return vec4(d, 0.0, 0.0, -1.0);
 		vec2 uv = vec2(side.x / radius * 4.4 + 0.5 * mod(row, 2.0), y * 11.0);
 		float order = buildNoise(vec3(floor(uv), sign(buildPos.x + buildPos.z)));
 		d -= order * 1.8;
-		if (d < 0.0) discard;
 		return vec4(d, fract(uv), order);
 	}
 	if (mode == 5) { // GOK hex plates
 		d += t * 19.0;
-		if (d < 0.0) discard;
-		if (d > 77.0) return solid;
+		if (d < 0.0 || d > 77.0) return vec4(d, 0.0, 0.0, -1.0);
 		vec2 coord = face / 17.0;
 		vec2 cell = buildHex(coord);
 		float seed = buildNoise(vec3(floor((coord - cell) * 4.0 + 0.01), 0.0));
 		d -= 19.0 * seed;
-		if (d < 0.0) discard;
 		return vec4(d, cell, seed);
 	}
 	// RUMAD amber crystal facets
 	d = t * 1.22 - y;
-	if (d < 0.0) discard;
-	if (d > 0.53) return solid;
+	if (d < 0.0 || d > 0.53) return vec4(d, 0.0, 0.0, -1.0);
 	vec2 q = face / radius * vec2(6.7, 3.8);
 	q.x += q.y * 0.48;
 	vec2 f = fract(q);
 	float mineral = buildNoise(vec3(floor(q), step(1.0, f.x + f.y)));
 	float peak = abs(fract(side.x / radius * 5.2) - 0.5) * 2.0;
 	d -= 0.12 * peak + 0.098 * mineral;
-	if (d < 0.0) discard;
 	return vec4(d, f, mineral);
+}
+
+vec4 buildSurface(int mode) {
+	vec4 surface = buildField(mode);
+	float d = surface.x;
+#ifdef CUS_BUILD_MSAA
+	// A discard alone would drop every MSAA sample in the pixel. Estimate
+	// coverage across the cut once, without re-running lighting per sample.
+	float span = fwidth(d);
+	// A jump in tile order is not an edge if both tiles are still hidden.
+	bool edge = mode == 1 || mode > 6 || fwidth(step(0.0, d)) > 0.0;
+	if (gl_NumSamples > 1 && surface.w >= 0.0 && edge && abs(d) < span * 0.5) {
+		int covered = int((0.5 + d / span) * float(gl_NumSamples) + 0.5);
+		if (covered == 0) discard;
+		gl_SampleMask[0] = int(0xffffffffu >> uint(gl_NumSamples - covered));
+		surface.x = max(0.0, d);
+	}
+#endif
+	if (surface.x < 0.0) discard;
+	return surface;
 }
 
 #if RENDERING_MODE != 2 && !defined(CUS_LIGHTS_ONLY)
@@ -947,6 +953,10 @@ void main(void){
 	#line 30540
 
 	#ifdef CUS_CONSTRUCTION
+		#ifdef CUS_BUILD_MSAA
+			// Completed models can share this program with nanoframes.
+			gl_SampleMask[0] = -1;
+		#endif
 		int buildMode = int(buildParams.x);
 		vec4 surface = vec4(-1.0);
 		if (buildMode != 0) surface = buildSurface(buildMode);
@@ -1349,7 +1359,7 @@ void main(void){
 	outColor.rgb *= brightnessFactor; // this is to correct for lack of env mapping, the nastiest hack there has ever been...
 
 	#ifdef CUS_CONSTRUCTION
-		if (surface.x >= 0.0) outColor = buildColor(buildMode, surface, outColor, V);
+		if (surface.w >= 0.0) outColor = buildColor(buildMode, surface, outColor, V);
 	#endif
 
 	// Only hovered fragments need the animated stripe, and only selected

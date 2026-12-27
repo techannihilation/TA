@@ -963,7 +963,10 @@ local function StartConstruction(id, progress)
 		-- Some walls omit faction and a few older defs use e.g. "gok_".
 		local faction = (ud.customParams.faction or ud.name):lower():match("^%a+")
 		local dim = Spring.GetUnitDefDimensions(defID)
-		local base = math.min(0, dim.miny)
+		-- Static models sit on the foundation at local Y=0. Buried pieces
+		-- must not delay the first visible layer. Some naval structures
+		-- start above the origin. Keep the original bounds for mobile units.
+		local base = ud.isImmobile and math.max(0, dim.miny) or math.min(0, dim.miny)
 		def = {
 			mode = buildModes[faction] or 1,
 			bounds = {base, math.max(1, dim.maxy - base),
@@ -1196,11 +1199,16 @@ local function initGL4()
 	Spring.Echo("[CUS GL4] Compiling Shaders")
 	-- Keep the expensive clipping path out of normal unit programs. Compile
 	-- both up front so the first construction never stalls the render loop.
-	local define = {"#define CUS_CONSTRUCTION"}
+	local define = {"#define CUS_CONSTRUCTION", "#define BUILD_GRID_SIZE " .. Game.squareSize .. ".0"}
 	local buildTemplate = setBuildUniform and appendShaderDefinitionsToTemplate(unitsNormalMapTemplate, {
 		shaderDefinitions = define, deferredDefinitions = define,
 		shadowDefinitions = define, reflectionDefinitions = define,
 	})
+	-- Only the forward pass targets the multisampled screen.
+	if buildTemplate and Spring.GetConfigInt("MSAALevel", 0) > 1 then
+		local forward = buildTemplate.shaderDefinitions
+		forward[#forward + 1] = "#define CUS_BUILD_MSAA"
+	end
 	for material in pairs(unitMaterials) do
 		if not compileMaterialShader(unitsNormalMapTemplate, material, "")
 			or (buildTemplate and not compileMaterialShader(buildTemplate, material, "_build")) then
