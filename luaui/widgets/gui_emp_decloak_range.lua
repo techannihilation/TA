@@ -39,32 +39,12 @@ local glColor 				= gl.Color
 local glLineWidth 			= gl.LineWidth
 local glDepthTest			= gl.DepthTest
 local glDrawGroundCircle	= gl.DrawGroundCircle
-local GetUnitDefID			= Spring.GetUnitDefID
-local lower                 = string.lower
-local spGetAllUnits			= Spring.GetAllUnits
-local spGetSpectatingState	= Spring.GetSpectatingState
-local spGetMyPlayerID		= Spring.GetMyPlayerID
-local spGetPlayerInfo		= Spring.GetPlayerInfo
-local spGiveOrderToUnit		= Spring.GiveOrderToUnit
-local spIsGUIHidden			= Spring.IsGUIHidden
-local spGetCameraPosition 	= Spring.GetCameraPosition
-local spValidUnitID			= Spring.ValidUnitID
-local spGetUnitPosition		= Spring.GetUnitPosition
-local spIsSphereInView		= Spring.IsSphereInView
-local spIsUnitSelected		= Spring.IsUnitSelected
-
-local CMD_MOVE_STATE		= CMD.MOVE_STATE
-local cmdcloak				= 37382
-local cmdFireState			= CMD.FIRE_STATE
-
-local diag					= math.diag
-
-local weapNamTab			= WeaponDefNames
-local weapTab				= WeaponDefs
-local udefTab				= UnitDefs
-
-local selfdTag = "selfDExplosion"
-local aoeTag = "damageAreaOfEffect"
+local spIsGUIHidden = Spring.IsGUIHidden
+local spGetCameraPosition = Spring.GetCameraPosition
+local spGetUnitPosition = Spring.GetUnitPosition
+local spIsSphereInView = Spring.IsSphereInView
+local diag = math.diag
+local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
 
 local spies  = {
     [UnitDefNames.armspy.id] = true,
@@ -82,153 +62,115 @@ local holdfireunits  = {
     [UnitDefNames.gok_mask.id] = true,
 }
 
-local units = {}
-
-local spectatorMode = false
-local notInSpecfullmode = false
-
-function cloackSpy(unitID)
-	if WG.catchingUp then return end
-    spGiveOrderToUnit(unitID, cmdcloak, { 1 }, {})
+-- Ranges are shared by every unit of a given type, including spectators' selections.
+local ranges = {}
+for defID in pairs(spies) do
+	local ud = UnitDefs[defID]
+	local selfD = WeaponDefNames[string.lower(ud.selfDExplosion)]
+	ranges[defID] = {ud.decloakDistance, selfD.damageAreaOfEffect}
+end
+for defID in pairs(holdfireunits) do
+	ranges[defID] = {UnitDefs[defID].decloakDistance, 0}
 end
 
-function processHoldFire(unitID)
-	if WG.catchingUp then return end
-    spGiveOrderToUnit(unitID, cmdcloak, { 1 }, {})
-    spGiveOrderToUnit(unitID, CMD_MOVE_STATE, { 0 }, {}) -- 0 == hold pos
-    spGiveOrderToUnit(unitID, cmdFireState, { 0 }, {}) -- hold fire
+local units, pending = {}
+
+local function refreshRanges(ids)
+	units = {}
+	for i = 1, #ids do
+		local id = ids[i]
+		local range = ranges[Spring.GetUnitDefID(id)]
+		if range then units[id] = range end
+	end
 end
 
-function isSpy(unitDefID)
-    if spies[unitDefID] then
-        return true
-    end
-    return false
+function widget:Initialize()
+	refreshRanges(onlyDrawRangeWhenSelected and Spring.GetSelectedUnits() or Spring.GetAllUnits())
 end
 
-function isHoldFire(unitDefID)
-    if holdfireunits[unitDefID] then
-        return true
-    end
-    return false
+if onlyDrawRangeWhenSelected then
+	function widget:SelectionChanged(ids)
+		refreshRanges(ids)
+	end
+else
+	widget.PlayerChanged = widget.Initialize
+
+	function widget:UnitEnteredLos(id)
+		units[id] = ranges[Spring.GetUnitDefID(id)]
+	end
+
+	function widget:UnitLeftLos(id)
+		units[id] = nil
+	end
 end
 
-function widget:UnitFinished(unitID, unitDefID, unitTeam)
-    if isSpy(unitDefID) then
-		addSpy(unitID, unitDefID)
-		if autoCloackSpy then
-			cloackSpy(unitID)
+-- Receiving a unit calls UnitGiven after UnitTaken. Only the new owner sets defaults.
+function widget:UnitCreated(id, defID, team)
+	if not ranges[defID] then return end
+	if not onlyDrawRangeWhenSelected then units[id] = ranges[defID] end
+	if not WG.catchingUp and team == Spring.GetMyTeamID() then
+		pending = pending or {}
+		pending[id] = defID
+	end
+end
+
+widget.UnitGiven = widget.UnitCreated
+
+function widget:UnitFinished(id, defID, team)
+	if holdfireunits[defID] or autoCloackSpy then self:UnitCreated(id, defID, team) end
+end
+
+function widget:UnitDestroyed(id)
+	if units[id] then units[id] = nil end
+	if pending and pending[id] then pending[id] = nil end
+end
+
+local cloak = {37382, {1}, 0}
+local hold = {CMD.MOVE_STATE, {0}, 0}
+local silent = {CMD.FIRE_STATE, {0}, 0}
+local commands = {
+	{cloak}, {hold}, {cloak, hold}, {silent},
+	{cloak, silent}, {hold, silent}, {cloak, hold, silent},
+}
+
+-- Coalesce creation and completion. A factory can change the states before
+-- completion, so check the requested states once at the end of the frame.
+function widget:GameFramePost()
+	if not pending then return end
+	local work = pending
+	pending = nil
+	if WG.catchingUp or Spring.GetSpectatingState() then return end
+	local groups, team = {}, Spring.GetMyTeamID()
+	for id, defID in pairs(work) do
+		if Spring.GetUnitTeam(id) == team and Spring.GetUnitDefID(id) == defID then
+			local mask = Spring.GetUnitRulesParam(id, "wantcloak") == 1 and 0 or 1
+			if holdfireunits[defID] then
+				local fire, move = Spring.GetUnitStates(id, false)
+				if move ~= 0 then mask = mask + 2 end
+				if fire ~= 0 then mask = mask + 4 end
+			end
+			if mask ~= 0 then
+				local ids = groups[mask]
+				if not ids then
+					ids = {}
+					groups[mask] = ids
+				end
+				ids[#ids + 1] = id
+			end
 		end
-    end
-
-    if isHoldFire(unitDefID) then
-		addHoldFire(unitID, unitDefID)
-        processHoldFire(unitID)
-    end
-end
-
-function widget:UnitDestroyed(unitID, unitDefID, unitTeam)
-    if units[unitID] then
-        units[unitID] = nil
-    end
-end
-
-function widget:UnitEnteredLos(unitID, unitTeam)
-    if not spectatorMode then
-        local unitDefID = GetUnitDefID(unitID)
-        if isSpy(unitDefID) then
-			addSpy(unitID, unitDefID)
-        end
-
-        if isHoldFire(unitDefID) then
-			addHoldFire(unitID, unitDefID)
-        end
-    end
-end
-
-
-function addSpy(unitID, unitDefID)
-
-	local udef = udefTab[unitDefID]
-	local selfdBlastId = weapNamTab[lower(udef[selfdTag])].id
-	local selfdBlastRadius = weapTab[selfdBlastId][aoeTag]
-	units[unitID] = {udef["decloakDistance"],selfdBlastRadius}
-end
-
-function addHoldFire(unitID, unitDefID)
-
-	local udef = udefTab[unitDefID]
-	units[unitID] = {udef["decloakDistance"],0}
-end
-
-function widget:UnitCreated(unitID, unitDefID, teamID, builderID)
-	if not spValidUnitID(unitID) then return end --because units can be created AND destroyed on the same frame, in which case luaui thinks they are destroyed before they are created
-
-    if isSpy(unitDefID) then
-		addSpy(unitID, unitDefID)
-        cloackSpy(unitID)
-    end
-
-    if isHoldFire(unitDefID) then
-		addHoldFire(unitID, unitDefID)
-        processHoldFire(unitID)
-    end
-end
-
-function widget:UnitTaken(unitID, unitDefID, unitTeam, newTeam)
-    if isSpy(unitDefID) then
-		addSpy(unitID, unitDefID)
-        cloackSpy(unitID)
-    end
-
-    if isHoldFire(unitDefID) then
-		addHoldFire(unitID, unitDefID)
-        processHoldFire(unitID)
-    end
-end
-
-
-function widget:UnitGiven(unitID, unitDefID, unitTeam, oldTeam)
-    if isSpy(unitDefID) then
-		addSpy(unitID, unitDefID)
-        cloackSpy(unitID)
-    end
-
-    if isHoldFire(unitDefID) then
-		addHoldFire(unitID, unitDefID)
-        processHoldFire(unitID)
-    end
-end
-
-function widget:UnitLeftLos(unitID, unitDefID, unitTeam)
-    if not spectatorMode then
-        if units[unitID] then
-            units[unitID] = nil
-        end
-    end
+	end
+	for mask, ids in pairs(groups) do batch.queue(ids, commands[mask]) end
 end
 
 function widget:DrawWorldPreUnit()
-    local _, specFullView, _ = spGetSpectatingState()
-
-    if not specFullView then
-        notInSpecfullmode = true
-    else
-        if notInSpecfullmode then
-            detectSpectatorView()
-        end
-        notInSpecfullmode = false
-    end
-
-    if spIsGUIHidden() then return end
-
+	if not next(units) or spIsGUIHidden() then return end
 	local camX, camY, camZ = spGetCameraPosition()
 
     glDepthTest(true)
 
     for unitID, property in pairs(units) do
         local x,y,z = spGetUnitPosition(unitID)
-		if ((onlyDrawRangeWhenSelected and spIsUnitSelected(unitID)) or onlyDrawRangeWhenSelected == false) and spIsSphereInView(x,y,z,math.max(property[1],property[2])) then
+		if x and spIsSphereInView(x,y,z,math.max(property[1],property[2])) then
 			local camDistance = diag(camX-x, camY-y, camZ-z)
 
 			local lineWidthMinus = (camDistance/2000)
@@ -268,40 +210,4 @@ function widget:DrawWorldPreUnit()
     end
 
     glDepthTest(false)
-end
-
-function widget:PlayerChanged(playerID)
-    detectSpectatorView()
-    return true
-end
-
-function widget:Initialize()
-    detectSpectatorView()
-    return true
-end
-
-function detectSpectatorView()
-    local _, _, spec, teamId = spGetPlayerInfo(spGetMyPlayerID())
-
-    if spec then
-        spectatorMode = true
-    end
-
-    units = {}
-
-    local visibleUnits = spGetAllUnits()
-    if visibleUnits ~= nil then
-        for _, unitID in ipairs(visibleUnits) do
-            local unitDefID = GetUnitDefID(unitID)
-            if unitDefID ~= nil then
-                if isSpy(unitDefID) then
-					addSpy(unitID, unitDefID)
-                end
-
-                if isHoldFire(unitDefID) then
-					addHoldFire(unitID, unitDefID)
-                end
-            end
-        end
-    end
 end
