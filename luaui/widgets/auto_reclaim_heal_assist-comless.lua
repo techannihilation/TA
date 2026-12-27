@@ -1,16 +1,9 @@
 -----------------------------------
 -- Author: Johan Hanssen Seferidis
---
--- Comments: Sets all idle units that are not selected to fight. That has as effect to reclaim if there is low metal
---					 , repair nearby units and assist in building if they have the possibility.
---					 If you select the unit while it is being idle the widget is not going to take effect on the selected unit.
---
-
 -- Modifier: Capob
--- Modification Notes: 
---	Idle units no long include factories (bug)
---	Units on "Hold Pos" are ignored
---	Applies now to units which can reclaim, or repair, or capture.
+--
+-- FIGHT at the unit's own position lets Recoil choose nearby work.
+-- Leave selected units pending until deselection or a new command.
 -------------------------------------------------------------------------------------
 
 function widget:GetInfo()
@@ -21,91 +14,106 @@ function widget:GetInfo()
 		date = "Nov 21, 2010",
 		license = "GPLv3",
 		layer = 0,
-		enabled = true --enable automatically
+		enabled = true
 	}
 end
 
 --------------------------------------------------------------------------------------
-local echo           = Spring.Echo
-local getUnitPos     = Spring.GetUnitPosition
-local orderUnit      = Spring.GiveOrderToUnit
-local getUnitTeam    = Spring.GetUnitTeam
+local getUnitStates = Spring.GetUnitStates
+local getUnitPosition = Spring.GetUnitPosition
+local getUnitNoSelect = Spring.GetUnitNoSelect
 local isUnitSelected = Spring.IsUnitSelected
-local getGameSeconds = Spring.GetGameSeconds
-local SpGetUnitStates = Spring.GetUnitStates
-local pairs = pairs
+local giveOrders = Spring.GiveOrderArrayToUnitArray
 local CMD_FIGHT = CMD.FIGHT
-local floor = math.floor
-local gameInSecs     = 0
-local lastOrderGivenInSecs= 0
---now also checking for canRepair,canCapture due to non reclaimers in tech annihilation mod which can repair and build
-local idleReclaimers={} --reclaimers because they all can reclaim
+local framesPerSecond = Game.gameSpeed
+local nextOrderFrame = framesPerSecond
 
-myTeamID=-1;
+local myTeamID
+local eligibleByDef = {}
+local idle = {}
+local idleCount = 0
 
---------------------------------------------------------------------------------------
-
-
---Initializer
-function widget:Initialize()
-	if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
-	    widget:PlayerChanged()
-  	end
-  	myTeamID=Spring.GetMyTeamID() --get my team ID
-end
-
-function widget:PlayerChanged(playerID)
+function widget:PlayerChanged()
 	if Spring.GetSpectatingState() and Spring.GetGameFrame() > 0 then
 		widgetHandler:RemoveWidget(self)
+		return
+	end
+	local teamID = Spring.GetMyTeamID()
+	if teamID ~= myTeamID then
+		myTeamID = teamID
+		idle, idleCount = {}, 0
 	end
 end
 
-function widget:GameStart()
-	widget:PlayerChanged()
-end
+widget.Initialize = widget.PlayerChanged
+widget.GameStart = widget.PlayerChanged
 
---Give reclaimers the FIGHT command every second
-function widget:GameFrame()
-	gameInSecs=floor(getGameSeconds())               --gives the time in seconds(rounded)
-	--echo("Time in secs: "..gameInSecs.."    Last order given at: "..lastOrderGivenInSecs) --¤debug
-	if (gameInSecs>lastOrderGivenInSecs) then
-		for unitID in pairs(idleReclaimers) do
-			local x, y, z = getUnitPos(unitID)                --get unit's position
-			if (not isUnitSelected(unitID)) then              --if unit is not selected
-				orderUnit(unitID, CMD_FIGHT, { x, y, z }, {})   --command unit to reclaim
-			end
-			lastOrderGivenInSecs=gameInSecs                   --record the time that command was given
-		end
-	end
-end
-
-
---Add reclaimer to the register
 function widget:UnitIdle(unitID, unitDefID, unitTeam)
-	if (myTeamID==getUnitTeam(unitID)) then             --check if unit is mine
-		--don't apply to factories 
-		--don't apply to units with hold position
-		if (UnitDefs[unitDefID]["canReclaim"] or UnitDefs[unitDefID]["canRepair"] or UnitDefs[unitDefID]["canCapture"])
-			and not (UnitDefs[unitDefID]["isFactory"] or UnitDefs[unitDefID]["canManualFire"])
-			and SpGetUnitStates(unitID)["movestate"] ~= 0
-		then     --check if unit can reclaim
-			  --echo("Unit "..UnitDefs[unitDefID]["humanName"].." considered a reclaimer");
-			  idleReclaimers[unitID]=true                 --add unit to register
-			  lastRegiInSecs=gameInSecs
-			  --echo("Registering unit "..unitID.." as idle")
-		end
-		
+	if unitTeam ~= myTeamID or idle[unitID] then return end
+
+	local eligible = eligibleByDef[unitDefID]
+	if eligible == nil then
+		local ud = UnitDefs[unitDefID]
+		eligible = not (ud.isFactory or ud.canManualFire)
+			and (ud.canReclaim or ud.canRepair or ud.canCapture)
+		eligibleByDef[unitDefID] = eligible
+	end
+	if not eligible then return end
+
+	local _, moveState = getUnitStates(unitID, false)
+	if moveState and moveState ~= 0 then
+		idle[unitID] = true
+		idleCount = idleCount + 1
 	end
 end
 
-
---Unregister reclaimer once it is given a command
 function widget:UnitCommand(unitID)
-	--echo("Unit "..unitID.." got a command") --¤debug
-	for reclaimerID in pairs(idleReclaimers) do
-		if (reclaimerID==unitID) then 
-			idleReclaimers[reclaimerID]=nil
-			--echo("Unregistering unit "..reclaimerID.." as idle")
+	if idle[unitID] then
+		idle[unitID] = nil
+		idleCount = idleCount - 1
+	end
+end
+
+widget.UnitDestroyed = widget.UnitCommand
+widget.UnitTaken = widget.UnitCommand
+
+-- Each pair costs 14 bytes plus a shared 17-byte header. Recoil limits messages to 8192 bytes.
+local batchSize = 512
+local ids, orders, orderPool = {}, {}, {}
+
+local function sendBatch(count)
+	for i = count + 1, #ids do
+		ids[i], orders[i] = nil, nil
+	end
+	giveOrders(ids, orders, true)
+end
+
+function widget:GameFrame(frame)
+	if idleCount == 0 or frame < nextOrderFrame then return end
+	-- An empty second must not delay the first unit that becomes idle mid-second.
+	nextOrderFrame = frame - frame % framesPerSecond + framesPerSecond
+
+	local count = 0
+	for unitID in pairs(idle) do
+		-- Recoil drops unselectable IDs without dropping their paired orders.
+		if not isUnitSelected(unitID) and getUnitNoSelect(unitID) == false then
+			local x, y, z = getUnitPosition(unitID)
+			if x then
+				count = count + 1
+				local order = orderPool[count]
+				if not order then
+					order = { CMD_FIGHT, {}, 0 }
+					orderPool[count] = order
+				end
+				local pos = order[2]
+				pos[1], pos[2], pos[3] = x, y, z
+				ids[count], orders[count] = unitID, order
+				if count == batchSize then
+					sendBatch(count)
+					count = 0
+				end
+			end
 		end
 	end
+	if count > 0 then sendBatch(count) end
 end
