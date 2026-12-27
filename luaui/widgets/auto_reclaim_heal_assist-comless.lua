@@ -32,6 +32,7 @@ local myTeamID
 local eligibleByDef = {}
 local idle = {}
 local idleCount = 0
+local recovering = false
 
 function widget:PlayerChanged()
 	if Spring.GetSpectatingState() and Spring.GetGameFrame() > 0 then
@@ -42,6 +43,7 @@ function widget:PlayerChanged()
 	if teamID ~= myTeamID then
 		myTeamID = teamID
 		idle, idleCount = {}, 0
+		recovering = false
 	end
 end
 
@@ -92,16 +94,21 @@ local function sendBatch(count)
 end
 
 function widget:GameFrame(frame)
-	if idleCount == 0 or frame < nextOrderFrame then return end
-	-- An empty second must not delay the first unit that becomes idle mid-second.
-	nextOrderFrame = frame - frame % framesPerSecond + framesPerSecond
+	if idleCount == 0 then
+		recovering = false
+		return
+	end
+	if WG.catchingUp then
+		recovering = true
+		return
+	end
+	if frame < nextOrderFrame then return end
 
 	local count = 0
 	local immobile = WG.immobileBuilderDefs
 	-- Recoil drops unselectable IDs without dropping their paired orders.
 	for unitID, defID in pairs(idle) do
-		if immobile and immobile[defID] then
-			-- The widget may have been enabled while this unit was pending.
+		if (immobile and immobile[defID]) or (recovering and Spring.GetUnitCommandCount(unitID) ~= 0) then
 			removeIdle(self, unitID)
 		elseif not isUnitSelected(unitID) and getUnitNoSelect(unitID) == false then
 			local x, y, z = getUnitPosition(unitID)
@@ -115,6 +122,15 @@ function widget:GameFrame(frame)
 				local pos = order[2]
 				pos[1], pos[2], pos[3] = x, y, z
 				ids[count], orders[count] = unitID, order
+				-- Spread the first live pass over multiple frames and do not
+				-- retry an order while waiting for the server to echo it.
+				if recovering then
+					removeIdle(self, unitID)
+					if count == 64 and idleCount > 0 then
+						sendBatch(count)
+						return
+					end
+				end
 				if count == batchSize then
 					sendBatch(count)
 					count = 0
@@ -123,4 +139,7 @@ function widget:GameFrame(frame)
 		end
 	end
 	if count > 0 then sendBatch(count) end
+	recovering = false
+	-- An empty second must not delay the first unit that becomes idle mid-second.
+	nextOrderFrame = frame - frame % framesPerSecond + framesPerSecond
 end

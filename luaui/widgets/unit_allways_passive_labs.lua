@@ -50,6 +50,7 @@ function widget:Initialize()
 	if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
 	    widget:PlayerChanged()
   	end
+	if WG.catchingUp then return end
 	for _,unitID in ipairs(spGetTeamUnits(spGetMyTeamID())) do
 		local unitDefID = spGetUnitDefID(unitID)
 		if IsFactory(UnitDefs[unitDefID]) then
@@ -60,6 +61,7 @@ end
 
 
 function widget:UnitCreated(unitID, unitDefID, unitTeam)
+	if WG.catchingUp then return end
 	if unitTeam ~= spGetMyTeamID() then
 		return
 	end

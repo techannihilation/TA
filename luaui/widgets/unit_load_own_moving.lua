@@ -70,7 +70,7 @@ end
 function widget:GameFrame(n)
 	
 	-- Limit command rate to 3/sec (Sufficient for coms)
-	if n % 10 > 0 then return end
+	if n % 10 > 0 or WG.catchingUp then return end
 	
 	for uID, _ in pairs(watchList) do
 		

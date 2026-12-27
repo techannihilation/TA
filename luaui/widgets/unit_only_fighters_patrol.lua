@@ -108,6 +108,7 @@ local function MustStop(unitID, unitDefID)
 end
 			
 function widget:UnitFromFactory(unitID, unitDefID, unitTeam, factID, factDefID, userOrders)
+	if WG.catchingUp then return end
 	if (unitTeam ~= GetMyTeamID()) then
 		return
 	elseif (userOrders) then

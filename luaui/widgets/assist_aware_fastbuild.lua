@@ -697,6 +697,7 @@ end
 
 local function builderIteration(frame)
   updateResourceTrends()
+  if WG.catchingUp then return end
 
   -- First pass: collect builder->target and per-target build speed and counts
   local builderTargets        = {}

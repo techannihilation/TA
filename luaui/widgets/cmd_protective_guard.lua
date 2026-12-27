@@ -139,7 +139,7 @@ local function GiveCommand(unitID, cmdID, cmdParams)
 end
 
 local function SetGuardMoveState(guard, moveState)
-	if guard.moveState ~= moveState then
+	if not WG.catchingUp and guard.moveState ~= moveState then
 		Spring.GiveOrderToUnit(guard.unitID, CMD.MOVE_STATE, {moveState}, {})
 		guard.moveState = moveState
 	end
@@ -173,7 +173,9 @@ local function RemoveGuard(guardID)
 	for gi, guard in pairs(target.guards) do
 		if guard.unitID == guardID then
 			if guard.angle then target.needSlotting = true end
-			Spring.GiveOrderToUnit(guard.unitID, CMD.MOVE_STATE, {guard.initialMoveState}, {})
+			if not WG.catchingUp then
+				Spring.GiveOrderToUnit(guard.unitID, CMD.MOVE_STATE, {guard.initialMoveState}, {})
+			end
 			table.remove(target.guards, gi)
 			if #target.guards == 0 then
 				targets[targetID] = nil
@@ -269,6 +271,7 @@ function widget:UnitTaken(unitID, unitDefID, unitTeam, newTeam)
 end
 
 function widget:GameFrame(gameFrame)
+	if WG.catchingUp then return end
 	if gameFrame % 30 == 0 then
 		for targetID, target in pairs(targets) do
 			if target.underFire ~= nil then

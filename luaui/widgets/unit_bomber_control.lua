@@ -135,7 +135,7 @@ function widget:Update(dt)
 				local did_shot=(bomber_data.reloaded and not reloaded) or (bomber_data.reload_frame~=reload_frame)
 				bomber_data.reloaded=reloaded
 				bomber_data.reload_frame=reload_frame
-				if did_shot then
+				if did_shot and not WG.catchingUp then
 					local commands=GetUnitCommands(bomber_id,50)
 					if commands and commands[1] and commands[1].id==CMD_ATTACK and commands[2] then
 						local got_next_orders=false

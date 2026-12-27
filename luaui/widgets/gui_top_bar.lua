@@ -33,7 +33,7 @@ local windSpeed, windAngle = 0, 0
 local allies, enemies, countDirty = 0, "?", true
 local drag, tooltipTarget, pinsDirty
 local shader, checkTimer = nil, 1
-local serverFrame, startTime, stampTotal, stampCount = 0, nil, 0, 0
+local serverFrame, stampTotal, stampCount = 0, 0, 0
 local haveProgress, catchingUp = false, false
 local menuItems = {
 	{"matchResults", "Results"}, {"teamstats", "Stats"}, {"commands", "Cmd"}, {"keybinds", "Keys"},
@@ -389,11 +389,11 @@ end
 -- Fall back to the original clients' cached start timestamps until the
 -- server sends a GameProgress event. Ignore malformed or stale messages.
 function widget:RecvLuaMsg(msg, playerID)
-	if haveProgress or not startTime or frame > 150 or Spring.IsReplay() then return end
+	if haveProgress or frame > 150 or not WG.rejoinStamp then return end
 	if not spec and playerID ~= Spring.GetMyPlayerID() then return end
 	local stamp = tonumber(msg:match("^rejnProg (%d+)$"))
 	if not stamp or stamp >= 86400 then return end
-	local elapsed = (startTime - stamp + 43200) % 86400 - 43200
+	local elapsed = (WG.rejoinStamp - stamp + 43200) % 86400 - 43200
 	stampTotal, stampCount = stampTotal + elapsed, stampCount + 1
 	setProgress(30 * stampTotal / stampCount, 1800)
 end
@@ -432,12 +432,7 @@ widget.UnitTaken = commanderChanged
 
 function widget:GameFrame(n)
 	frame = n
-	if not startTime and n > 0 then
-		setTeam()
-		local now = os.date("!*t")
-		startTime = now.hour*3600 + now.min*60 + now.sec
-		if not Spring.IsReplay() then Spring.SendLuaUIMsg("rejnProg " .. startTime) end
-	end
+	if n == 1 then setTeam() end
 end
 
 function widget:Update(dt)

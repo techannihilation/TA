@@ -65,6 +65,7 @@ end
 local myTeamID
 -- A true entry needs setup, false means idle only, nil means not pending.
 local pending, pendingIDs = {}, {}
+local recovering = false
 
 function widget:PlayerChanged()
 	if Spring.GetSpectatingState() then
@@ -83,7 +84,12 @@ function widget:Initialize()
 	local ids = {}
 	for _, id in ipairs(Spring.GetTeamUnits(myTeamID)) do
 		if immobile[Spring.GetUnitDefID(id)] and available(id) then
-			ids[#ids + 1] = id
+			if WG.catchingUp then
+				pendingIDs[#pendingIDs + 1] = id
+				pending[id] = false
+			else
+				ids[#ids + 1] = id
+			end
 		end
 	end
 	activate(ids, {maneuver})
@@ -111,18 +117,29 @@ end
 -- can emit UnitIdle just before the engine applies the rest of the queue.
 function widget:GameFramePost()
 	if #pendingIDs == 0 then return end
+	if WG.catchingUp then
+		recovering = true
+		return
+	end
+
+	-- Historical creation events do not imply an empty queue now. Check
+	-- current ownership, type (IDs can be reused) and orders in small batches.
 	local created, idle = {}, {}
-	for i = 1, #pendingIDs do
+	local last = #pendingIDs
+	local first = recovering and math.max(1, last - 63) or 1
+	for i = first, last do
 		local id = pendingIDs[i]
-		if myTeamID and Spring.GetUnitTeam(id) == myTeamID and available(id) then
+		if myTeamID and Spring.GetUnitTeam(id) == myTeamID and available(id)
+			and (not recovering or (immobile[Spring.GetUnitDefID(id)] and Spring.GetUnitCommandCount(id) == 0)) then
 			if pending[id] then
 				created[#created + 1] = id
-			elseif Spring.GetUnitCommandCount(id) == 0 then
+			elseif recovering or Spring.GetUnitCommandCount(id) == 0 then
 				idle[#idle + 1] = id
 			end
 		end
 		pending[id], pendingIDs[i] = nil, nil
 	end
+	recovering = first > 1
 	activate(created, setup)
 	activate(idle)
 end

@@ -88,10 +88,12 @@ local spectatorMode = false
 local notInSpecfullmode = false
 
 function cloackSpy(unitID)
+	if WG.catchingUp then return end
     spGiveOrderToUnit(unitID, cmdcloak, { 1 }, {})
 end
 
 function processHoldFire(unitID)
+	if WG.catchingUp then return end
     spGiveOrderToUnit(unitID, cmdcloak, { 1 }, {})
     spGiveOrderToUnit(unitID, CMD_MOVE_STATE, { 0 }, {}) -- 0 == hold pos
     spGiveOrderToUnit(unitID, cmdFireState, { 0 }, {}) -- hold fire
