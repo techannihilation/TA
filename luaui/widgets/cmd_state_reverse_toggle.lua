@@ -11,7 +11,7 @@ function widget:GetInfo()
 end
 
 local spGetSelectedUnits = Spring.GetSelectedUnits
-local spGiveOrderToUnit = Spring.GiveOrderToUnit
+local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
 local spGetActiveCmdDesc = Spring.GetActiveCmdDesc
 local spGetCmdDescIndex = Spring.GetCmdDescIndex
 
@@ -32,22 +32,13 @@ function widget:GameStart()
 end
 
 function widget:CommandNotify(id, params, options)
-
+	if not options.right then return end
 	local index = spGetCmdDescIndex(id)
-	if index then
-		local comButton = spGetActiveCmdDesc(index)
-		if comButton and comButton.params and #comButton.params>3 then
-			if options.right then
-				local units = spGetSelectedUnits()
-				local state = params[1] -2
-				if state < 0 then 
-					state = state + #comButton.params - 1
-				end
-				for _,sid in ipairs(units) do
-					spGiveOrderToUnit(sid, id, { state }, {})	
-				end
-				return true
-			end
-		end
-	end
+	local button = index and spGetActiveCmdDesc(index)
+	if not (button and button.params and #button.params > 3) then return end
+
+	local state = params[1] - 2
+	if state < 0 then state = state + #button.params - 1 end
+	batch.same(spGetSelectedUnits(), id, {state}, 0)
+	return true
 end
