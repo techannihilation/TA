@@ -1,7 +1,9 @@
 //shader version is added via widget
 
 layout (location = 0) in vec3 pos;
-layout (location = 1) in vec3 normal;
+layout (location = 1) in vec3 inputNormal;
+layout(std430, binding = 6) readonly buffer NormalBuffer { uint normalTable[]; };
+vec3 normal;
 layout (location = 2) in vec3 T;
 layout (location = 3) in vec3 B;
 layout (location = 4) in vec4 uv;
@@ -367,6 +369,12 @@ mat4 rotationMatrix(vec3 rot) {
 #line 12000
 void main(void)
 {
+	normal = inputNormal;
+	bool missing = dot(normal, normal) < 1e-8;
+	if (missing) {
+		normal = gl_VertexID < normalTable.length() ? unpackSnorm4x8(normalTable[gl_VertexID]).xyz : vec3(0.0);
+		if (dot(normal, normal) < 1e-8) normal = vec3(0.0, 1.0, 0.0);
+	}
 	unitID = int(UNITID);
 	userDefined2 = UNITUNIFORMS.userDefined[2].rgb;
 	vec4 piecePos = vec4(pos, 1.0);
@@ -417,7 +425,9 @@ void main(void)
 	//no need to do Gram-Schmidt re-orthogonalization, because engine does it for us anyway
 	vec3 safeT = T; // already defined REM
 	vec3 safeB = B; // already defined REM
-	if (dot(safeT, safeT) < 0.1 || dot(safeB, safeB) < 0.1) {
+	if (missing) {
+		safeT = safeB = vec3(0.0);
+	} else if (dot(safeT, safeT) < 0.1 || dot(safeB, safeB) < 0.1) {
 		safeT = vec3(1.0, 0.0, 0.0);
 		safeB = vec3(0.0, 0.0, 1.0);
 	}
@@ -560,7 +570,8 @@ void main(void)
 
 		// Pass the 11-bit palette index directly. Bits 11 and 12 carry the
 		// local selection and hover flags, respectively.
-		paletteAndSelection = instData.z & 0x07FFu;
+		// Bit 13 flags reconstructed normals on two-sided pieces.
+		paletteAndSelection = (instData.z & 0x07FFu) | (missing ? 0x2000u : 0u);
 		#ifndef CUS_LIGHTS_ONLY
 			selectionFacing = 0.0;
 			float selection = UNITUNIFORMS.userDefined[1].z;
