@@ -46,7 +46,11 @@ local bar_autoclose    = true  --autoclose buildmenu on mouseleave?
 -- list and interface vars
 local facs            = {}
 local unfinished_facs = {}
-local dlists          = {}
+local iconCache       = {}
+local progressList
+local iconsDirty, progressDirty = true, true
+local firstVisible, lastVisible = 1, 0
+local queueFrame, queueMenu, nextQueueCheck
 local menuHovered     = false --opened a buildlist by hover? (if true-> close the menu on mouseleave)
 local openedMenu      = -1
 local hoveredFac      = -1
@@ -167,6 +171,7 @@ local GetUnitHealth     = Spring.GetUnitHealth
 local GetUnitStates     = Spring.GetUnitStates
 local DrawUnitCommands  = Spring.DrawUnitCommands
 local GetFullBuildQueue = Spring.GetFullBuildQueue
+local GetFactoryCounts  = Spring.GetFactoryCounts
 local GetUnitIsBuilding = Spring.GetUnitIsBuilding
 local glText      = ui.Print
 local glRect      = gl.Rect
@@ -198,11 +203,14 @@ function widget:Initialize()
   end
 end
 
+local function releaseBar()
+  ui.Release(iconCache)
+  if progressList then gl.DeleteList(progressList) end
+  progressList = nil
+end
+
 function widget:Shutdown()
-  for i=1, #dlists do
-    gl.DeleteList(dlists[i])
-  end
-  dlists = {}
+  releaseBar()
 end
 
 function widget:GetConfigData()
@@ -384,8 +392,8 @@ local function DrawButton(rect, unitDefID, options, iconResize, isFac)
     return
   end
 
-  -- Progress
-  if (options.progress or -1)>-1 then
+  -- Factory progress is drawn behind the cached portraits.
+  if not isFac and (options.progress or -1)>-1 then
     DrawBuildProgress(rect[1],rect[2],rect[3],rect[4], options.progress, { 1, 1, 1, 0.4 })
   end
 
@@ -443,8 +451,18 @@ local function DrawButton(rect, unitDefID, options, iconResize, isFac)
   end]]--
 end
 
--- Poll production periodically. Static factories keep their display lists
--- across polls and moving between icons only updates the affected buttons.
+-- The bar can extend beyond either end of the screen. Keep the original
+-- factory indices for hit testing, but only poll and draw intersecting cells.
+local function updateVisibleRange()
+  local offset = bar_horizontal and -facRect[1] or facRect[2] - vsy
+  local span = bar_horizontal and vsx or vsy
+  local step = bar_horizontal and iconSizeX or iconSizeY
+  firstVisible = math.max(1, math.floor(offset / step) + 1)
+  lastVisible = math.min(#facs, math.ceil((span + offset) / step))
+  iconsDirty, progressDirty = true, true
+  if firstVisible > lastVisible then releaseBar() end
+end
+
 local function refreshFactory(i, force, hover, overRepeat, pressed)
   local fac = facs[i]
   local build = GetUnitIsBuilding(fac.unitID)
@@ -456,18 +474,21 @@ local function refreshFactory(i, force, hover, overRepeat, pressed)
       progress, unfinished_facs[fac.unitID] = nil, nil
     end
   end
-  local state = GetUnitStates(fac.unitID)
-  local repeating = state and state["repeat"]
+  local _, _, _, repeating = GetUnitStates(fac.unitID, false, true)
   local hovered = i == hover + 1
   overRepeat, pressed = hovered and overRepeat, hovered and pressed
-  if not force and fac.iconID == id and fac.progress == progress and fac["repeat"] == repeating
-     and fac.hovered == hovered and fac.hovered_repeat == overRepeat and fac.pressed == pressed then return end
-
-  fac.iconID, fac.progress, fac["repeat"] = id, progress, repeating
+  if fac.progress ~= progress then
+    fac.progress, progressDirty = progress, true
+  end
+  if force or fac.iconID ~= id then
+    gl.TextureInfo(unitIcon(id))
+  elseif fac["repeat"] == repeating and fac.hovered == hovered
+     and fac.hovered_repeat == overRepeat and fac.pressed == pressed then
+    return
+  end
+  fac.iconID, fac["repeat"] = id, repeating
   fac.hovered, fac.hovered_repeat, fac.pressed = hovered, overRepeat, pressed
-  if dlists[i] then gl.DeleteList(dlists[i]) end
-  gl.TextureInfo(unitIcon(id))
-  dlists[i] = gl.CreateList(DrawButton, {GetFacIconRect(i-1)}, id, fac, true, true)
+  iconsDirty = true
 end
 
 function widget:Update(dt)
@@ -481,10 +502,7 @@ function widget:Update(dt)
   if layoutDirty then
     SetupDimensions(#facs)
     SetupSubDimensions()
-    for i = #dlists, #facs+1, -1 do
-      gl.DeleteList(dlists[i])
-      dlists[i] = nil
-    end
+    updateVisibleRange()
     layoutDirty = false
   end
   oldIcons = WG.OtaIcons
@@ -502,8 +520,8 @@ function widget:Update(dt)
 
   sec = sec + dt
   if force or sec >= 0.5 then
-    sec = 0
-    for i = 1, #facs do refreshFactory(i, force, hover, overRepeat, pressed) end
+    sec, queueFrame = 0, nil
+    for i = firstVisible, lastVisible do refreshFactory(i, force, hover, overRepeat, pressed) end
   elseif hover ~= prevHover or overRepeat ~= prevRepeat or pressed ~= prevPressed then
     if prevHover >= 0 and prevHover ~= hover then
       refreshFactory(prevHover+1, false, hover, overRepeat, pressed)
@@ -517,16 +535,57 @@ end
 -- DRAWSCREEN
 -------------------------------------------------------------------------------
 
-function widget:DrawScreen()
-  if #dlists == 0 or Spring.IsGUIHidden() then return end
-  for i=1, #dlists do
-    gl.CallList(dlists[i])
+local function drawIcons()
+  for i = firstVisible, lastVisible do
+    local fac = facs[i]
+    DrawButton({GetFacIconRect(i-1)}, fac.iconID, fac, true, true)
   end
+end
+
+local function drawProgress()
+  for i = firstVisible, lastVisible do
+    local progress = facs[i].progress
+    if progress then
+      local left, top, right, bottom = GetFacIconRect(i-1)
+      DrawBuildProgress(left, top, right, bottom, progress, {1, 1, 1, 0.4})
+    end
+  end
+end
+
+function widget:DrawScreen()
+  if layoutDirty or firstVisible > lastVisible or Spring.IsGUIHidden() then return end
+  if iconsDirty then
+    local left, bottom = math.max(0, facRect[1]), math.max(0, facRect[4])
+    local right, top = math.min(vsx, facRect[3]), math.min(vsy, facRect[2])
+    ui.Cache(iconCache, drawIcons, left, bottom, right-left, top-bottom)
+    iconsDirty = false
+  end
+  if progressDirty then
+    if progressList then gl.DeleteList(progressList) end
+    progressList = nil
+    for i = firstVisible, lastVisible do
+      if facs[i].progress then
+        progressList = gl.CreateList(drawProgress)
+        break
+      end
+    end
+    progressDirty = false
+  end
+  if progressList then gl.CallList(progressList) end
+  ui.DrawCached(iconCache)
 
   local mx,my,lb,mb,rb = GetMouseState()
   if IsInRect(mx,my,facRect) or (openedMenu >= 0 and IsInRect(mx,my,boptRect)) then
-    local fac_rec = RectWH(facRect[1],facRect[2], iconSizeX, iconSizeY)
-    for i,facInfo in ipairs(facs) do
+    -- Reuse queues between simulation frames. Recheck during pauses too,
+    -- since players can still issue build orders without advancing the frame.
+    local frame = Spring.GetGameFrame()
+    local refresh = frame ~= queueFrame or openedMenu ~= queueMenu or sec >= nextQueueCheck
+    if refresh then
+      queueFrame, queueMenu, nextQueueCheck = frame, openedMenu, sec + 1/30
+    end
+    local fac_rec = {GetFacIconRect(firstVisible-1)}
+    for i = firstVisible, lastVisible do
+      local facInfo = facs[i]
 
     -- draw build list
     if i==openedMenu+1 then
@@ -534,10 +593,12 @@ function widget:DrawScreen()
       local bopt_rec = RectWH(fac_rec[1]+bopt_inext[1], fac_rec[2]+bopt_inext[2],iconSizeX,iconSizeY)
 
       local buildList   = facInfo.buildList
-      local buildQueue  = GetBuildQueue(facInfo.unitID)
+      if refresh then facInfo.totals = GetBuildQueue(facInfo.unitID) end
+      local buildQueue = facInfo.totals
 
-      for j,unitDefID in ipairs(buildList) do
-        local unitDefID = unitDefID
+      local slots = bar_horizontal and (vsy / iconSizeY) or (vsx / iconSizeX)
+      for j = 1, math.min(#buildList, math.ceil(slots)-1) do
+        local unitDefID = buildList[j]
         local options   = {}
         -- determine options -------------------------------------------------------------------
          -- building?
@@ -570,15 +631,17 @@ function widget:DrawScreen()
         --end
       end
     else
-      -- draw buildqueue
-      local buildQueue  = Spring.GetFullBuildQueue(facInfo.unitID,maxVisibleBuilds+1)
+      -- Recoil 2026.11.10 starts runs at index 2. Allow for the current
+      -- build and one extra run to finish counting the last visible one.
+      if refresh then facInfo.preview = GetFactoryCounts(facInfo.unitID, maxVisibleBuilds+2) end
+      local buildQueue = facInfo.preview
       if (buildQueue ~= nil) then
         local bopt_rec = RectWH(fac_rec[1]+bopt_inext[1], fac_rec[2]+bopt_inext[2],iconSizeX,iconSizeY)
 
-        local n,j = 1,maxVisibleBuilds
+        local n,j = 2,maxVisibleBuilds
         while (buildQueue[n]) do
           local unitBuildDefID, count = next(buildQueue[n], nil)
-          if (n==1) then count=count-1 end -- cause we show the actual in building unit instead of the factory icon
+          if n == 2 then count = count - 1 end -- current build is on the factory icon
 
           if (count>0) then
 
@@ -915,10 +978,8 @@ function MenuHandler(x,y,button)
     if IsInRect(x,y, icoRect) then
       --repeat icon clicked
       local unitID = facs[pressedFac+1].unitID
-      local ustate = GetUnitStates(unitID)
-      local onoff  = {1}
-      if ustate ~= nil and ustate["repeat"] then onoff = {0} end
-      Spring.GiveOrderToUnit(unitID, CMD.REPEAT, onoff, { })
+      local _, _, _, repeating = GetUnitStates(unitID, false, true)
+      Spring.GiveOrderToUnit(unitID, CMD.REPEAT, {repeating and 0 or 1}, { })
       Spring.PlaySoundFile(sound_click, 0.8, 'ui')
     else--if (bar_openByClick) then
       if (not menuHovered)and(openedMenu == pressedFac) then
@@ -1083,8 +1144,11 @@ end
 
 
 function widget:IsAbove(x,y)
+  if waypointMode == 2 then return false end
+  if openedMenu < 0 and not blured and hoveredFac < 0 and hoveredBOpt < 0
+      and not IsInRect(x,y,facRect) then return false end
   local _,_,lb,mb,rb = GetMouseState()
-  if ((lb or mb or rb)and(openedMenu==-1))or(waypointMode==2) then
+  if (lb or mb or rb) and openedMenu == -1 then
     return false
   end
 
