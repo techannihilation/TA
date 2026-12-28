@@ -271,7 +271,6 @@ local barShader
 local barDList
 local barFeatureDList
 local UnitMorphs  = {}
-local UnitUpgrades = {}
 local MAXunits = tonumber(Spring.GetModOptions().maxunits) or 500
 
 
@@ -325,8 +324,6 @@ function widget:Initialize()
   widgetHandler:RegisterGlobal('MorphFinished', MorphFinished)
   widgetHandler:RegisterGlobal('MorphStart', MorphStart)
   widgetHandler:RegisterGlobal('MorphStop', MorphStop)
-  widgetHandler:RegisterGlobal('UpgradeStart', UpgradeStart)
-  widgetHandler:RegisterGlobal('UpgradeStop', UpgradeStop)
 
   widgetHandler:RegisterGlobal('MorphDrawProgress', function() return true end)
 
@@ -804,9 +801,9 @@ do
         end
       end
 
-      local upgrade = WG["unitInUpgrade"][unitID]
       --// PARALYZE
-      if (emp>0.01)and(hp>0.01)and(emp<1e8)and(not morph) and not upgrade then 
+      if emp > 0.01 and hp > 0.01 and emp < 1e8 and not morph
+          and Spring.GetUnitRulesParam(unitID, "upgrade_inProgress") ~= 1 then
         local stunned = GetUnitIsStunned(unitID) 
         local infotext = ""
         if (stunned) then

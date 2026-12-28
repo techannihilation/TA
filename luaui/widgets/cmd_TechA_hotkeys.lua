@@ -7,7 +7,6 @@ function widget:GetInfo()
 		license = "GNU LGPL, v2.1 or later",
 		layer = 1,
 		enabled = true,
-        handler = true,
 	}
 end
 
@@ -31,14 +30,7 @@ local unbinds={
 }
 
 -- table of stuff that we bind on load
-local binds = {}
-function MakeBindsTable (swapYZ)
-    -- handle swapping YZ, its very awkward to have them the 'wrong' way around on AZERTY keyboards
-    if swapYZ==nil then swapYZ=false end
-    local Y = swapYZ and "z" or "y"
-    local Z = swapYZ and "y" or "z"
-
-    local _binds = {
+local binds = {
     -- building hotkeys
     "bind any+b buildspacing inc",
 	"bind any+n buildspacing dec",
@@ -259,62 +251,32 @@ function MakeBindsTable (swapYZ)
     "bind numpad1 movefast",
 
     -- set target
-    "bind "..Y.." settarget",
+    "bind y settarget",
     "bind j canceltarget",
 
-    "bind q drawinmap", --some ke"..Y.."boards don't have ` or \
-    "bind ,	buildfacing inc", --because some ke"..Y.."boards don't have [ and ] ke"..Y.."s
+    "bind q drawinmap",
+    "bind ,	buildfacing inc",
     "bind .	buildfacing dec",
-    "bind o buildfacing inc", --apparentl"..Y.." some ke"..Y.."boards don't have , and . either...
+    "bind o buildfacing inc",
     "bind shift+j jump",
     "bind k wantcloak",
-	"bind any+k wantcloak"
-	}
-
-	binds = _binds
-end
-
------------
-
-function LoadBindings()
-	for k,v in ipairs(unbinds) do
-		Spring.SendCommands("un"..v)
-	end
-
-    MakeBindsTable(WG.swapYZbinds) -- in case Y/Z swap has changed since last load
-
-	for k,v in ipairs(binds) do
-		Spring.SendCommands(v)
-	end
-end
-
-function UnloadBindings()
-	for k,v in ipairs(binds) do
-		Spring.SendCommands("un"..v)
-	end
-
-	for k,v in ipairs(unbinds) do
-		Spring.SendCommands(v)
-	end
-end
-
-function ReloadBindings()
-    UnloadBindings()
-    LoadBindings()
-end
+    "bind any+k wantcloak"
+}
 
 function widget:Initialize()
-    MakeBindsTable(WG.swapYZbinds)
-    LoadBindings()
-
-    WG.Reload_BA_Hotkeys = ReloadBindings
+    for _, binding in ipairs(unbinds) do
+        Spring.SendCommands("un" .. binding)
+    end
+    for _, binding in ipairs(binds) do
+        Spring.SendCommands(binding)
+    end
 end
 
 function widget:Shutdown()
-    UnloadBindings()
-    WG.Reload_BA_Hotkeys = nil
-
-    if widgetHandler.orderList and (widgetHandler.orderList["TechA Hotkeys -- swap YZ"] or 0) > 0 then
-        widgetHandler:DisableWidget("TechA Hotkeys -- swap YZ")
+    for _, binding in ipairs(binds) do
+        Spring.SendCommands("un" .. binding)
+    end
+    for _, binding in ipairs(unbinds) do
+        Spring.SendCommands(binding)
     end
 end

@@ -56,7 +56,7 @@ local resources = { "metal", "energy" } -- ipairs-able
 resources["metal"] = 1 -- reverse-able
 resources["energy"] = 2
 
-local CMD_PRIORITY = 34220
+local CMD_PRIORITY = Spring.Utilities.CMD.BUILDER_PRIORITY
 
 local cmdPassiveDesc = {
       id      = CMD_PRIORITY,
@@ -69,7 +69,6 @@ local cmdPassiveDesc = {
 
 local spInsertUnitCmdDesc = Spring.InsertUnitCmdDesc
 local spFindUnitCmdDesc = Spring.FindUnitCmdDesc
-local spGetUnitCmdDescs = Spring.GetUnitCmdDescs
 local spEditUnitCmdDesc = Spring.EditUnitCmdDesc
 local spGetTeamResources = Spring.GetTeamResources
 local spGetTeamList = Spring.GetTeamList
@@ -92,7 +91,6 @@ local deadTeamList = {}
 local unitBuildSpeed = {}
 local canPassive = {} -- canPassive[unitDefID] = nil / true
 local cost = {} -- cost[unitDefID] = { metal, energy, buildTime }
-local suspendBuilderPriority
 
 for unitDefID, unitDef in pairs(UnitDefs) do
 	-- All builders can have their build speeds changed via lua
@@ -116,7 +114,6 @@ local function updateTeamList()
 end
 
 function gadget:Initialize()
-	--gadgetHandler:RegisterAllowCommand(CMD_PRIORITY)
 	updateTeamList()
 	
 	for _, teamID in ipairs(teamList) do
@@ -147,8 +144,15 @@ function gadget:UnitCreated(unitID, unitDefID, teamID)
 
 		-- Only units that can build other units can use passive build priority.
 		if canPassive[unitDefID] then
-			spInsertUnitCmdDesc(unitID, cmdPassiveDesc)
-			passiveCons[teamID][unitID] = (spGetUnitRulesParam(unitID, ruleName) == 1) or nil
+			local low = spGetUnitRulesParam(unitID, ruleName) == 0
+			passiveCons[teamID][unitID] = low or nil
+			cmdPassiveDesc.params[1] = low and 0 or 1
+			local index = spFindUnitCmdDesc(unitID, CMD_PRIORITY)
+			if index then
+				spEditUnitCmdDesc(unitID, index, {params = cmdPassiveDesc.params})
+			else
+				spInsertUnitCmdDesc(unitID, cmdPassiveDesc)
+			end
 			currentBuildSpeed[unitID] = realBuildSpeed[unitID]
 		end
     end
@@ -190,26 +194,24 @@ end
 
 
 function gadget:AllowCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions, cmdTag, playerID, fromSynced, fromLua)
-    -- accepts CMD_PRIORITY
-    -- track which cons are set to passive
-    if cmdID == CMD_PRIORITY and canPassive[unitDefID] then --if canPassive[unitDefID] then
-        local cmdIdx = spFindUnitCmdDesc(unitID, CMD_PRIORITY)
-        if cmdIdx and suspendBuilderPriority == 0 then
-            local cmdDesc = spGetUnitCmdDescs(unitID, cmdIdx, cmdIdx)[1]
-            cmdDesc.params[1] = cmdParams[1]
-            spEditUnitCmdDesc(unitID, cmdIdx, cmdDesc)
-            spSetUnitRulesParam(unitID,ruleName,cmdParams[1])
-			if cmdParams[1] == 0 then --
-				passiveCons[teamID][unitID] = true
-			elseif realBuildSpeed[unitID] then
-				SetBuildSpeed(unitID, realBuildSpeed[unitID])
-				currentBuildSpeed[unitID] = realBuildSpeed[unitID]
-				passiveCons[teamID][unitID] = nil
-			end
-        end
-        return false -- Allowing command causes command queue to be lost if command is unshifted
+    if cmdID ~= CMD_PRIORITY then return true end
+    -- Consume the mode change here so it never replaces the production queue.
+    local mode = cmdParams[1]
+    if not canPassive[unitDefID] or (mode ~= 0 and mode ~= 1)
+        or Spring.GetTeamRulesParam(teamID, "suspendbuilderpriority") ~= 0 then
+        return false
     end
-    return true
+    local index = spFindUnitCmdDesc(unitID, CMD_PRIORITY)
+    if not index then return false end
+    cmdPassiveDesc.params[1] = mode
+    spEditUnitCmdDesc(unitID, index, {params = cmdPassiveDesc.params})
+    spSetUnitRulesParam(unitID, ruleName, mode)
+    passiveCons[teamID][unitID] = mode == 0 or nil
+    if mode == 1 then
+        SetBuildSpeed(unitID, realBuildSpeed[unitID])
+        currentBuildSpeed[unitID] = realBuildSpeed[unitID]
+    end
+    return false
 end
 
 local function UpdatePassiveBuilders(teamID, interval)
@@ -219,7 +221,7 @@ local function UpdatePassiveBuilders(teamID, interval)
 	local nonPassiveConsTotalExpenseMetal = 0
 	local passiveConsExpense = {}
 	local passiveTeamCons = passiveCons[teamID]
-	suspendBuilderPriority = Spring.GetTeamRulesParam(teamID, "suspendbuilderpriority")
+	local suspendBuilderPriority = Spring.GetTeamRulesParam(teamID, "suspendbuilderpriority")
 
 	for builderID in pairs(canBuild[teamID]) do
 		local builtUnit = spGetUnitIsBuilding(builderID)
@@ -318,8 +320,7 @@ function gadget:GameFrame(n)
     for builderID, builtUnit in pairs(buildTargetOwners) do
         if spValidUnitID(builderID) and spGetUnitIsBuilding(builderID) == builtUnit then
 			local teamID = spGetUnitTeam(builderID)
-			suspendBuilderPriority = Spring.GetTeamRulesParam (teamID, "suspendbuilderpriority")
-			if suspendBuilderPriority == 0 then
+			if Spring.GetTeamRulesParam(teamID, "suspendbuilderpriority") == 0 then
             	SetBuildSpeed(builderID, currentBuildSpeed[builderID])
 			end
         end

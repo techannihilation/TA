@@ -1,79 +1,62 @@
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
 function widget:GetInfo()
-  return {
-	name		= "Passive labs",
-	desc		= "Sets labs to passive", --needs unit_buildspeed gadget
-	author		= "nixtux",
-	date		= "Jan 22, 2016",
-	license		= "GNU GPL, v2 or later",
-	layer		= 0,
-	enabled		= false  --  loaded by default?
-  }
+    return {
+        name    = "Passive labs",
+        desc    = "Set owned factories to Low Prio when enabled, built or received",
+        author  = "nixtux",
+        license = "GNU GPL, v2 or later",
+        layer   = 0,
+        enabled = false,
+    }
 end
 
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-local CMD_BUILDSPEED 		= 33455
+local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
+local priority = VFS.Include("LuaRules/Configs/customcmds.lua", nil, VFS.GAME).BUILDER_PRIORITY
+local myTeam, pending
 
-local spGetGameFrame		= Spring.GetGameFrame
-local spGetMyTeamID			= Spring.GetMyTeamID
-local spGetTeamUnits		= Spring.GetTeamUnits
-local spGetUnitCommands		= Spring.GetUnitCommands
-local spGetUnitDefID		= Spring.GetUnitDefID
-local spGetUnitPosition		= Spring.GetUnitPosition
-local spGiveOrderToUnit		= Spring.GiveOrderToUnit
+function widget:PlayerChanged()
+    local team
+    if not Spring.IsReplay() and not Spring.GetSpectatingState() then
+        team = Spring.GetMyTeamID()
+    end
+    if team == myTeam then return end
+    myTeam, pending = team, nil
+    if not team or WG.catchingUp then return end
 
-
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
--- set labs to passive on creation
-
-local function IsFactory(ud)
-	return ud and ud.isBuilder and ud.isFactory
+    pending = {}
+    -- Recoil numbers unit IDs across all groups, so each group can be sparse.
+    for defID, ids in pairs(Spring.GetTeamUnitsSorted(team)) do
+        local def = UnitDefs[defID]
+        if def and def.isFactory then
+            for _, id in pairs(ids) do pending[id] = true end
+        end
+    end
 end
 
-function widget:PlayerChanged(playerID)
-	if Spring.GetSpectatingState() and Spring.GetGameFrame() > 0 then
-		widgetHandler:RemoveWidget(self)
-	end
+widget.Initialize = widget.PlayerChanged
+
+function widget:UnitCreated(id, defID, team)
+    if team ~= myTeam or WG.catchingUp or not UnitDefs[defID].isFactory then return end
+    pending = pending or {}
+    pending[id] = true
 end
 
-function widget:GameStart()
-	widget:PlayerChanged()
+widget.UnitGiven = widget.UnitCreated
+
+-- Wait until Builder Priority has installed the command and transfers are final.
+-- Apply the default once so a player's later High Prio choice is preserved.
+function widget:GameFramePost()
+    if not pending then return end
+    local work = pending
+    pending = nil
+    if WG.catchingUp or not myTeam then return end
+
+    local ids = {}
+    for id in pairs(work) do
+        if Spring.GetUnitTeam(id) == myTeam and UnitDefs[Spring.GetUnitDefID(id)].isFactory
+            and Spring.FindUnitCmdDesc(id, priority)
+            and Spring.GetUnitRulesParam(id, "builderPriority") ~= 0 then
+            ids[#ids + 1] = id
+        end
+    end
+    if #ids > 0 then batch.same(ids, priority, {0}, 0) end
 end
-
-function widget:Initialize()
-	if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
-	    widget:PlayerChanged()
-  	end
-	if WG.catchingUp then return end
-	for _,unitID in ipairs(spGetTeamUnits(spGetMyTeamID())) do
-		local unitDefID = spGetUnitDefID(unitID)
-		if IsFactory(UnitDefs[unitDefID]) then
-			spGiveOrderToUnit(unitID, CMD_BUILDSPEED, { 0 }, {})
-		end
-	end
-end
-
-
-function widget:UnitCreated(unitID, unitDefID, unitTeam)
-	if WG.catchingUp then return end
-	if unitTeam ~= spGetMyTeamID() then
-		return
-	end
-	if IsFactory(UnitDefs[unitDefID]) then
-		spGiveOrderToUnit(unitID, CMD_BUILDSPEED, { 0 }, {})
-	end
-end
-
-
-function widget:UnitGiven(unitID, unitDefID, unitTeam)
-	widget:UnitCreated(unitID, unitDefID, unitTeam)
-end
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
