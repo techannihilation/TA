@@ -16,7 +16,7 @@ end
 --  SYNCED SECTION
 --------------------------------------------------------------------------------
 
-if gadgetHandler:IsSyncedCode() then
+if not gadgetHandler:IsSyncedCode() then return end
 
 --------------------------------------------------------------------------------
 --  CONFIG / CONSTANTS
@@ -311,8 +311,6 @@ local function StartUpgrade(unitID, cmdID, teamID, totalCost, cmdDescID)
   spSetUnitRulesParam(unitID, "upgrade_accumCost",  0)
 
   SetCmdDescToStop(unitID, cmdDescID)
-
-  SendToUnsynced("UpgradeStart", unitID)
 end
 
 local function ReturnMetal(unitID)
@@ -334,8 +332,6 @@ local function StopUpgrade(unitID)
 
   inProgress[unitID] = nil
   spSetUnitRulesParam(unitID, "upgrade_inProgress", 0)
-
-  SendToUnsynced("UpgradeStop", unitID)
 end
 
 local function FinishUpgrade(unitID, data)
@@ -344,7 +340,6 @@ local function FinishUpgrade(unitID, data)
   ParalyzeUnit(unitID, false)
 
   spSetUnitRulesParam(unitID, "upgrade_inProgress", 0)
-  SendToUnsynced("UpgradeStop", unitID)
 
   local cmdID     = data.cmdID
   local currDefID = spGetUnitDefID(unitID)
@@ -560,37 +555,4 @@ function gadget:UnitDestroyed(unitID)
   buildPwrBoostedUnits[unitID]  = nil
   stealthUnits[unitID]          = nil  -- new stealth
   StopAllUnitCoroutines(unitID)
-end
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
---
---  UNSYNCED SECTION
---
---------------------------------------------------------------------------------
-else
-  local upgradeStart = Script and Script.LuaUI and Script.LuaUI.UpgradeStart
-  local upgradeStop  = Script and Script.LuaUI and Script.LuaUI.UpgradeStop
-
-  local function HandleUpgradeStart(_, unitID)
-    if upgradeStart then
-      upgradeStart(unitID)
-    end
-  end
-
-  local function HandleUpgradeStop(_, unitID)
-    if upgradeStop then
-      upgradeStop(unitID)
-    end
-  end
-
-  function gadget:Initialize()
-    gadgetHandler:AddSyncAction("UpgradeStart", HandleUpgradeStart)
-    gadgetHandler:AddSyncAction("UpgradeStop",  HandleUpgradeStop)
-  end
-
-  function gadget:Shutdown()
-    gadgetHandler:RemoveSyncAction("UpgradeStart")
-    gadgetHandler:RemoveSyncAction("UpgradeStop")
-  end
 end
