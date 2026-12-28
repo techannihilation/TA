@@ -10,79 +10,21 @@ function widget:GetInfo()
      }
 end
 
-local pairs = pairs
-local SpGetAllUnits = Spring.GetAllUnits
-local SpGetUnitDefID = Spring.GetUnitDefID
-local SpIsUnitAllied = Spring.IsUnitAllied
-local SpIsUnitSelected = Spring.IsUnitSelected
-local SpGetUnitPosition = Spring.GetUnitPosition
-local SpGetActiveCommand = Spring.GetActiveCommand
-
-local glLineWidth = gl.LineWidth
-local glColor = gl.Color
-local glDrawGroundCircle = gl.DrawGroundCircle
-
 local ringsDefs = {}
-
-local ringedUnits = {}
-
--- opacity control 
-local darkOpacity = 0.5
-local lightOpacity = 0.5
-
-function SetOpacity(dark, light) 
-    darkOpacity = dark 
-    lightOpacity = light 
-end 
-
-function widget:Initialize()
-    widgetHandler:RegisterGlobal('SetOpacity_Nanorings', SetOpacity) 
-    for uDefId, ud in ipairs(UnitDefs) do
-	if ud.isBuilder and not ud.canMove and not ud.isFactory then
-	    ringsDefs[uDefId] = { r = ud.nanoColorR, g = ud.nanoColorG, b = ud.nanoColorB, radius = ud.buildDistance }
-	end
-    end
-    for _, uId in pairs(SpGetAllUnits()) do
-        widget:UnitEnteredLos(uId)
+for defID, def in pairs(UnitDefs) do
+    if def.isBuilder and not def.canMove and not def.isFactory then
+        ringsDefs[defID] = {
+            r = def.nanoColorR, g = def.nanoColorG, b = def.nanoColorB,
+            radius = def.buildDistance,
+        }
     end
 end
 
-function widget:UnitEnteredLos(uId)
-    local uDefId = SpGetUnitDefID(uId)
-    if uDefId then
-        widget:UnitCreated(uId, uDefId)
-    end
-end
-
-function widget:UnitCreated(uId, uDefId)
-    local rings = ringsDefs[uDefId]
-    if rings then
-        ringedUnits[uId] = rings
-    end
-end
+local rangeRings = VFS.Include("LuaUI/Widgets/Include/RangeRings.lua")
+local drawRings = rangeRings(widget, widgetHandler, ringsDefs, "SetOpacity_Nanorings")
+local getActiveCommand = Spring.GetActiveCommand
 
 function widget:DrawWorld()
-    local _, cmdID = SpGetActiveCommand()
-    if cmdID and cmdID < 0 then
-        for uId, rings in pairs(ringedUnits) do
-	local ux, uy, uz = SpGetUnitPosition(uId)
-	    if ux then
-	        local r,g,b = rings.r,rings.g,rings.b
-	        --Spring.Echo(r,g,b,lightOpacity)
-	        glColor(r,g,b,lightOpacity)
-                glLineWidth(1)
-	        glDrawGroundCircle(ux, uy, uz, rings.radius, 24)
-	    else
-	        ringedUnits[uId] = nil
-	    end
-         end
-    end
-    glLineWidth(1)
-    glColor(1, 1, 1, 1)
+    local _, cmdID = getActiveCommand()
+    if cmdID and cmdID < 0 then drawRings() end
 end
-
-function widget:GameOver() 
-    widgetHandler:DeregisterGlobal('SetOpacity_Nanorings', SetOpacity) 
-    widgetHandler:RemoveWidget(self) 
-end 
- 

@@ -26,10 +26,8 @@ end
 --------------------------------------------------------------------------------
 
 local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
-local CMD_PASSIVE = 34571
-local passive = {CMD_PASSIVE, {1}, 0}
 local maneuver = {CMD.MOVE_STATE, {1}, 0}
-local setup = {passive, maneuver}
+local setup = {maneuver}
 local halfX, halfZ = Game.mapSizeX / 2, Game.mapSizeZ / 2
 local immobile = {}
 for defID, ud in pairs(UnitDefs) do
@@ -42,7 +40,7 @@ local function available(id)
 	return Spring.GetUnitNoSelect(id) == false and Spring.GetUnitIsDead(id) == false
 end
 
-local function activate(ids, states)
+local function activate(ids, setManeuver)
 	if #ids == 0 then return end
 	local orders = {}
 	for i = 1, #ids do
@@ -53,12 +51,11 @@ local function activate(ids, states)
 		-- META allows reclaiming enemy units.
 		orders[i] = {CMD.FIGHT, {x, y, z}, CMD.OPT_META}
 	end
-	if #ids == 1 and states then
-		local commands = states == setup and {passive, maneuver, orders[1]} or {maneuver, orders[1]}
-		Spring.GiveOrderArrayToUnit(ids[1], commands)
+	if #ids == 1 and setManeuver then
+		Spring.GiveOrderArrayToUnit(ids[1], {maneuver, orders[1]})
 		return
 	end
-	if states then batch.queue(ids, states) end
+	if setManeuver then batch.queue(ids, setup) end
 	batch.paired(ids, orders)
 end
 
@@ -92,7 +89,7 @@ function widget:Initialize()
 			end
 		end
 	end
-	activate(ids, {maneuver})
+	activate(ids, true)
 end
 
 function widget:Shutdown()
@@ -140,6 +137,6 @@ function widget:GameFramePost()
 		pending[id], pendingIDs[i] = nil, nil
 	end
 	recovering = first > 1
-	activate(created, setup)
+	activate(created, true)
 	activate(idle)
 end

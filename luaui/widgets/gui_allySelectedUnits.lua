@@ -145,14 +145,12 @@ function widget:Initialize()
 	circleLinesCoop = calcCircleLines(circleDivsCoop)
 	circleLinesAlly = calcCircleLines(circleDivsAlly) 
 
+	spec = spGetSpectatingState()
 	setPlayerColours()
-
-	widget:PlayerChanged(myPlayerID)
 
 	widgetHandler:RegisterGlobal('selectedUnitsRemove', selectedUnitsRemove)
 	widgetHandler:RegisterGlobal('selectedUnitsClear', selectedUnitsClear)
 	widgetHandler:RegisterGlobal('selectedUnitsAdd', selectedUnitsAdd)
-	spec = spGetSpectatingState()
 
 	WG['allyselectedunits'] = {}
     WG['allyselectedunits'].getOpacity = function()
@@ -171,6 +169,7 @@ function widget:Initialize()
 end
 
 function widget:Shutdown()
+	WG.allyselectedunits = nil
 	widgetHandler:DeregisterGlobal('selectedUnitsRemove')
 	widgetHandler:DeregisterGlobal('selectedUnitsClear')
 	widgetHandler:DeregisterGlobal('selectedUnitsAdd')
@@ -189,57 +188,41 @@ function widget:Shutdown()
 end
 
 function widget:PlayerAdded(playerID)
-	local playerTeam = select(4,spGetPlayerInfo(playerID))
-	if not playerSelectedUnits[ playerID ] then
-		playerSelectedUnits[ playerID ] = {
-			["units"]={},
-			["coop"]=(playerTeam == myTeamID),
-			["todraw"] = DoDrawPlayer(playerID),
-		}
-	end
-	--grab color from color pool for new teammate
-	--no color yet
-	getPlayerColour(playerID,playerTeam)
-end
-
-function getPlayerColour(playerID,teamID)
-	if playerSelectedUnits[ playerID ]["coop"] and not spec then 
-		if not playerColorPool[ nextPlayerPoolId ] then
-			playerColors[ playerID ] = playerColorPool[ 1 ]  --we have only 8 colors, take color 1 as default
-		else
-			playerColors[ playerID ] = playerColorPool[ nextPlayerPoolId ]
-		end
+	local playerTeam = select(4, spGetPlayerInfo(playerID))
+	if not playerTeam then return end
+	local entry = playerSelectedUnits[playerID] or {units = {}}
+	playerSelectedUnits[playerID] = entry
+	entry.coop = playerTeam == myTeamID
+	entry.todraw = DoDrawPlayer(playerID, playerTeam)
+	if entry.team == playerTeam and playerColors[playerID] then return end
+	entry.team = playerTeam
+	if entry.coop and not spec then
+		playerColors[playerID] = playerColorPool[nextPlayerPoolId] or playerColorPool[1]
 		nextPlayerPoolId = nextPlayerPoolId + 1
 	else
-		playerColors[ playerID ] = { spGetTeamColor( teamID ) }--he is only ally, use his color
+		playerColors[playerID] = {spGetTeamColor(playerTeam)}
 	end
 end
 
 function setPlayerColours()
 	playerColors = {}
-	for _, playerID in pairs(Spring.GetPlayerList()) do
+	nextPlayerPoolId = 1
+	for _, playerID in ipairs(Spring.GetPlayerList()) do
 		widget:PlayerAdded(playerID)
 	end
 end
 
 function widget:PlayerChanged(playerID)
-	if not spec and spGetSpectatingState() then
-		spec = true
-		setPlayerColours()
-		if not showAsSpectator then
-			widgetHandler:RemoveWidget(self)
-			return
-		end
+	local spectating, team = spGetSpectatingState(), spGetLocalTeamID()
+	if spectating and not showAsSpectator then
+		widgetHandler:RemoveWidget(self)
+		return
 	end
-	myTeamID = spGetLocalTeamID()
-	local playerTeam = select(4,spGetPlayerInfo(playerID))
-	local oldCoopStatus = playerSelectedUnits[ playerID ]["coop"]
-	playerSelectedUnits[ playerID ]["coop"] = (teamID == myTeamID)
-	playerSelectedUnits[ playerID ]["todraw"] = DoDrawPlayer(playerID)
-	
-	--grab color from color pool for new teammate
-	if oldCoopStatus ~= playerSelectedUnits[ playerID ]["coop"] then
-		getPlayerColour(playerID,playerTeam)
+	if spec ~= spectating or myTeamID ~= team then
+		spec, myTeamID = spectating, team
+		setPlayerColours()
+	elseif playerID then
+		self:PlayerAdded(playerID)
 	end
 end
 
@@ -289,10 +272,11 @@ end
 
 
 function selectedUnitsClear(playerID)
-	isSpec = select(3,spGetPlayerInfo(playerID))
+	local isSpec = select(3,spGetPlayerInfo(playerID))
 	if not isSpec or (lockPlayerID ~= nil and playerID == lockPlayerID) then
 		if not playerSelectedUnits[ playerID ] then
 			widget:PlayerAdded(playerID)
+			if not playerSelectedUnits[playerID] then return end
 		end
 		--make all hot
 		for unitId, defRadius in pairs(playerSelectedUnits[ playerID ]["units"]) do
@@ -307,14 +291,15 @@ function selectedUnitsClear(playerID)
 end
 
 function selectedUnitsAdd(playerID,unitID)
-	isSpec = select(3,spGetPlayerInfo(playerID))
+	local isSpec = select(3,spGetPlayerInfo(playerID))
 	if not isSpec or (lockPlayerID ~= nil and playerID == lockPlayerID) then
 		if not playerSelectedUnits[ playerID ] then
 			widget:PlayerAdded(playerID)
+			if not playerSelectedUnits[playerID] then return end
 		end
 		--add unit
 		local udefID = spGetUnitDefID(unitID)
-		if spGetUnitDefID(unitID) ~= nil then
+		if udefID and unitConf[udefID] then
 			local realDefRadius = unitConf[udefID].xscale*1.5
 			if realDefRadius then
 				playerSelectedUnits[ playerID ]["units"][ unitID] = realDefRadius * scaleMultiplier
@@ -329,10 +314,11 @@ function selectedUnitsAdd(playerID,unitID)
 end
 
 function selectedUnitsRemove(playerID,unitID)
-	isSpec = select(3,spGetPlayerInfo(playerID))
+	local isSpec = select(3,spGetPlayerInfo(playerID))
 	if not isSpec or (lockPlayerID ~= nil and playerID == lockPlayerID) then
 		if not playerSelectedUnits[ playerID ] then
 			widget:PlayerAdded(playerID)
+			if not playerSelectedUnits[playerID] then return end
 		end
 		--remove unit
 		playerSelectedUnits[ playerID ]["units"][unitID] = nil
@@ -356,7 +342,7 @@ function DoDrawPlayer(playerID,teamID)
 end
 
 function deselectAllTeamSelected()
-	local selectedUnits = array2Table( spGetSelectedUnits() )
+	local selectedUnits = array2Table( Spring.GetSelectedUnits() )
 	for playerID, selUnits in pairs( playerSelectedUnits ) do
 		for unitId, defRadius in pairs( selUnits["units"] ) do
 			selectedUnits[unitId] = nil

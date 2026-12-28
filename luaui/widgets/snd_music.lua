@@ -226,7 +226,6 @@ function widget:Update(dt)
 	if (timeframetimer > UPDATE_PERIOD) then	-- every second
 		timeframetimer = 0
 		newTrackWait = newTrackWait + 1
-		local PlayerTeam = Spring.GetMyTeamID()
 		numVisibleEnemy = 0
 		local doods = Spring.GetVisibleUnits()
 		for i=1,#doods do
@@ -347,14 +346,13 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer)
 	end
 	
 	if (damage < 1.5) then return end
-	local PlayerTeam = Spring.GetMyTeamID()
 	
 	if (UnitDefs[unitDefID] == nil) then return end
 		
 	if paralyzer then
 		return
 	else
-		if (teamID == PlayerTeam) then
+		if unitTeam == Spring.GetMyTeamID() then
 			damage = damage * 1.5
 		end
 		local multifactor = 1
@@ -382,7 +380,7 @@ function widget:UnitDestroyed(unitID, unitDefID, teamID)
 	if (UnitDefs[unitDefID].metalCost > 8000) then
 		unitWorth = 700
 	end
-	if (teamID == PlayerTeam) then
+	if teamID == Spring.GetMyTeamID() then
 		unitWorth = unitWorth * 1.5
 	end
 	local multifactor = 1

@@ -11,6 +11,7 @@ end
 
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local teamInfo = VFS.Include("LuaUI/Widgets/Include/MatchTeam.lua")
+local makers = VFS.Include("LuaRules/Configs/maker_defs.lua")
 local rangeConfig, rangeColors = include("Configs/defensive_range_defs.lua")
 local mod = rangeConfig[string.upper(Game.modShortName or "")]
 local period, areas
@@ -249,8 +250,7 @@ local function economy(def, progress)
         stat("Metal", resourceCost(team, "metal", m, progress))
         stat("Energy", resourceCost(team, "energy", e, progress))
     end
-    local conversion = WG.energyConversion and WG.energyConversion.convertCapacities
-    local maker = conversion and conversion[current.id]
+    local maker = makers[current.id]
     if maker then
         stat("Conversion", format("%s E/s     %.2f metal per 1000 energy", number(maker.c), maker.e * 1000))
     end

@@ -2,7 +2,7 @@
 --------------------------------------------------------------------------------
 --
 --  file:    gui_enemy_spotter.lua
---  brief:   Draws transparant smoothed donuts under enemy units
+--  brief:   Draws transparent smoothed donuts under enemy units
 --  author:  Dave Rodgers (orig. TeamPlatter edited by TradeMark)
 --
 --  Copyright (C) 2007.
@@ -14,216 +14,228 @@
 function widget:GetInfo()
    return {
       name      = "EnemySpotter",
-      desc      = "Draws transparant smoothed donuts under enemy units (with teamcolors or predefined colors, depending on situation)",
+      desc      = "Draws transparent smoothed donuts under enemy units (with teamcolors or predefined colors, depending on situation)",
       author    = "TradeMark  (Floris: added multiple ally color support)",
       date      = "17.03.2013",
       license   = "GNU GPL, v2 or later",
       layer     = 5,
-      enabled   = false  --  loaded by default?
+      enabled   = false
    }
 end
 
-
-
---------------------------------------------------------------------------------
--- Config
---------------------------------------------------------------------------------
-
-local drawWithHiddenGUI                 = true    -- keep widget enabled when graphical user interface is hidden (when pressing F5)
-local skipOwnAllyTeam                   = true    -- keep this 'true' if you dont want circles rendered under your own units
-
-local circleSize                        = 1
-local circleDivs                        = 12      -- how precise circle? octagon by default
-local circleOpacity                     = 0.13
-local innerSize                         = 1.35    -- circle scale compared to unit radius
-local outerSize                         = 1.30    -- outer fade size compared to circle scale (1 = no outer fade)
-                                        
-local defaultColorsForAllyTeams         = 0       -- (number of teams)   if number <= of total numebr of allyTeams then dont use teamcoloring but default colors
-local keepTeamColorsForSmallAllyTeam    = 3       -- (number of teams)   use teamcolors if number or teams (inside allyTeam)  <=  this value
 local spotterColor = {                            -- default color values
    {0,0,1} , {1,0,1} , {0,1,1} , {0,1,0} , {1,0.5,0} , {0,1,1} , {1,1,0} , {1,1,1} , {0.5,0.5,0.5} , {0,0,0} , {0.5,0,0} , {0,0.5,0} , {0,0,0.5} , {0.5,0.5,0} , {0.5,0,0.5} , {0,0.5,0.5} , {1,0.5,0.5} , {0.5,0.5,0.1} , {0.5,0.1,0.5},
 }
 
-local EsMaxDist = 5500000 -- max dist at which to draw ETA
+-- One indexed disc for every visible enemy. The centre and outer edge fade
+-- to transparent, with the original 0.13 opacity at the model radius.
+local sectors = 12
+local vertices, indices, instances, vao, shader, cameraPos
+local capacity, dirty = 0, false
+local radii, colors = {}, {}
+local slots, ids, data = {}, {}, {}
+local changedTeams = {}
+local lastFrame, lastTick, myAlly, fullView
+local validUnitID = Spring.ValidUnitID
 
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
+local function createDisc()
+	local mesh, elements = {0, 0, 0}, {}
+	for i = 0, sectors - 1 do
+		local angle = i * (2 * math.pi / sectors)
+		local x, z = math.sin(angle), math.cos(angle)
+		local n = #mesh
+		mesh[n+1], mesh[n+2], mesh[n+3] = x, z, 0.13
+		mesh[n+4], mesh[n+5], mesh[n+6] = 1.3*x, 1.3*z, 0
+		local a, b = 2*i+1, 2*((i+1) % sectors)+1
+		n = #elements
+		elements[n+1], elements[n+2], elements[n+3] = 0, a, b
+		elements[n+4], elements[n+5], elements[n+6] = a, b, b+1
+		elements[n+7], elements[n+8], elements[n+9] = a, b+1, a+1
+	end
+	vertices = assert(gl.GetVBO(GL.ARRAY_BUFFER, false))
+	vertices:Define(#mesh / 3, {{id = 0, name = "disc", size = 3}})
+	vertices:Upload(mesh)
+	indices = assert(gl.GetVBO(GL.ELEMENT_ARRAY_BUFFER, false))
+	indices:Define(#elements, GL.UNSIGNED_INT)
+	indices:Upload(elements)
+end
 
--- Automatically generated local definitions
+local function resetView()
+	myAlly = Spring.GetMyAllyTeamID()
+	fullView = select(2, Spring.GetSpectatingState())
+	local allies, index, useTeamColor = Spring.GetAllyTeamList(), 0, false
+	colors = {}
+	for i = 1, #allies do
+		local ally = allies[i]
+		if ally ~= myAlly then
+			index = index + 1
+			local teams = Spring.GetTeamList(ally)
+			-- Keep the original palette order and small-team colour rule.
+			if #allies > 1 and #teams > 0 and #teams <= 3 then useTeamColor = true end
+			if useTeamColor and teams[1] then
+				colors[ally] = {Spring.GetTeamColor(teams[1])}
+			else
+				colors[ally] = spotterColor[(index - 1) % #spotterColor + 1]
+			end
+		end
+	end
+	lastFrame = nil
+end
 
-local GL_ONE                  = GL.ONE
-local GL_ONE_MINUS_SRC_ALPHA  = GL.ONE_MINUS_SRC_ALPHA
-local GL_SRC_ALPHA            = GL.SRC_ALPHA
-local glBlending              = gl.Blending
-local glBeginEnd              = gl.BeginEnd
-local glColor                 = gl.Color
-local glCreateList            = gl.CreateList
-local glDeleteList            = gl.DeleteList
-local glDepthTest             = gl.DepthTest
-local glDrawListAtUnit        = gl.DrawListAtUnit
-local glPolygonOffset         = gl.PolygonOffset
-local glVertex                = gl.Vertex
-local spGetTeamColor          = Spring.GetTeamColor
-local spGetUnitDefDimensions  = Spring.GetUnitDefDimensions
-local spGetUnitDefID          = Spring.GetUnitDefID
-local spIsUnitSelected        = Spring.IsUnitSelected
-local spGetAllyTeamList       = Spring.GetAllyTeamList 
-local spGetTeamList           = Spring.GetTeamList
-local spGetVisibleUnits       = Spring.GetVisibleUnits
-local spIsGUIHidden           = Spring.IsGUIHidden
-local spGetUnitAllyTeam       = Spring.GetUnitAllyTeam
-                              
-local myTeamID                = Spring.GetLocalTeamID()
-local myAllyID                = Spring.GetMyAllyTeamID()
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-local realRadii               = {}
-local circlePolys             = {}
-local allyToSpotterColor      = {}
-local allyToSpotterColorCount = 0
-local pickTeamColor           = false
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-
--- Creating polygons:
 function widget:Initialize()
-   local allyTeamList = spGetAllyTeamList()
-   local numberOfAllyTeams = #allyTeamList
-   for allyTeamListIndex = 1, numberOfAllyTeams do
-      local allyID                = allyTeamList[allyTeamListIndex]
-      if not skipOwnAllyTeam  or  (skipOwnAllyTeam  and  not (allyID == myAllyID))  then
-         allyToSpotterColorCount     = allyToSpotterColorCount+1
-         allyToSpotterColor[allyID]  = allyToSpotterColorCount
-         local usedSpotterColor      = spotterColor[allyToSpotterColorCount]
-         if defaultColorsForAllyTeams < numberOfAllyTeams-1 then
-            local teamList              = spGetTeamList(allyID)
-            for teamListIndex = 1, #teamList do
-               local teamID = teamList[teamListIndex]
-               if (teamListIndex == 1  and  #teamList <= keepTeamColorsForSmallAllyTeam) then     -- only check for the first allyTeam  (to be consistent with picking a teamcolor or default color, inconsistency could happen with different teamsizes)
-                  pickTeamColor = true
-               end
-               if pickTeamColor then
-                  -- pick the first team in the allyTeam and take the color from that one
-                  if (teamListIndex == 1) then
-                     local r,g,b,a       = spGetTeamColor(teamID)
-                     usedSpotterColor[1] = r
-                     usedSpotterColor[2] = g
-                     usedSpotterColor[3] = b
-                  end
-               end
-            end
-         end
-         
-         
-         circlePolys[allyID] = glCreateList(function()
-         
-            glBlending(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)      -- disable layer blending
-            
-            -- colored inner circle:
-            glBeginEnd(GL.TRIANGLES, function()
-               local radstep = (2.0 * math.pi) / circleDivs
-               for i = 1, circleDivs do
-                  local a1 = (i * radstep)
-                  local a2 = ((i+1) * radstep)
-                  --(fadefrom)
-                  glColor(usedSpotterColor[1], usedSpotterColor[2], usedSpotterColor[3], 0)
-                  glVertex(0, 0, 0)
-                  --(colorSet)
-                  glColor(usedSpotterColor[1], usedSpotterColor[2], usedSpotterColor[3], circleOpacity)
-                  glVertex(math.sin(a1), 0, math.cos(a1))
-                  glVertex(math.sin(a2), 0, math.cos(a2))
-               end
-            end)
-            
-            if (outerSize ~= 1) then
-               -- colored outer circle:
-               glBeginEnd(GL.QUADS, function()
-                  local radstep = (2.0 * math.pi) / circleDivs
-                  for i = 1, circleDivs do
-                     local a1 = (i * radstep)
-                     local a2 = ((i+1) * radstep)
-                     --(colorSet)
-                     glColor(usedSpotterColor[1], usedSpotterColor[2], usedSpotterColor[3], circleOpacity)
-                     glVertex(math.sin(a1), 0, math.cos(a1))
-                     glVertex(math.sin(a2), 0, math.cos(a2))
-                     --(fadeto)
-                     glColor(usedSpotterColor[1], usedSpotterColor[2], usedSpotterColor[3], 0)
-                     glVertex(math.sin(a2)*outerSize, 0, math.cos(a2)*outerSize)
-                     glVertex(math.sin(a1)*outerSize, 0, math.cos(a1)*outerSize)
-                  end
-               end)
-            end
-         end)
-      end
-   end
+	local model = gl.GetEngineModelUniformDataDef():match("{(.-)}")
+	shader = gl.CreateShader({
+		vertex = "#version 430 compatibility\nstruct Model {" .. model .. [[};
+			layout(std140, binding = 1) readonly buffer Models { Model models[]; };
+			layout(location = 0) in vec3 disc;
+			layout(location = 1) in uvec4 instanceData;
+			layout(location = 2) in vec4 tintRadius;
+			uniform vec3 cameraPos;
+			out vec4 tint;
+			void main() {
+				vec3 pos = models[instanceData.y].drawPos.xyz;
+				vec3 delta = pos - cameraPos;
+				tint = vec4(tintRadius.rgb, disc.z);
+				if (dot(delta, delta) >= 5500000.0) {
+					gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+					return;
+				}
+				pos.xz += disc.xy * tintRadius.w;
+				gl_Position = gl_ModelViewProjectionMatrix * vec4(pos, 1.0);
+			}
+		]],
+		fragment = [[#version 430 compatibility
+			in vec4 tint;
+			out vec4 color;
+			void main() { color = tint; }
+		]],
+	})
+	if not shader then error("EnemySpotter: " .. gl.GetShaderLog()) end
+	cameraPos = gl.GetUniformLocation(shader, "cameraPos")
+	createDisc()
+	resetView()
+end
+
+local function releaseInstances()
+	if vao then vao:Delete() end
+	if instances then instances:Delete() end
 end
 
 function widget:Shutdown()
-   --glDeleteList(circlePolys)
+	releaseInstances()
+	if vertices then vertices:Delete() end
+	if indices then indices:Delete() end
+	if shader then gl.DeleteShader(shader) end
 end
 
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
-
-
--- Retrieving radius:
-local function GetUnitDefRealRadius(udid)
-   local radius = realRadii[udid]
-   if (radius) then return radius end
-   if not UnitDefs[udid] then return nil end
-   local dims = spGetUnitDefDimensions(udid)
-   if (dims == nil) then return nil end
-   radius = dims.radius
-   realRadii[udid] = radius*circleSize
-   return radius
+local function upload(count)
+	if count > capacity then
+		releaseInstances()
+		capacity = math.max(64, count, 2 * capacity)
+		instances = assert(gl.GetVBO(GL.ARRAY_BUFFER, true))
+		instances:Define(capacity, {
+			{id = 1, name = "instanceData", size = 4, type = GL.UNSIGNED_INT},
+			{id = 2, name = "tintRadius", size = 4},
+		})
+		vao = assert(gl.GetVAO())
+		vao:AttachVertexBuffer(vertices)
+		vao:AttachIndexBuffer(indices)
+		vao:AttachInstanceBuffer(instances)
+	end
+	instances:InstanceDataFromUnitIDs(ids, 1)
+	instances:Upload(data, 2, 0, 1, count * 4)
+	dirty = false
 end
 
+local function remove(id)
+	local slot = slots[id]
+	if not slot then return end
+	local last = #ids
+	if slot ~= last then
+		local other = ids[last]
+		ids[slot], slots[other] = other, slot
+		local to, from = 4 * (slot-1), 4 * (last-1)
+		for j = 1, 4 do data[to+j] = data[from+j] end
+		dirty = true
+	end
+	ids[last], slots[id] = nil, nil
+end
 
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
+local function add(id)
+	if slots[id] then return end
+	local color = colors[Spring.GetUnitAllyTeam(id)]
+	if not color then return end
+	local defID = Spring.GetUnitDefID(id)
+	if not defID then return end
+	local radius = radii[defID]
+	if not radius then
+		local dims = Spring.GetUnitDefDimensions(defID)
+		if not dims then return end
+		radius = dims.radius
+		radii[defID] = radius
+	end
+	local slot = #ids + 1
+	ids[slot], slots[id] = id, slot
+	local n = 4 * (slot - 1)
+	data[n+1], data[n+2], data[n+3], data[n+4] = color[1], color[2], color[3], radius
+	dirty = true
+end
 
+function widget:PlayerChanged()
+	if myAlly ~= Spring.GetMyAllyTeamID() or fullView ~= select(2, Spring.GetSpectatingState()) then
+		resetView()
+	end
+end
 
--- Drawing:
+function widget:RenderUnitDestroyed(id)
+	changedTeams[id] = nil
+	remove(id)
+end
+
+function widget:UnitGiven(id)
+	-- A transfer can change the colour without changing any draw flags.
+	remove(id)
+	changedTeams[id] = true
+end
+widget.UnitTaken = widget.UnitGiven
+
 function widget:DrawWorldPreUnit()
-   if not drawWithHiddenGUI then
-      if spIsGUIHidden() then return end
-   end
-   glDepthTest(true)
-   glPolygonOffset(-100, -2)
-   local visibleUnits = spGetVisibleUnits()
-   if #visibleUnits then
-    for i=1, #visibleUnits do
-    unitID = visibleUnits[i]
-    local cx, cy, cz = Spring.GetCameraPosition()
-    local ux,uy,uz = Spring.GetUnitViewPosition(unitID)
-     if ux~=nil then
-       local dx, dy, dz = ux-cx, uy-cy, uz-cz
-       local dist = dx*dx + dy*dy + dz*dz
-	if dist < EsMaxDist then 
-         local allyID = spGetUnitAllyTeam(unitID)
-         if circlePolys[allyID] ~= nil then
-            if not skipOwnAllyTeam  or  (skipOwnAllyTeam  and  not (allyID == myAllyID))  then
-               local unitDefIDValue = spGetUnitDefID(unitID)
-               if (unitDefIDValue) then
-                  local radius = GetUnitDefRealRadius(unitDefIDValue) * circleSize
-                  if (radius) then
-                     glDrawListAtUnit(unitID, circlePolys[allyID], false, radius, 1.0, radius)
-                  end
-               end
-            end
-         end
-        end
-      end
-     end
-   end
+	local frame, tick = Spring.GetDrawFrame(), Spring.GetGameFrame()
+	-- Flags 1 and 2 are the main opaque/alpha passes. They exclude radar
+	-- contacts and icons. Recoil's changes cover only the preceding draw.
+	if not lastFrame or frame ~= (lastFrame + 1) % 65536 then
+		slots, ids, changedTeams = {}, {}, {}
+		local visible = Spring.GetRenderUnits(3)
+		for i = 1, #visible do add(visible[i]) end
+	else
+		-- Removed objects no longer occur in the draw changes. LuaUI only
+		-- receives RenderUnitDestroyed for allies and full-view spectators.
+		-- Validate the dense enemy set once per simulation tick.
+		if not fullView and tick ~= lastTick then
+			for i = #ids, 1, -1 do
+				if not validUnitID(ids[i]) then remove(ids[i]) end
+			end
+		end
+		local changed, flags = Spring.GetRenderUnitsDrawFlagChanged(true)
+		for i = 1, #changed do
+			if flags[i] % 4 ~= 0 then add(changed[i]) else remove(changed[i]) end
+		end
+		for id in pairs(changedTeams) do
+			if (Spring.GetUnitDrawFlag(id) or 0) % 4 ~= 0 then add(id) end
+			changedTeams[id] = nil
+		end
+	end
+	lastFrame, lastTick = frame, tick
+	local count = #ids
+	if count == 0 then return end
+	if dirty then upload(count) end
+	gl.DepthTest(true)
+	gl.PolygonOffset(-100, -2)
+	gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
+	gl.UseShader(shader)
+	gl.Uniform(cameraPos, Spring.GetCameraPosition())
+	vao:DrawElements(GL.TRIANGLES, 9 * sectors, 0, count)
+	gl.UseShader(0)
+	gl.PolygonOffset(false)
+	gl.DepthTest(false)
 end
-
-             
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------

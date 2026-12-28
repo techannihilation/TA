@@ -22,80 +22,18 @@ local ringsToDraw = {
     [UnitDefNames["gok_hcar"].id] = 3,
 }
 
-local pairs = pairs
-local SpGetAllUnits = Spring.GetAllUnits
-local SpGetUnitDefID = Spring.GetUnitDefID
-local SpIsUnitAllied = Spring.IsUnitAllied
-local SpIsUnitSelected = Spring.IsUnitSelected
-local SpGetUnitPosition = Spring.GetUnitPosition
-local SpGetActiveCommand = Spring.GetActiveCommand
-
-local glLineWidth = gl.LineWidth
-local glColor = gl.Color
-local glDrawGroundCircle = gl.DrawGroundCircle
-local CMD_MANUALFIRE = CMD.MANUALFIRE
-
 local ringsDefs = {}
-
-local ringedUnits = {}
-
--- opacity control
-local darkOpacity = 0.5
-local lightOpacity = 0.5
-
-function SetOpacity(dark, light)
-    darkOpacity = dark
-    lightOpacity = light
+for defID, slot in pairs(ringsToDraw) do
+    local weapon = WeaponDefs[UnitDefs[defID].weapons[slot].weaponDef]
+    ringsDefs[defID] = {r = 1, g = 0, b = 0, radius = weapon.range}
 end
 
-function widget:Initialize()
-    widgetHandler:RegisterGlobal('SetOpacity_Missingrings', SetOpacity)
-    for uDefId, ud in ipairs(UnitDefs) do
-        if ringsToDraw[uDefId] then
-            ringsDefs[uDefId] = { r = 1 , g = 0, b = 0, radius = WeaponDefs[UnitDefs[uDefId].weapons[ringsToDraw[uDefId]].weaponDef].range}
-        end
-
-    end
-
-    for _, uId in pairs(SpGetAllUnits()) do
-        widget:UnitEnteredLos(uId)
-    end
-end
-
-function widget:UnitEnteredLos(uId)
-    local uDefId = SpGetUnitDefID(uId)
-    if uDefId then
-        widget:UnitCreated(uId, uDefId)
-    end
-end
-
-function widget:UnitCreated(uId, uDefId)
-    local rings = ringsDefs[uDefId]
-    if rings then
-        ringedUnits[uId] = rings
-    end
-end
+local rangeRings = VFS.Include("LuaUI/Widgets/Include/RangeRings.lua")
+local drawRings = rangeRings(widget, widgetHandler, ringsDefs, "SetOpacity_Missingrings")
+local getActiveCommand = Spring.GetActiveCommand
+local manualFire = CMD.MANUALFIRE
 
 function widget:DrawWorld()
-    local _, cmdID = SpGetActiveCommand()
-    if (cmdID and cmdID == CMD_MANUALFIRE) or WG.drawAOErings then
-        for uId, rings in pairs(ringedUnits) do
-        local ux, uy, uz = SpGetUnitPosition(uId)
-            if ux then
-                local r,g,b = rings.r,rings.g,rings.b
-                glColor(r,g,b,lightOpacity)
-                glLineWidth(1)
-                glDrawGroundCircle(ux, uy, uz, rings.radius, 24)
-            else
-                ringedUnits[uId] = nil
-            end
-        end
-    end
-    glLineWidth(1)
-    glColor(1, 1, 1, 1)
-end
-
-function widget:GameOver()
-    widgetHandler:DeregisterGlobal('SetOpacity_Missingrings', SetOpacity)
-    widgetHandler:RemoveWidget(self)
+    local _, cmdID = getActiveCommand()
+    if cmdID == manualFire or WG.drawAOErings then drawRings() end
 end
