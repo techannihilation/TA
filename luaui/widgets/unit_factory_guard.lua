@@ -27,7 +27,7 @@ end
 -- 2014.09: updated to allow a portion of builders to sip through
 
 local CMD_FACTORYGUARD 		= 37460
-local Echo					= Spring.Echo
+
 
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
@@ -98,59 +98,38 @@ local function GuardFactory(unitID, unitDefID, factID, factDefID)
   OrderUnit(unitID, CMD.GUARD, { factID },            { "shift" })
 end
 	
-function widget:Initialize()
-	if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
-    widget:PlayerChanged()
-  end
-	
-  local cmds = widgetHandler.commands
-	local n = #(widgetHandler.commands)
-
-	for i=1,n do
-		if (cmds[i].id == CMD_FACTORYGUARD) then
-			cmds[i].hidden = false
+local function setCommandHidden(hidden)
+	local cmds = widgetHandler.commands
+	for i = 1, #cmds do
+		if cmds[i].id == CMD_FACTORYGUARD then
+			cmds[i].hidden = hidden
+			return
 		end
 	end
 end
-	
-function widget:PlayerChanged(playerID)
-  if Spring.GetSpectatingState() and Spring.GetGameFrame() > 0 then
-    widgetHandler:RemoveWidget(self)
-  end
+
+function widget:PlayerChanged()
+	if Spring.GetSpectatingState() and Spring.GetGameFrame() > 0 then
+		widgetHandler:RemoveWidget(self)
+		return true
+	end
+end
+
+function widget:Initialize()
+	if not self:PlayerChanged() then setCommandHidden(false) end
 end
 
 function widget:GameStart()
-  widget:PlayerChanged()
+	self:PlayerChanged()
 end
 
-function widget:ShutDown()
-		
-	local cmds = widgetHandler.commands
-	local n = #(widgetHandler.commands)
-
-	for i=1,n do
-		if (cmds[i].id == CMD_FACTORYGUARD) then
-			cmds[i].hidden = true
-		end
-	end
+function widget:Shutdown()
+	setCommandHidden(true)
 end
 
 function widget:CommandsChanged()
-    
-	local cmds = widgetHandler.commands
-	local n = #(widgetHandler.commands)
-	
-	for i=1,n do
-		if (cmds[i].id == CMD_FACTORYGUARD) then
-			cmds[i].hidden = false
-		end
-	end
+	setCommandHidden(false)
 end
-
-function widget:UnitCreated(unitID, unitDefID, teamID, builderID)
-	
-end
---------------------------------------------------------------------------------
 
 function widget:UnitFromFactory(unitID, unitDefID, unitTeam, factID, factDefID, userOrders)
   
@@ -168,8 +147,8 @@ function widget:UnitFromFactory(unitID, unitDefID, unitTeam, factID, factDefID, 
 	local ud = UnitDefs[unitDefID]
 	if ud and ud.isBuilder and ud.canAssist and ud.canGuard and (not ud.isFactory) then
 	-- pass through or guard?
-	local nbGuard = Spring.GetUnitRulesParam(factID,"nbGuard")
-		if nbGuard > 0 then
+		local nbGuard = Spring.GetUnitRulesParam(factID, "nbGuard")
+		if nbGuard and nbGuard > 0 then
 			GuardFactory(unitID, unitDefID, factID, factDefID)
 		end
 	end
