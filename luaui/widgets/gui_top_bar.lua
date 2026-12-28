@@ -592,7 +592,6 @@ function widget:FontsChanged()
 end
 
 function widget:Initialize()
-	WG.energyConversion = WG.energyConversion or {convertCapacities = VFS.Include("LuaRules/Configs/maker_defs.lua")}
 	Spring.SendCommands("resbar 0")
 	-- Resolve named textures before recording the display list fallback.
 	for _, file in ipairs({"metal", "energy", "pole", "comicon"}) do
