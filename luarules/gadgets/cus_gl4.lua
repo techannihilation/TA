@@ -1,7 +1,7 @@
 function gadget:GetInfo()
 	return {
 		name    = "CUS GL4",
-		desc    = "Custom unit shaders and Faction Construction FX",
+		desc    = "Custom unit shaders, Faction Construction FX and EnergyGlow",
 		version = "0.5",
 		author  = "ivand, Beherith",
 		date    = "20220310",
@@ -943,6 +943,8 @@ local function UpdateObject(objectID, drawFlag)
 	overrides[id] = drawFlag
 end
 
+local energyGlow = VFS.Include("LuaRules/Gadgets/Include/energy_glow.lua")
+
 -- Faction Construction FX runs entirely in unsynced CUS.
 -- Only visible nanoframes occupy slots. Keep selection (6), HSV (8..10)
 -- and cloak (12) intact. Slot 7 packs faction + half the actual build
@@ -950,25 +952,29 @@ end
 local constructionFX = VFS.Include("LuaRules/Gadgets/Include/construction_fx.lua")
 local construction, buildIDs, buildValues = {}, {}, {}
 local buildCounts = {}
-local buildModes = { arm = 1, core = 2, cor = 2, tll = 3, talon = 4, gok = 5, rumad = 6 }
+local buildModes = { arm = 1, cor = 2, tll = 3, tal = 4, gok = 5, rum = 6 }
 local buildDefs, buildUniform = {}, {0}
 local spGetUnitIsBeingBuilt = Spring.GetUnitIsBeingBuilt
 local setBuildUniform = gl.SetUnitBufferUniforms
+local buildMSAA = Spring.GetConfigInt("MSAALevel", 0) > 1
 
 local function StartConstruction(id, progress)
 	local defID = objectIDtoDefID[id]
 	local def = buildDefs[defID]
 	if not def then
 		local ud = UnitDefs[defID]
-		-- Some walls omit faction and a few older defs use e.g. "gok_".
-		local faction = (ud.customParams.faction or ud.name):lower():match("^%a+")
+		-- Some units inherit another faction's customParams. Prefer the
+		-- unit prefix, keeping metadata for legacy names such as aach.
+		local mode = buildModes[ud.name:sub(1, 3)]
+			or buildModes[(ud.customParams.faction or ""):sub(1, 3):lower()]
 		local dim = Spring.GetUnitDefDimensions(defID)
 		-- Static models sit on the foundation at local Y=0. Buried pieces
 		-- must not delay the first visible layer. Some naval structures
 		-- start above the origin. Keep the original bounds for mobile units.
 		local base = ud.isImmobile and math.max(0, dim.miny) or math.min(0, dim.miny)
 		def = {
-			mode = buildModes[faction] or 1,
+			mode = mode or 1,
+			shared = ud.name == "portal",
 			bounds = {base, math.max(1, dim.maxy - base),
 				math.max(1, dim.maxx, -dim.minx, dim.maxz, -dim.minz)},
 		}
@@ -978,14 +984,31 @@ local function StartConstruction(id, progress)
 	buildCounts[material] = (buildCounts[material] or 0) + 1
 	local slot = #buildIDs + 1
 	buildIDs[slot], construction[id] = id, slot
-	local value = def.mode + progress * 0.5
+	-- The portal is shared. Its owner can differ between instances of the same def.
+	local mode = def.mode
+	if def.shared then
+		local team = Spring.GetUnitTeam(id)
+		local startID = team and Spring.GetTeamRulesParam(team, "startUnit")
+		local commander = startID and UnitDefs[startID]
+		if commander then mode = buildModes[commander.name:sub(1, 3)] or mode end
+	end
+	local value = mode + progress * 0.5
 	buildValues[slot], buildUniform[1] = value, value
 	setBuildUniform(id, def.bounds, 13)
 	setBuildUniform(id, buildUniform, 7)
-	if def.mode == 4 or def.mode == 6 then constructionFX.Add(id) end
+	if mode == 4 or mode == 6 then constructionFX.Add(id) end
 end
 
-local function ClearConstruction(id)
+-- Only the opaque world pass can show a halo. Ignore shadow-only and
+-- reflection-only flags, even if the model remains in a CUS draw bin.
+local function RefreshGlow(id)
+	local emitters = energyGlow.defs[objectIDtoDefID[id]]
+	if emitters then
+		energyGlow.Refresh(id, emitters, not construction[id] and overriddenUnits[id] % 2 == 1)
+	end
+end
+
+local function ClearConstruction(id, finished)
 	local material = objectDefToUniformBin[objectIDtoDefID[id]]
 	buildCounts[material] = buildCounts[material] - 1
 	local slot, last = construction[id], #buildIDs
@@ -993,6 +1016,7 @@ local function ClearConstruction(id)
 	buildIDs[slot], buildValues[slot], construction[moved] = moved, buildValues[last], slot
 	buildIDs[last], buildValues[last], construction[id] = nil, nil, nil
 	constructionFX.Remove(id)
+	if finished then RefreshGlow(id) end
 	if Spring.ValidUnitID(id) then
 		buildUniform[1] = 0
 		setBuildUniform(id, buildUniform, 7)
@@ -1017,7 +1041,7 @@ local function UpdateConstruction(frame)
 				setBuildUniform(id, buildUniform, 7)
 			end
 		elseif building == false then
-			ClearConstruction(id)
+			ClearConstruction(id, true)
 		end
 	end
 end
@@ -1029,6 +1053,7 @@ local function RemoveObject(objectID)
 	for k = 1, #active do
 		RemoveObjectFromBin(objectID, objectDefID, active[k])
 	end
+	if energyGlow.defs[objectDefID] then energyGlow.Remove(objectID) end
 	if construction[objectID] then ClearConstruction(objectID) end
 	objectIDtoDefID[objectID] = nil
 	if objectID >= 0 then
@@ -1063,6 +1088,7 @@ local function ProcessUnits(units, drawFlags)
 						StartConstruction(unitID, progress)
 					end
 				end
+				RefreshGlow(unitID)
 			end
 		end
 	end
@@ -1093,6 +1119,7 @@ local function ExecuteDrawPass(drawPass)
 		instancing.Update(modelsVertexVBO, modelsIndexVBO, objectIDtoDefID, FlushBin, debugmode)
 	end
 	local batches, units, shaderswaps = 0, 0, 0
+	local buildClip = false
 	local bins = unitDrawBins[drawPass]
 	local clip = HasBit(drawPass, 4) or HasBit(drawPass, 8)
 	-- Many models have open surfaces (rotors, barrels, fins). Keep both sides.
@@ -1106,7 +1133,8 @@ local function ExecuteDrawPass(drawPass)
 					and Script.LuaUI.CUSLightsOnly() then
 				program = "lightsOnly"
 			end
-			if (buildCounts[shaderName] or 0) > 0 then program = program .. "_build" end
+			local building = (buildCounts[shaderName] or 0) > 0
+			if building then program = program .. "_build" end
 			local shader = shaders[drawPass][program]
 			local slots = shader.textureSlots
 			local active = false
@@ -1114,6 +1142,12 @@ local function ExecuteDrawPass(drawPass)
 				for _, batch in pairs(materials) do
 					if batch.numobjects > 0 then
 						if not active then
+							-- Only forward build shaders write the construction clip plane.
+							local clipFront = buildMSAA and drawPass == 1 and building
+							if clipFront ~= buildClip then
+								gl.ClipDistance(1, clipFront)
+								buildClip = clipFront
+							end
 							gl.UseShader(shader.shaderObj)
 							active = true
 							shaderswaps = shaderswaps + 1
@@ -1154,6 +1188,7 @@ local function ExecuteDrawPass(drawPass)
 			end
 		end
 	end
+	if buildClip then gl.ClipDistance(1, false) end
 	if shaderswaps > 0 then gl.UseShader(0) end
 	for slot in pairs(boundTextures) do
 		gl.Texture(slot, false)
@@ -1205,9 +1240,15 @@ local function initGL4()
 		shadowDefinitions = define, reflectionDefinitions = define,
 	})
 	-- Only the forward pass targets the multisampled screen.
-	if buildTemplate and Spring.GetConfigInt("MSAALevel", 0) > 1 then
+	if buildTemplate and buildMSAA then
 		local forward = buildTemplate.shaderDefinitions
-		forward[#forward + 1] = "#define CUS_BUILD_MSAA"
+		forward[#forward + 1] = [[
+			#define CUS_BUILD_MSAA
+			#ifdef GL_ARB_cull_distance
+				#extension GL_ARB_cull_distance : enable
+				#define CUS_BUILD_CULL
+			#endif
+		]]
 	end
 	for material in pairs(unitMaterials) do
 		if not compileMaterialShader(unitsNormalMapTemplate, material, "")
@@ -1233,6 +1274,7 @@ local function initGL4()
 	modelsIndexVBO:ModelsVBO()
 
 	Spring.Echo("[CUS GL4] Collecting units")
+	energyGlow.Initialize(QUATERNIONDEFS)
 	collectVisible = true
 	Spring.Echo("[CUS GL4] Ready")
 end
@@ -1266,6 +1308,7 @@ end
 
 function gadget:GameFrame(n)
 	if buildIDs[1] then UpdateConstruction(n) end
+	energyGlow.GameFrame()
 	if not itsXmas and SYNCED.itsXmas then
 		itsXmas = true
 		-- Rebuild seasonal materials without registering the chat actions twice.
@@ -1386,6 +1429,7 @@ function gadget:Shutdown()
 	if debugmode then tableEcho(unitDrawBins, 'unitDrawBins') end
 
 	for i = #buildIDs, 1, -1 do ClearConstruction(buildIDs[i]) end
+	energyGlow.Shutdown()
 	constructionFX.Shutdown()
 	-- All VAOs are discarded together. Skip per-object swaps and uploads.
 	for id in pairs(overriddenUnits) do Spring.SetUnitEngineDrawMask(id, 255) end
@@ -1424,7 +1468,7 @@ end
 function gadget:UnitFinished(unitID)
 	-- LuaRules receives enemy finishes too. Keep the instance in its batch.
 	if construction[unitID] then
-		ClearConstruction(unitID)
+		ClearConstruction(unitID, true)
 		return
 	end
 	UpdateUnit(unitID, Spring.GetUnitDrawFlag(unitID))
@@ -1457,7 +1501,20 @@ function gadget:FeatureDestroyed(featureID)
 	destroyedFeatureDrawFlags[numdestroyedFeatures] = 0
 end
 
+function gadget:UnitStunned(unitID)
+	RefreshGlow(unitID)
+end
+
+function gadget:ViewResize()
+	energyGlow.ViewResize()
+end
+
+function gadget:DrawScreenEffects()
+	energyGlow.DrawLights()
+end
+
 function gadget:DrawWorld()
+	energyGlow.Draw()
 	if buildIDs[1] then constructionFX.Draw() end
 end
 
