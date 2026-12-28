@@ -19,12 +19,12 @@ end
 local camSpeed   = 0.27
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
-local spGetCameraState   	= Spring.GetCameraState
 local spSetCameraState   	= Spring.SetCameraState
 --------------------------------------------------------------------------------
 --------------------------------------------------------------------------------
-function widget:Update(dt)
-  local cs = spGetCameraState()
-  spSetCameraState(cs, camSpeed)
+function widget:Update()
+  -- Recoil uses the current controller state for nil. Keep the same transition
+  -- without allocating and parsing a camera table on every rendered frame.
+  spSetCameraState(nil, camSpeed)
 end
 
