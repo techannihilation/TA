@@ -787,40 +787,38 @@ vec2 buildHex(vec2 p) {
 
 // Keep the signed distance to the build front until coverage is resolved.
 // A negative fourth component skips colouring on the finished surface.
-vec4 buildField(int mode) {
+vec4 buildField(int mode, vec3 localPos) {
 	float t = buildParams.y;
-	if (t <= 0.0) discard;
-	if (t >= 1.0) return vec4(1.0, 0.0, 0.0, -1.0);
 
 	float height = buildParams.z;
 	float radius = buildParams.w;
-	float y = buildPos.y / height;
+	float y = localPos.y / height;
 	if (mode > 6) {
 		// Subpixel details collapse into a simple faction-coloured band.
 		float d = t - y;
 		return vec4(d, 0.0, 0.0, d < 0.24 ? 0.0 : -1.0);
 	}
 
-	float d = t * height - buildPos.y;
+	float d = t * height - localPos.y;
 	if (mode == 3) { // TLL forge
 		d += t * 24.0;
 		if (d < 0.0 || d > 224.0) return vec4(d, 0.0, 0.0, -1.0);
-		float seed = buildNoise(floor(buildPos / vec3(7.0, 5.0, 7.0)));
-		float rise = buildNoise(floor(buildPos / vec3(16.0, 21.0, 16.0)));
+		float seed = buildNoise(floor(localPos / vec3(7.0, 5.0, 7.0)));
+		float rise = buildNoise(floor(localPos / vec3(16.0, 21.0, 16.0)));
 		d -= 8.0 * seed + 16.0 * rise;
 		return vec4(d, seed, rise, 0.0);
 	}
 	if (mode == 4) { // TALON nano
 		d += t * 14.0;
 		if (d < 0.0 || d > 126.0) return vec4(d, 0.0, 0.0, -1.0);
-		float seed = buildNoise(floor(buildPos * 0.4));
+		float seed = buildNoise(floor(localPos * 0.4));
 		d -= 14.0 * seed;
 		return vec4(d, seed, 0.0, 0.0);
 	}
 
 	vec3 n = abs(worldNormal);
-	vec2 side = vec2(n.x > n.z ? buildPos.z : buildPos.x, buildPos.y);
-	vec2 face = n.y > max(n.x, n.z) ? buildPos.xz : side;
+	vec2 side = vec2(n.x > n.z ? localPos.z : localPos.x, localPos.y);
+	vec2 face = n.y > max(n.x, n.z) ? localPos.xz : side;
 	if (mode == 1) { // ARM blueprint
 		// Evaluate derivatives before neighbouring pixels cross the build plane.
 		vec2 uv = face / BUILD_GRID_SIZE;
@@ -832,7 +830,7 @@ vec4 buildField(int mode) {
 		d = t * 12.9 - row;
 		if (d < 0.0 || d > 5.7) return vec4(d, 0.0, 0.0, -1.0);
 		vec2 uv = vec2(side.x / radius * 4.4 + 0.5 * mod(row, 2.0), y * 11.0);
-		float order = buildNoise(vec3(floor(uv), sign(buildPos.x + buildPos.z)));
+		float order = buildNoise(vec3(floor(uv), sign(localPos.x + localPos.z)));
 		d -= order * 1.8;
 		return vec4(d, fract(uv), order);
 	}
@@ -858,19 +856,57 @@ vec4 buildField(int mode) {
 }
 
 vec4 buildSurface(int mode) {
-	vec4 surface = buildField(mode);
-	float d = surface.x;
+	float t = buildParams.y;
+	if (t <= 0.0) discard;
+	if (t >= 1.0) return vec4(1.0, 0.0, 0.0, -1.0);
+	vec4 surface = buildField(mode, buildPos);
 #ifdef CUS_BUILD_MSAA
-	// A discard alone would drop every MSAA sample in the pixel. Estimate
-	// coverage across the cut once, without re-running lighting per sample.
-	float span = fwidth(d);
-	// A jump in tile order is not an edge if both tiles are still hidden.
-	bool edge = mode == 1 || mode > 6 || fwidth(step(0.0, d)) > 0.0;
-	if (gl_NumSamples > 1 && surface.w >= 0.0 && edge && abs(d) < span * 0.5) {
-		int covered = int((0.5 + d / span) * float(gl_NumSamples) + 0.5);
-		if (covered == 0) discard;
-		gl_SampleMask[0] = int(0xffffffffu >> uint(gl_NumSamples - covered));
-		surface.x = max(0.0, d);
+	// A clipped triangle may cover samples even when its centre is hidden.
+	if (mode == 1) {
+		surface.x = max(0.0, surface.x);
+		return surface;
+	}
+	// Distant models have a planar front. Test only its one-pixel edge.
+	if (mode > 6) {
+		float d = surface.x;
+		if (gl_NumSamples > 1 && abs(d) <= 0.5 * fwidth(d)) {
+			float cut = t * buildParams.z;
+			int mask = 0;
+			for (int i = 0; i < gl_NumSamples; ++i) {
+				if (interpolateAtSample(buildPos, i).y <= cut) mask |= 1 << i;
+			}
+			if (mask == 0) discard;
+			gl_SampleMask[0] = mask;
+			surface.x = max(0.0, d);
+		}
+		if (surface.x < 0.0) discard;
+		return surface;
+	}
+
+	// Only the irregular band can mix hidden and visible samples.
+	// Below it even the latest tile is complete. Include half a pixel
+	// so sloped faces and cell boundaries cannot lose a covered sample.
+	float h = buildParams.z;
+	float low;
+	if (mode == 2) low = (floor(t * 12.9 - 1.8) + 1.0) * (h / 11.0);
+	else if (mode == 3) low = t * (h + 24.0) - 24.0;
+	else if (mode == 4) low = t * (h + 14.0) - 14.0;
+	else if (mode == 5) low = t * (h + 19.0) - 19.0;
+	else low = (t * 1.22 - 0.218) * h;
+	float upper = buildPos.y + 0.5 * fwidth(buildPos.y);
+	if (gl_NumSamples > 1 && upper >= low) {
+		// Evaluate just coverage at real sample positions. Material and
+		// lighting still run once, including on partially covered pixels.
+		int mask = 0;
+		for (int i = 0; i < gl_NumSamples; ++i) {
+			vec4 part = buildField(mode, interpolateAtSample(buildPos, i));
+			if (part.x >= 0.0) {
+				mask |= 1 << i;
+				if (surface.x < 0.0) surface = part;
+			}
+		}
+		if (mask == 0) discard;
+		gl_SampleMask[0] = mask;
 	}
 #endif
 	if (surface.x < 0.0) discard;

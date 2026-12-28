@@ -956,6 +956,7 @@ local buildModes = { arm = 1, core = 2, cor = 2, tll = 3, talon = 4, gok = 5, ru
 local buildDefs, buildUniform = {}, {0}
 local spGetUnitIsBeingBuilt = Spring.GetUnitIsBeingBuilt
 local setBuildUniform = gl.SetUnitBufferUniforms
+local buildMSAA = Spring.GetConfigInt("MSAALevel", 0) > 1
 
 local function StartConstruction(id, progress)
 	local defID = objectIDtoDefID[id]
@@ -1107,6 +1108,7 @@ local function ExecuteDrawPass(drawPass)
 		instancing.Update(modelsVertexVBO, modelsIndexVBO, objectIDtoDefID, FlushBin, debugmode)
 	end
 	local batches, units, shaderswaps = 0, 0, 0
+	local buildClip = false
 	local bins = unitDrawBins[drawPass]
 	local clip = HasBit(drawPass, 4) or HasBit(drawPass, 8)
 	-- Many models have open surfaces (rotors, barrels, fins). Keep both sides.
@@ -1120,7 +1122,8 @@ local function ExecuteDrawPass(drawPass)
 					and Script.LuaUI.CUSLightsOnly() then
 				program = "lightsOnly"
 			end
-			if (buildCounts[shaderName] or 0) > 0 then program = program .. "_build" end
+			local building = (buildCounts[shaderName] or 0) > 0
+			if building then program = program .. "_build" end
 			local shader = shaders[drawPass][program]
 			local slots = shader.textureSlots
 			local active = false
@@ -1128,6 +1131,12 @@ local function ExecuteDrawPass(drawPass)
 				for _, batch in pairs(materials) do
 					if batch.numobjects > 0 then
 						if not active then
+							-- Only forward build shaders write the construction clip plane.
+							local clipFront = buildMSAA and drawPass == 1 and building
+							if clipFront ~= buildClip then
+								gl.ClipDistance(1, clipFront)
+								buildClip = clipFront
+							end
 							gl.UseShader(shader.shaderObj)
 							active = true
 							shaderswaps = shaderswaps + 1
@@ -1168,6 +1177,7 @@ local function ExecuteDrawPass(drawPass)
 			end
 		end
 	end
+	if buildClip then gl.ClipDistance(1, false) end
 	if shaderswaps > 0 then gl.UseShader(0) end
 	for slot in pairs(boundTextures) do
 		gl.Texture(slot, false)
@@ -1219,9 +1229,15 @@ local function initGL4()
 		shadowDefinitions = define, reflectionDefinitions = define,
 	})
 	-- Only the forward pass targets the multisampled screen.
-	if buildTemplate and Spring.GetConfigInt("MSAALevel", 0) > 1 then
+	if buildTemplate and buildMSAA then
 		local forward = buildTemplate.shaderDefinitions
-		forward[#forward + 1] = "#define CUS_BUILD_MSAA"
+		forward[#forward + 1] = [[
+			#define CUS_BUILD_MSAA
+			#ifdef GL_ARB_cull_distance
+				#extension GL_ARB_cull_distance : enable
+				#define CUS_BUILD_CULL
+			#endif
+		]]
 	end
 	for material in pairs(unitMaterials) do
 		if not compileMaterialShader(unitsNormalMapTemplate, material, "")

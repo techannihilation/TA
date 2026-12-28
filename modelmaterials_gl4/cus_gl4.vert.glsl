@@ -435,6 +435,13 @@ void main(void)
 	Transform modelToWorldTX = GetModelWorldTransform(instData.x);
 	vec4 worldPos = ApplyTransform(modelToWorldTX, modelPos);
 	#ifdef CUS_CONSTRUCTION
+		#ifdef CUS_BUILD_MSAA
+			// A batch can include completed models.
+			gl_ClipDistance[1] = 1.0;
+			#ifdef CUS_BUILD_CULL
+				gl_CullDistance[0] = 1.0;
+			#endif
+		#endif
 		buildParams = vec4(0.0);
 		if (build > 0.5) {
 			vec3 bounds = UNITUNIFORMS.userDefined[3].yzw;
@@ -445,6 +452,26 @@ void main(void)
 			float extent = max(bounds.y, 2.0 * bounds.z);
 			bool small = extent * viewGeometry.y * abs(cameraProj[1][1]) < 80.0 * depth;
 			buildParams = vec4(floor(build) + (small ? 6.0 : 0.0), fract(build) * 2.0, bounds.yz);
+			#ifdef CUS_BUILD_MSAA
+				// Clipping thousands of subpixel triangles is expensive. Distant
+				// models resolve their simple plane in the fragment shader.
+				float t = buildParams.y;
+				#ifdef CUS_BUILD_CULL
+					// Reject fully hidden triangles without splitting crossing ones.
+					if (small && t < 1.0) gl_CullDistance[0] = t * bounds.y - buildPos.y;
+				#endif
+				if (!small) {
+					// Exact for ARM. Keep the highest possible tile of the other fronts.
+					float top = t * bounds.y;
+					int mode = int(buildParams.x);
+					if (mode == 2) top = (floor(t * 12.9) + 1.0) * (bounds.y / 11.0);
+					if (mode == 3) top += t * 24.0;
+					if (mode == 4) top += t * 14.0;
+					if (mode == 5) top += t * 19.0;
+					if (mode == 6) top = t * 1.22 * bounds.y;
+					gl_ClipDistance[1] = t <= 0.0 ? -1.0 : (t >= 1.0 ? 1.0 : top - buildPos.y);
+				}
+			#endif
 		}
 	#endif
 	worldNormal = RotateByQuaternion(modelToWorldTX.quat, modelVertexNormal);
