@@ -474,6 +474,7 @@ void main(void)
 			#endif
 		}
 	#endif
+	worldVertexPos = worldPos;
 	worldNormal = RotateByQuaternion(modelToWorldTX.quat, modelVertexNormal);
 	#ifdef CUS_CONSTANT_NORMAL
 		lightingNormal = RotateByQuaternion(modelToWorldTX.quat, modelSpaceTangent);
@@ -558,7 +559,6 @@ void main(void)
 		}
 		#endif
 
-		worldVertexPos = worldPos;
 		// Pass the 11-bit palette index directly. Bits 11 and 12 carry the
 		// local selection and hover flags, respectively.
 		paletteAndSelection = instData.z & 0x07FFu;

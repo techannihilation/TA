@@ -952,7 +952,7 @@ local energyGlow = VFS.Include("LuaRules/Gadgets/Include/energy_glow.lua")
 local constructionFX = VFS.Include("LuaRules/Gadgets/Include/construction_fx.lua")
 local construction, buildIDs, buildValues = {}, {}, {}
 local buildCounts = {}
-local buildModes = { arm = 1, core = 2, cor = 2, tll = 3, talon = 4, gok = 5, rumad = 6 }
+local buildModes = { arm = 1, cor = 2, tll = 3, tal = 4, gok = 5, rum = 6 }
 local buildDefs, buildUniform = {}, {0}
 local spGetUnitIsBeingBuilt = Spring.GetUnitIsBeingBuilt
 local setBuildUniform = gl.SetUnitBufferUniforms
@@ -963,15 +963,18 @@ local function StartConstruction(id, progress)
 	local def = buildDefs[defID]
 	if not def then
 		local ud = UnitDefs[defID]
-		-- Some walls omit faction and a few older defs use e.g. "gok_".
-		local faction = (ud.customParams.faction or ud.name):lower():match("^%a+")
+		-- Some units inherit another faction's customParams. Prefer the
+		-- unit prefix, keeping metadata for legacy names such as aach.
+		local mode = buildModes[ud.name:sub(1, 3)]
+			or buildModes[(ud.customParams.faction or ""):sub(1, 3):lower()]
 		local dim = Spring.GetUnitDefDimensions(defID)
 		-- Static models sit on the foundation at local Y=0. Buried pieces
 		-- must not delay the first visible layer. Some naval structures
 		-- start above the origin. Keep the original bounds for mobile units.
 		local base = ud.isImmobile and math.max(0, dim.miny) or math.min(0, dim.miny)
 		def = {
-			mode = buildModes[faction] or 1,
+			mode = mode or 1,
+			shared = ud.name == "portal",
 			bounds = {base, math.max(1, dim.maxy - base),
 				math.max(1, dim.maxx, -dim.minx, dim.maxz, -dim.minz)},
 		}
@@ -981,11 +984,19 @@ local function StartConstruction(id, progress)
 	buildCounts[material] = (buildCounts[material] or 0) + 1
 	local slot = #buildIDs + 1
 	buildIDs[slot], construction[id] = id, slot
-	local value = def.mode + progress * 0.5
+	-- The portal is shared. Its owner can differ between instances of the same def.
+	local mode = def.mode
+	if def.shared then
+		local team = Spring.GetUnitTeam(id)
+		local startID = team and Spring.GetTeamRulesParam(team, "startUnit")
+		local commander = startID and UnitDefs[startID]
+		if commander then mode = buildModes[commander.name:sub(1, 3)] or mode end
+	end
+	local value = mode + progress * 0.5
 	buildValues[slot], buildUniform[1] = value, value
 	setBuildUniform(id, def.bounds, 13)
 	setBuildUniform(id, buildUniform, 7)
-	if def.mode == 4 or def.mode == 6 then constructionFX.Add(id) end
+	if mode == 4 or mode == 6 then constructionFX.Add(id) end
 end
 
 -- Only the opaque world pass can show a halo. Ignore shadow-only and
