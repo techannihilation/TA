@@ -407,7 +407,6 @@ for i=1,#teamList do
   teamTechLevel[teamID] = 0
 end
 
-CMD_PASSIVE = 34571
 CMD_NANOBOOST = 33456
 
 local morphCmdDesc = {
