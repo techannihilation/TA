@@ -1141,12 +1141,77 @@ end
 local lightShaders = { unit = "lightsOnly", unit_build = "lightsOnly_build" }
 local boundTextures = {}
 
+-- Build a read-only normal lookup once, after Recoil uploads the model VAO.
+-- Vertex indices are global, including baseVertex for compact instance meshes.
+local normalBuffer
+local function generateNormals(vertices, indices)
+	local count = vertices:GetBufferSize()
+	local indexCount = indices:GetBufferSize()
+	assert(count > 0 and indexCount > 0, "Empty model buffers")
+	local pass = gl.CreateShader({
+		vertex = [=[
+			#version 430 core
+			layout(location = 0) in vec3 position;
+			layout(location = 1) in vec3 normal;
+			flat out int missingIndex;
+			void main() {
+				missingIndex = dot(normal, normal) < 1e-8 ? gl_VertexID : -1;
+				gl_Position = vec4(position, 1.0);
+			}
+		]=],
+		geometry = [=[
+			#version 430 core
+			layout(triangles) in;
+			layout(points, max_vertices = 1) out;
+			flat in int missingIndex[];
+			layout(std430, binding = 6) buffer Normals { uint packedN[]; };
+			void main() {
+				if (max(missingIndex[0], max(missingIndex[1], missingIndex[2])) < 0) return;
+				vec3 a = gl_in[0].gl_Position.xyz;
+				vec3 n = cross(gl_in[1].gl_Position.xyz - a, gl_in[2].gl_Position.xyz - a);
+				float area2 = dot(n, n);
+				if (area2 < 1e-20) return;
+
+				// Rank by area exponent. Atomic max breaks ties deterministically
+				// and ignores duplicate triangles from the shatter index ranges.
+				uint rank = floatBitsToUint(area2) >> 23;
+				uint value = packSnorm4x8(vec4(n * inversesqrt(area2), 0.0)) | (rank << 24);
+				for (int i = 0; i < 3; ++i) {
+					int id = missingIndex[i];
+					if (id >= 0 && id < packedN.length()) atomicMax(packedN[id], value);
+				}
+			}
+		]=],
+	})
+	assert(pass, gl.GetShaderLog())
+	local vao = gl.GetVAO()
+	vao:AttachVertexBuffer(vertices)
+	vao:AttachIndexBuffer(indices)
+	-- Each uvec4 holds four packed normals, one uint per model vertex.
+	local buffer = gl.GetVBO(GL.SHADER_STORAGE_BUFFER, false)
+	buffer:Define(math.ceil(count / 4), {{id = 0, type = GL.UNSIGNED_INT_VEC4, size = 1}})
+	buffer:Clear()
+	buffer:BindBufferRange(6)
+	gl.UseShader(pass)
+	vao:DrawElements(GL.TRIANGLES, indexCount)
+	gl.UseShader(0)
+	gl.MemoryBarrier(GL.SHADER_STORAGE_BARRIER_BIT)
+	buffer:UnbindBufferRange(6)
+	gl.DeleteShader(pass)
+	vao:Delete()
+	Spring.Echo("[CUS GL4] Normal buffer ready", count, "vertices", select(3, buffer:GetBufferSize()), "bytes")
+	return buffer
+end
+
 local function ExecuteDrawPass(drawPass)
 	if drawPass == 1 and instancing.pending then
 		instancing.Update(modelsVertexVBO, modelsIndexVBO, objectIDtoDefID, FlushBin, debugmode)
 	end
 	local batches, units, shaderswaps = 0, 0, 0
 	local buildClip = false
+	-- Mesh capture also uses binding 6, so bind only after instancing.Update.
+	if not normalBuffer then normalBuffer = generateNormals(modelsVertexVBO, modelsIndexVBO) end
+	normalBuffer:BindBufferRange(6)
 	local bins = unitDrawBins[drawPass]
 	local clip = HasBit(drawPass, 4) or HasBit(drawPass, 8)
 	-- Many models have open surfaces (rotors, barrels, fins). Keep both sides.
@@ -1221,6 +1286,7 @@ local function ExecuteDrawPass(drawPass)
 		boundTextures[slot] = nil
 	end
 	if clip then gl.ClipDistance(2, false) end
+	normalBuffer:UnbindBufferRange(6)
 	return batches, units, shaderswaps
 end
 
@@ -1455,6 +1521,7 @@ function gadget:Shutdown()
 	if debugmode then tableEcho(unitDrawBins, 'unitDrawBins') end
 
 	for i = #buildIDs, 1, -1 do ClearConstruction(buildIDs[i]) end
+	if normalBuffer then normalBuffer:Delete() normalBuffer = nil end
 	energyGlow.Shutdown()
 	constructionFX.Shutdown()
 	-- All VAOs are discarded together. Skip per-object swaps and uploads.

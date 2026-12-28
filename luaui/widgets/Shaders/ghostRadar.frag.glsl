@@ -12,12 +12,21 @@ in float fog;
 out vec4 color;
 
 void main() {
+	// cameraDir is the camera-relative world position. Take derivatives
+	// before alpha rejection so cutout edges also get a valid face normal.
+	vec3 dx = dFdx(cameraDir);
+	vec3 dy = dFdy(cameraDir);
 	vec4 material = texture(materialTex, texCoord);
 	float alpha = drawParams.x * material.a;
 	if (alpha <= 0.1) discard;
 
 	vec4 diffuse = texture(diffuseTex, texCoord);
-	vec3 normal = normalize(worldNormal);
+	vec3 normal = worldNormal;
+	if (dot(normal, normal) < 1e-8) {
+		normal = cross(dx, dy);
+		if (dot(normal, normal) < 1e-20) normal = vec3(0.0, 1.0, 0.0);
+	}
+	normal = normalize(normal);
 	float incidence = max(dot(normal, sunDir.xyz), 0.001);
 	float sunlight = 1.0;
 	if (drawParams.y > 0.0) {

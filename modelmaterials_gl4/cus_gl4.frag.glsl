@@ -860,11 +860,7 @@ vec4 buildSurface(int mode, out vec3 buildNormal) {
 	float t = buildParams.y;
 	if (t <= 0.0) discard;
 	if (t >= 1.0) return vec4(1.0, 0.0, 0.0, -1.0);
-	// Some S3O meshes have zero vertex normals. Recover the face direction
-	// before discarding fragments, once for both projection and rim lighting.
 	if (mode <= 6 && mode != 3 && mode != 4) {
-		vec3 face = cross(dFdx(worldVertexPos.xyz), dFdy(worldVertexPos.xyz));
-		if (dot(buildNormal, buildNormal) < 1e-8) buildNormal = face;
 		buildNormal *= inversesqrt(max(dot(buildNormal, buildNormal), 1e-20));
 	}
 	vec4 surface = buildField(mode, buildPos, buildNormal);
@@ -1137,6 +1133,9 @@ void main(void){
 		vec3 V = normalize(cameraViewInv[3].xyz - worldVertexPos.xyz);
 		float selectionHeight = worldVertexPos.y;
 	#endif
+
+	// Match the camera-facing orientation of the old screen-space normal.
+	if ((paletteAndSelection & 0x2000u) != 0u && dot(N, V) < 0.0) N = -N;
 
 	// H - worldHalfVec
 	vec3 H = normalize(L + V); //half vector
