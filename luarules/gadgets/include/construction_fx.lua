@@ -53,7 +53,7 @@ local function initialize()
 			};
 			layout(std140, binding=1) readonly buffer Models { Model models[]; };
 			out vec3 build;
-			out float pixels;
+			out float particleScale;
 			uniform vec2 halfView;
 			void main() {
 				uint id = instData.y;
@@ -63,8 +63,10 @@ local function initialize()
 				build = vec3(models[id].userDefined[1].w, dims.yz);
 				gl_Position = vec4(pos, 1.0); // world space until particle expansion
 				vec4 center = gl_ModelViewProjectionMatrix * vec4(pos + vec3(0, dims.y*0.5, 0), 1);
-				pixels = 2.0 * dims.z * halfView.y * gl_ProjectionMatrix[1][1] / max(0.01, center.w);
-				if (center.w <= 0.0 || (models[id].flags.x & 1u) == 0u) pixels = 0.0;
+				// Keep the full particle count. Scale their widths with the projected model.
+				float diameter = 2.0 * dims.z * halfView.y * abs(gl_ProjectionMatrix[1][1]);
+				particleScale = (center.w > 0.0 && (models[id].flags.x & 1u) != 0u)
+					? min(1.0, diameter / (360.0 * center.w)) : 0.0;
 			}
 		]],
 		geometry = VFS.LoadFile("modelmaterials_gl4/construction_fx.geom.glsl"),

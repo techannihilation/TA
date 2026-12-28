@@ -4,7 +4,7 @@ layout(points, invocations=13) in;
 layout(triangle_strip, max_vertices=80) out;
 out gl_PerVertex { vec4 gl_Position; };
 in vec3 build[];
-in float pixels[];
+in float particleScale[];
 out vec3 uv;
 flat out vec4 light;
 uniform vec2 halfView;
@@ -27,7 +27,7 @@ void spark(vec3 origin, float t, float height, float radius, float i, float fade
 	float y = t * (height + 14.0) - 9.0 * seed + f * (22.0 + 39.0 * random01(k + 48.0)) * scale;
 	vec4 p = gl_ModelViewProjectionMatrix * vec4(origin + vec3(at.x, y, at.y), 1.0);
 	float power = fade * (1.0 - smoothstep(0.48, 1.0, f)) * smoothstep(0.0, 0.17, f);
-	float size = (2.6 + 3.9 * fract(seed * 356.0)) * p.w;
+	float size = (2.6 + 3.9 * fract(seed * 356.0)) * p.w * particleScale[0];
 	for (int c = 0; c < 4; ++c) {
 		uv = vec3((c&1)*2-1, (c>>1)*2-1, -1.0);
 		light = vec4(seed, 0.0, 0.0, power);
@@ -37,7 +37,8 @@ void spark(vec3 origin, float t, float height, float radius, float i, float fade
 	EndPrimitive();
 }
 
-void line(vec4 a, vec4 b, float width, vec4 color) {
+void line(vec4 a, vec4 b, float baseWidth, vec4 color) {
+	float width = baseWidth * particleScale[0];
 	vec2 delta = halfView * (b.xy / b.w - a.xy / a.w);
 	float len = length(delta);
 	vec2 tangent = len < 0.01 ? vec2(1,0) : delta / len;
@@ -76,19 +77,16 @@ void crystal(vec3 origin, float t, float height, float radius, float i, float fa
 }
 
 void main() {
-	if (pixels[0] <= 40.0) return;
+	if (particleScale[0] <= 0.0) return;
 	float mode = floor(build[0].x);
 	float t = fract(build[0].x) * 2.0;
 	if (t <= 0.0 || t >= 1.0 || (mode != 4.0 && mode != 6.0)) return;
-	float fade = smoothstep(40.0, 80.0, pixels[0]);
-	float lod = min(pixels[0] / 360.0, 1.0);
 	bool nano = mode == 4.0;
-	float count = (nano ? 260.0 : 49.0) * lod * lod;
-	fade *= nano ? smoothstep(0.0, 0.042, t) * (1.0 - smoothstep(0.94, 1.0, t))
+	int count = nano ? 260 : 49;
+	float fade = nano ? smoothstep(0.0, 0.042, t) * (1.0 - smoothstep(0.94, 1.0, t))
 	             : smoothstep(0.0, 0.068, t) * (1.0 - smoothstep(0.84, 0.99, t));
-	for (float i = float(gl_InvocationID); i < count; i += 13.0) {
-		float power = fade * min(1.0, count - i);
-		if (nano) spark(gl_in[0].gl_Position.xyz, t, build[0].y, build[0].z, i, power);
-		else crystal(gl_in[0].gl_Position.xyz, t, build[0].y, build[0].z, i, power);
+	for (int i = gl_InvocationID; i < count; i += 13) {
+		if (nano) spark(gl_in[0].gl_Position.xyz, t, build[0].y, build[0].z, float(i), fade);
+		else crystal(gl_in[0].gl_Position.xyz, t, build[0].y, build[0].z, float(i), fade);
 	}
 }

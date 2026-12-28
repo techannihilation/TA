@@ -1334,13 +1334,7 @@ local function initGL4()
 	-- Only the forward pass targets the multisampled screen.
 	if buildTemplate and buildMSAA then
 		local forward = buildTemplate.shaderDefinitions
-		forward[#forward + 1] = [[
-			#define CUS_BUILD_MSAA
-			#ifdef GL_ARB_cull_distance
-				#extension GL_ARB_cull_distance : enable
-				#define CUS_BUILD_CULL
-			#endif
-		]]
+		forward[#forward + 1] = "#define CUS_BUILD_MSAA"
 	end
 	for material in pairs(unitMaterials) do
 		if not compileMaterialShader(unitsNormalMapTemplate, material, "")

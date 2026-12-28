@@ -793,12 +793,6 @@ vec4 buildField(int mode, vec3 localPos, vec3 buildNormal) {
 	float height = buildParams.z;
 	float radius = buildParams.w;
 	float y = localPos.y / height;
-	if (mode > 6) {
-		// Subpixel details collapse into a simple faction-coloured band.
-		float d = t - y;
-		return vec4(d, 0.0, 0.0, d < 0.24 ? 0.0 : -1.0);
-	}
-
 	float d = t * height - localPos.y;
 	if (mode == 3) { // TLL forge
 		d += t * 24.0;
@@ -860,13 +854,13 @@ vec4 buildSurface(int mode, out vec3 buildNormal) {
 	float t = buildParams.y;
 	if (t <= 0.0) discard;
 	if (t >= 1.0) return vec4(1.0, 0.0, 0.0, -1.0);
-	if (mode <= 6 && mode != 3 && mode != 4) {
+	if (mode != 3 && mode != 4) {
 		buildNormal *= inversesqrt(max(dot(buildNormal, buildNormal), 1e-20));
 	}
 	vec4 surface = buildField(mode, buildPos, buildNormal);
 #ifdef CUS_BUILD_MSAA
-	// The rasterizer clips the flat ARM front. Irregular fronts and distant
-	// models use the interpolated position of this sample for the cut below.
+	// The rasterizer clips the flat ARM front. Irregular fronts
+	// use the interpolated position of this sample for the cut below.
 	if (mode == 1) {
 		surface.x = max(0.0, surface.x);
 		return surface;
@@ -878,18 +872,12 @@ vec4 buildSurface(int mode, out vec3 buildNormal) {
 
 #if RENDERING_MODE != 2 && !defined(CUS_LIGHTS_ONLY)
 vec3 buildColor(int mode, vec4 surface, vec3 base, vec3 V, vec3 buildNormal) {
-	const vec3 distantTint[6] = vec3[6](
-		vec3(0.10, 0.59, 1.0), vec3(1.0, 0.19, 0.028), vec3(1.0, 0.42, 0.04),
-		vec3(0.15, 0.96, 0.20), vec3(0.60, 0.32, 1.0), vec3(0.98, 0.285, 0.025)
-	);
 	float d = surface.x;
 	vec2 uv = surface.yz;
 	float seed = surface.w;
 	float t = buildParams.y;
 	vec3 color;
-	if (mode > 6) {
-		color = mix(base, distantTint[mode - 7], 1.0 - smoothstep(0.0, 0.24, d));
-	} else if (mode == 3) {
+	if (mode == 3) {
 		float heat = exp2(-d * 0.060);
 		color = mix(base, vec3(0.21, 0.034, 0.004), min(1.0, heat * 1.8));
 		color += vec3(1.0, 0.26, 0.012) * heat * (1.0 + uv.x * 0.65);
