@@ -113,32 +113,32 @@ uniform vec4 clipPlane0 = vec4(0.0, 0.0, 0.0, 1.0); //water clip plane
 out Data {
 	// this amount of varyings is already more than we can handle safely
 	//vec4 modelVertexPos;
-	vec3 pieceVertexPosOrig;
-	vec4 worldVertexPos; //.w contains cloakTime
+	CUS_SAMPLE vec3 pieceVertexPosOrig;
+	CUS_SAMPLE vec4 worldVertexPos; //.w contains cloakTime
 	// TBN matrix components
-	vec3 worldNormal;
+	CUS_SAMPLE vec3 worldNormal;
 	#ifdef CUS_CONSTANT_NORMAL
-		vec3 lightingNormal;
+		CUS_SAMPLE vec3 lightingNormal;
 	#else
-		vec3 worldTangent;
-		vec3 worldBitangent;
+		CUS_SAMPLE vec3 worldTangent;
+		CUS_SAMPLE vec3 worldBitangent;
 	#endif
 
-	vec2 uvCoords;
+	CUS_SAMPLE vec2 uvCoords;
 	flat uint paletteAndSelection;
 	#ifdef CUS_CONSTRUCTION
-		vec3 buildPos;
+		CUS_SAMPLE vec3 buildPos;
 		flat vec4 buildParams;
 	#endif
-	float selectionFacing;
+	CUS_SAMPLE float selectionFacing;
 
 	// shadowPosition
-	vec4 shadowVertexPos;
+	CUS_SAMPLE vec4 shadowVertexPos;
 
 	//vec3 debugvarying; // for passing through debug garbage
 	// auxilary varyings
-	float aoTerm;
-	float fogFactor;
+	CUS_SAMPLE float aoTerm;
+	CUS_SAMPLE float fogFactor;
 	flat float selfIllumMod;
 	flat float healthFraction;
 	flat int unitID;
@@ -436,7 +436,6 @@ void main(void)
 	vec4 worldPos = ApplyTransform(modelToWorldTX, modelPos);
 	#ifdef CUS_CONSTRUCTION
 		#ifdef CUS_BUILD_MSAA
-			// A batch can include completed models.
 			gl_ClipDistance[1] = 1.0;
 			#ifdef CUS_BUILD_CULL
 				gl_CullDistance[0] = 1.0;
@@ -611,6 +610,12 @@ void main(void)
 		}
 		else{
 			gl_Position = cameraViewProj * worldPos;
+			#if defined(CUS_CONSTRUCTION) && RENDERING_MODE == 0
+				// Keep construction just ahead of Recoil's coplanar queue ghost.
+				// The clip-space bias fades with distance down to a few depth steps.
+				if (drawPass == 1 && build > 0.5)
+					gl_Position.z -= 0.0015 + 2.4e-7 * gl_Position.w;
+			#endif
 			//gl_ClipDistance[0] = dot(worldPos, vec4(0.0, -1.0, 0.0, -1.0));
 		}
 		%%VERTEX_POST_TRANSFORM%%

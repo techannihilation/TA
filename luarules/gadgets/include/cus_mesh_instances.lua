@@ -181,38 +181,40 @@ local function promote(job, vertices, definitions, flush, debugmode)
 	end
 end
 
-function meshes.Add(materials, key, defID)
+-- Construction and finished instances of the same model use separate
+-- draws. Negative group IDs count nanoframes, but capture uses the real ID.
+function meshes.Add(materials, key, groupID)
 	if shader == false then return end
-	local n = (counts[defID] or 0) + 1
-	counts[defID] = n
-	if n == minimumInstances and not (current and current.defID == defID) then
-		queued[defID] = {materials = materials, key = key, defID = defID}
+	local n = (counts[groupID] or 0) + 1
+	counts[groupID] = n
+	if n == minimumInstances and not (current and current.groupID == groupID) then
+		queued[groupID] = {materials = materials, key = key, groupID = groupID, defID = math.abs(groupID)}
 		meshes.pending = true
 	end
 end
 
-function meshes.Remove(defID)
-	counts[defID] = (counts[defID] or 1) - 1
+function meshes.Remove(groupID)
+	counts[groupID] = (counts[groupID] or 1) - 1
 end
 
 local function update(vertices, indices, definitions, flush, debugmode)
 	if current then
 		current.delay = current.delay - 1
 		if current.delay > 0 then return end
-		if counts[current.defID] >= minimumInstances then
+		if counts[current.groupID] >= minimumInstances then
 			promote(current, vertices, definitions, flush, debugmode)
 		end
 		current = nil
 	end
-	local defID, job = next(queued)
-	if not defID then
+	local groupID, job = next(queued)
+	if not groupID then
 		meshes.pending = false
 		return
 	end
-	queued[defID] = nil
-	if counts[defID] < minimumInstances then return end
+	queued[groupID] = nil
+	if counts[groupID] < minimumInstances then return end
 	if not shader then initialize(vertices, indices) end
-	capture(defID)
+	capture(job.defID)
 	current = job
 	current.delay = 3
 end

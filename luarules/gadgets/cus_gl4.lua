@@ -323,12 +323,17 @@ end
 
 local featuresDefsWithAlpha = {}
 
-local function GetShaderName(drawPass, objectDefID)
+-- Sample shading applies to a whole draw. Keep nanoframes separate even
+-- when they share the very same mesh and textures with finished units.
+local buildShaders = { unit = "unit_build", unit_detail = "unit_detail_build", unit_health = "unit_health_build" }
+
+local function GetShaderName(objectDefID, building)
 	if objectDefID == nil then
 		return false
 	end
 	if objectDefID >= 0 then
-		return objectDefToUniformBin[objectDefID]
+		local material = objectDefToUniformBin[objectDefID]
+		return building and buildShaders[material] or material
 	else
 		if featuresDefsWithAlpha[objectDefID] then
 			return 'tree'
@@ -487,7 +492,16 @@ local function CompileLuaShader(shader, definitions, plugIns, addName, material)
 	end
 
 	-- First the default default defs
-	shader.definitions = table.concat(definitions, "\n") .. "\n"
+	-- Match the vertex and fragment interfaces. Only the multisampled
+	-- construction program interpolates and shades at each sample location.
+	shader.definitions = table.concat(definitions, "\n") .. [[
+
+#ifdef CUS_BUILD_MSAA
+#define CUS_SAMPLE sample
+#else
+#define CUS_SAMPLE
+#endif
+]]
 
 	-- Then the engineUniformBufferDefs (see LuaShader.lua)
 	shader.definitions = shader.definitions .. engineUniformBufferDefs
@@ -829,8 +843,8 @@ local function FlushBin(batch)
 	end
 end
 
-local function AssignObjectToBin(objectID, objectDefID, flag)
-	local shader = GetShaderName(flag, objectDefID)
+local function AssignObjectToBin(objectID, objectDefID, flag, building)
+	local shader = GetShaderName(objectDefID, building)
 	local uniformID = objectDefToUniformBin[objectDefID]
 	local key = fastObjectDefIDtoTextureKey[objectDefID]
 	local bins = unitDrawBins[flag]
@@ -858,11 +872,11 @@ local function AssignObjectToBin(objectID, objectDefID, flag)
 		QueueBin(batch)
 	end
 	if flag == 1 and objectID >= 0 and not batch.meshIndices then
-		instancing.Add(materials, key, objectDefID)
+		instancing.Add(materials, key, building and -objectDefID or objectDefID)
 	end
 end
 
-local function AddObject(objectID, drawFlag)
+local function AddObject(objectID, drawFlag, building)
 	local objectDefID
 	if objectID >= 0 then
 		objectDefID = Spring.GetUnitDefID(objectID)
@@ -876,7 +890,7 @@ local function AddObject(objectID, drawFlag)
 
 	local active = passes[drawFlag]
 	for k = 1, #active do
-		AssignObjectToBin(objectID, objectDefID, active[k])
+		AssignObjectToBin(objectID, objectDefID, active[k], building)
 	end
 	if objectID >= 0 then
 		Spring.SetUnitEngineDrawMask(objectID, 255 - overrideDrawFlag) -- ~overrideDrawFlag & 255
@@ -892,8 +906,8 @@ local function AddObject(objectID, drawFlag)
 	--overriddenUnits[unitID] = overrideDrawFlag
 end
 
-local function RemoveObjectFromBin(objectID, objectDefID, flag)
-	local materials = unitDrawBins[flag][GetShaderName(flag, objectDefID)][objectDefToUniformBin[objectDefID]]
+local function RemoveObjectFromBin(objectID, objectDefID, flag, building)
+	local materials = unitDrawBins[flag][GetShaderName(objectDefID, building)][objectDefToUniformBin[objectDefID]]
 	local batch = flag == 1 and objectID >= 0 and materials[-objectDefID]
 		or materials[fastObjectDefIDtoTextureKey[objectDefID]]
 	local index = batch.objectsIndex[objectID]
@@ -901,7 +915,9 @@ local function RemoveObjectFromBin(objectID, objectDefID, flag)
 	-- Never upload in the middle of a draw-flag delta. The last ID moved
 	-- into a hole may itself have already died this frame.
 	if not batch.meshIndices then
-		if flag == 1 and objectID >= 0 then instancing.Remove(objectDefID) end
+		if flag == 1 and objectID >= 0 then
+			instancing.Remove(building and -objectDefID or objectDefID)
+		end
 		if not batch.firstPending then
 			batch.VAO:RemoveFromSubmission(index - 1)
 		elseif index < batch.firstPending then
@@ -927,18 +943,18 @@ local function RemoveObjectFromBin(objectID, objectDefID, flag)
 	batch.objectsArray[n], batch.objectsIndex[objectID], batch.numobjects = nil, nil, n - 1
 end
 
-local function UpdateObject(objectID, drawFlag)
+local function UpdateObject(objectID, drawFlag, building)
 	local objectDefID = objectIDtoDefID[objectID]
 	local overrides, id = overriddenUnits, objectID
 	if objectID < 0 then overrides, id = overriddenFeatures, -objectID end
 	local old, new = passes[overrides[id]], passes[drawFlag]
 	for i = 1, #old do
 		local pass = old[i]
-		if not new[-pass] then RemoveObjectFromBin(objectID, objectDefID, pass) end
+		if not new[-pass] then RemoveObjectFromBin(objectID, objectDefID, pass, building) end
 	end
 	for i = 1, #new do
 		local pass = new[i]
-		if not old[-pass] then AssignObjectToBin(objectID, objectDefID, pass) end
+		if not old[-pass] then AssignObjectToBin(objectID, objectDefID, pass, building) end
 	end
 	overrides[id] = drawFlag
 end
@@ -951,7 +967,6 @@ local energyGlow = VFS.Include("LuaRules/Gadgets/Include/energy_glow.lua")
 -- progress; static model bounds in slots 13..15 are written once on entry.
 local constructionFX = VFS.Include("LuaRules/Gadgets/Include/construction_fx.lua")
 local construction, buildIDs, buildValues = {}, {}, {}
-local buildCounts = {}
 local buildModes = { arm = 1, cor = 2, tll = 3, tal = 4, gok = 5, rum = 6 }
 local buildDefs, buildUniform = {}, {0}
 local spGetUnitIsBeingBuilt = Spring.GetUnitIsBeingBuilt
@@ -980,8 +995,6 @@ local function StartConstruction(id, progress)
 		}
 		buildDefs[defID] = def
 	end
-	local material = objectDefToUniformBin[defID]
-	buildCounts[material] = (buildCounts[material] or 0) + 1
 	local slot = #buildIDs + 1
 	buildIDs[slot], construction[id] = id, slot
 	-- The portal is shared. Its owner can differ between instances of the same def.
@@ -1009,8 +1022,16 @@ local function RefreshGlow(id)
 end
 
 local function ClearConstruction(id, finished)
-	local material = objectDefToUniformBin[objectIDtoDefID[id]]
-	buildCounts[material] = buildCounts[material] - 1
+	if finished then
+		-- Change batches once, without returning the model to the engine.
+		-- As with visibility changes, uploads wait for DrawWorldPreUnit.
+		local defID = objectIDtoDefID[id]
+		local active = passes[overriddenUnits[id]]
+		for i = 1, #active do
+			RemoveObjectFromBin(id, defID, active[i], true)
+			AssignObjectToBin(id, defID, active[i], false)
+		end
+	end
 	local slot, last = construction[id], #buildIDs
 	local moved = buildIDs[last]
 	buildIDs[slot], buildValues[slot], construction[moved] = moved, buildValues[last], slot
@@ -1051,7 +1072,7 @@ local function RemoveObject(objectID)
 	if not objectDefID then return end
 	local active = passes[objectID >= 0 and overriddenUnits[objectID] or overriddenFeatures[-objectID]]
 	for k = 1, #active do
-		RemoveObjectFromBin(objectID, objectDefID, active[k])
+		RemoveObjectFromBin(objectID, objectDefID, active[k], construction[objectID])
 	end
 	if energyGlow.defs[objectDefID] then energyGlow.Remove(objectID) end
 	if construction[objectID] then ClearConstruction(objectID) end
@@ -1081,9 +1102,9 @@ local function ProcessUnits(units, drawFlags)
 			local building, progress = spGetUnitIsBeingBuilt(unitID)
 			if (not building or setBuildUniform) and not spGetUnitIsCloaked(unitID) then
 				if previous then
-					UpdateObject(unitID, flag)
+					UpdateObject(unitID, flag, construction[unitID])
 				else
-					AddObject(unitID, flag)
+					AddObject(unitID, flag, building)
 					if building and overriddenUnits[unitID] then
 						StartConstruction(unitID, progress)
 					end
@@ -1112,6 +1133,12 @@ local function ProcessFeatures(features, drawFlags)
 end
 
 local shaderOrder = { "tree", "feature", "unit", "unit_detail", "unit_health" }
+local regularShaders = #shaderOrder
+for i = 1, regularShaders do
+	local build = buildShaders[shaderOrder[i]]
+	if build then shaderOrder[#shaderOrder + 1] = build end
+end
+local lightShaders = { unit = "lightsOnly", unit_build = "lightsOnly_build" }
 local boundTextures = {}
 
 local function ExecuteDrawPass(drawPass)
@@ -1125,16 +1152,15 @@ local function ExecuteDrawPass(drawPass)
 	-- Many models have open surfaces (rotors, barrels, fins). Keep both sides.
 	gl.Culling(false)
 	if clip then gl.ClipDistance(2, true) end
-	for _, shaderName in ipairs(shaderOrder) do
+	for i = 1, buildIDs[1] and #shaderOrder or regularShaders do
+		local shaderName = shaderOrder[i]
 		local data = bins[shaderName]
 		if data then
 			local program = shaderName
-			if drawPass == 0 and shaderName == "unit" and Script.LuaUI("CUSLightsOnly")
+			if drawPass == 0 and lightShaders[shaderName] and Script.LuaUI("CUSLightsOnly")
 					and Script.LuaUI.CUSLightsOnly() then
-				program = "lightsOnly"
+				program = lightShaders[shaderName]
 			end
-			local building = (buildCounts[shaderName] or 0) > 0
-			if building then program = program .. "_build" end
 			local shader = shaders[drawPass][program]
 			local slots = shader.textureSlots
 			local active = false
@@ -1143,7 +1169,7 @@ local function ExecuteDrawPass(drawPass)
 					if batch.numobjects > 0 then
 						if not active then
 							-- Only forward build shaders write the construction clip plane.
-							local clipFront = buildMSAA and drawPass == 1 and building
+							local clipFront = buildMSAA and drawPass == 1 and i > regularShaders
 							if clipFront ~= buildClip then
 								gl.ClipDistance(1, clipFront)
 								buildClip = clipFront
@@ -1466,7 +1492,7 @@ function gadget:RenderUnitDestroyed(unitID, unitDefID)
 end
 
 function gadget:UnitFinished(unitID)
-	-- LuaRules receives enemy finishes too. Keep the instance in its batch.
+	-- LuaRules receives enemy finishes too. Only move tracked instances.
 	if construction[unitID] then
 		ClearConstruction(unitID, true)
 		return
