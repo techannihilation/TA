@@ -156,7 +156,6 @@ function widget:ViewResize(viewSizeX, viewSizeY)
 end
 
 function widget:Initialize()
-    widgetHandler:RegisterGlobal('DrawManager_redui_drawing', DrawStatus)
 	vsx,vsy = widgetHandler:GetViewSizes()
 	CreateStartList()
 	
@@ -235,7 +234,6 @@ function widget:Update(deltaTime)
 end
 
 function widget:Shutdown()
-        widgetHandler:DeregisterGlobal('DrawManager_redui_drawing', DrawStatus)
 	glDeleteList(StartList)
 	
 	if (WG[TN].LastWidget) then

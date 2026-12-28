@@ -107,7 +107,6 @@ function widget:DrawScreen()
 	glLineWidth(lineWidth)
 	
 	for unitID,defs in pairs(mapPoints) do
-		local curr = mapPoints[i]
 		local alpha = maxAlpha * (defs.time - timeNow) / ttl
 		if (alpha <= 0) then
 			mapPoints[unitID] = nil

@@ -2,19 +2,13 @@
 function widget:GetInfo()
   return {
     name      = "Take Proxy",
-    desc      = "Renames /luarules take2 to /take",
+    desc      = "Use /take2 to take over abandoned units and resources",
     author    = "BD",
     date      = "2012",
     license   = "WTFPL",
     layer     = 0,
     enabled   = true  -- loaded by default
   }
-end
-
-function widget:Initialize()
-	if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
-	    widget:PlayerChanged()
-  	end
 end
 
 function widget:PlayerChanged(playerID)
@@ -32,7 +26,8 @@ local function TakeTeam()
 end
 
 function widget:Initialize()
-	widgetHandler:AddAction("take2", TakeTeam, "Take control of units and resouces from inactive players")
+	widgetHandler:AddAction("take2", TakeTeam)
+	self:PlayerChanged()
 end
 
 function widget:Shutdown()

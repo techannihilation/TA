@@ -281,20 +281,6 @@ function DrawBlastRadiusSelectedUnits()
 	ChangeBlastColor()
 end
 
-function widget:GameStart()
-  if widgetHandler.widgets then
-	  for i, widget in ipairs(widgetHandler.widgets) do
-		if (widget:GetInfo().name == 'Defense Range') then
-		  local version = tonumber(string.match(widget:GetInfo().desc,'%d+%.%d+'))
-		  if version and (version < tonumber("6")) then
-			spEcho("<BlastRadius> Old DefenseRange found! Widget removed.")
-			widgetHandler:RemoveWidget(self)
-		  end
-		end
-	  end
-  end
-end
-
 --Commons
 function ResetGl() 
 	glColor( { 1.0, 1.0, 1.0, 1.0 } )
