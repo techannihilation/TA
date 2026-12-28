@@ -360,7 +360,6 @@ local function collect(handler, wg, custom, pending)
         add("tracked", "Select tracked player's units", wg.allyselectedunits.getSelectPlayerUnits(), wg.allyselectedunits.setSelectPlayerUnits)
     end
 
-    toggle("repeat", "Repeat production", "Factory Auto-Repeat")
     toggle("guard", "Guard factories", "FactoryGuard")
     toggle("auto", "Auto reclaim and assist", "Auto Reclaim/Heal/Assist-Comless")
     toggle("queue", "Show build queue", "Show Builder Queue")
@@ -413,7 +412,7 @@ local function collect(handler, wg, custom, pending)
         {"Defense ranges", "ally allyground allyair allynuke enemy enemyground enemyair enemynuke"},
     })
     tab("Controls", "camera movespeed speed reverse edgescroll edge shake cursor cursorstyle mousefx tracked")
-    tab("Game", "repeat passive guard fighters snap area auto reclaim group target cloak quit")
+    tab("Game", "passive guard fighters snap area auto reclaim group target cloak quit")
     tab("Graphics", {
         {"Display", "preset mode vsync msaa shadows"},
         {"Map", "grounddetail grassdetail decals featuredrawdist water darkenmap darkenmap_darkenfeatures " ..
