@@ -1,7 +1,7 @@
 function gadget:GetInfo()
 	return {
 		name    = "CUS GL4",
-		desc    = "Custom unit shaders and Faction Construction FX",
+		desc    = "Custom unit shaders, Faction Construction FX and EnergyGlow",
 		version = "0.5",
 		author  = "ivand, Beherith",
 		date    = "20220310",
@@ -943,6 +943,8 @@ local function UpdateObject(objectID, drawFlag)
 	overrides[id] = drawFlag
 end
 
+local energyGlow = VFS.Include("LuaRules/Gadgets/Include/energy_glow.lua")
+
 -- Faction Construction FX runs entirely in unsynced CUS.
 -- Only visible nanoframes occupy slots. Keep selection (6), HSV (8..10)
 -- and cloak (12) intact. Slot 7 packs faction + half the actual build
@@ -985,7 +987,16 @@ local function StartConstruction(id, progress)
 	if def.mode == 4 or def.mode == 6 then constructionFX.Add(id) end
 end
 
-local function ClearConstruction(id)
+-- Only the opaque world pass can show a halo. Ignore shadow-only and
+-- reflection-only flags, even if the model remains in a CUS draw bin.
+local function RefreshGlow(id)
+	local emitters = energyGlow.defs[objectIDtoDefID[id]]
+	if emitters then
+		energyGlow.Refresh(id, emitters, not construction[id] and overriddenUnits[id] % 2 == 1)
+	end
+end
+
+local function ClearConstruction(id, finished)
 	local material = objectDefToUniformBin[objectIDtoDefID[id]]
 	buildCounts[material] = buildCounts[material] - 1
 	local slot, last = construction[id], #buildIDs
@@ -993,6 +1004,7 @@ local function ClearConstruction(id)
 	buildIDs[slot], buildValues[slot], construction[moved] = moved, buildValues[last], slot
 	buildIDs[last], buildValues[last], construction[id] = nil, nil, nil
 	constructionFX.Remove(id)
+	if finished then RefreshGlow(id) end
 	if Spring.ValidUnitID(id) then
 		buildUniform[1] = 0
 		setBuildUniform(id, buildUniform, 7)
@@ -1017,7 +1029,7 @@ local function UpdateConstruction(frame)
 				setBuildUniform(id, buildUniform, 7)
 			end
 		elseif building == false then
-			ClearConstruction(id)
+			ClearConstruction(id, true)
 		end
 	end
 end
@@ -1029,6 +1041,7 @@ local function RemoveObject(objectID)
 	for k = 1, #active do
 		RemoveObjectFromBin(objectID, objectDefID, active[k])
 	end
+	if energyGlow.defs[objectDefID] then energyGlow.Remove(objectID) end
 	if construction[objectID] then ClearConstruction(objectID) end
 	objectIDtoDefID[objectID] = nil
 	if objectID >= 0 then
@@ -1063,6 +1076,7 @@ local function ProcessUnits(units, drawFlags)
 						StartConstruction(unitID, progress)
 					end
 				end
+				RefreshGlow(unitID)
 			end
 		end
 	end
@@ -1233,6 +1247,7 @@ local function initGL4()
 	modelsIndexVBO:ModelsVBO()
 
 	Spring.Echo("[CUS GL4] Collecting units")
+	energyGlow.Initialize(QUATERNIONDEFS)
 	collectVisible = true
 	Spring.Echo("[CUS GL4] Ready")
 end
@@ -1266,6 +1281,7 @@ end
 
 function gadget:GameFrame(n)
 	if buildIDs[1] then UpdateConstruction(n) end
+	energyGlow.GameFrame()
 	if not itsXmas and SYNCED.itsXmas then
 		itsXmas = true
 		-- Rebuild seasonal materials without registering the chat actions twice.
@@ -1386,6 +1402,7 @@ function gadget:Shutdown()
 	if debugmode then tableEcho(unitDrawBins, 'unitDrawBins') end
 
 	for i = #buildIDs, 1, -1 do ClearConstruction(buildIDs[i]) end
+	energyGlow.Shutdown()
 	constructionFX.Shutdown()
 	-- All VAOs are discarded together. Skip per-object swaps and uploads.
 	for id in pairs(overriddenUnits) do Spring.SetUnitEngineDrawMask(id, 255) end
@@ -1424,7 +1441,7 @@ end
 function gadget:UnitFinished(unitID)
 	-- LuaRules receives enemy finishes too. Keep the instance in its batch.
 	if construction[unitID] then
-		ClearConstruction(unitID)
+		ClearConstruction(unitID, true)
 		return
 	end
 	UpdateUnit(unitID, Spring.GetUnitDrawFlag(unitID))
@@ -1457,7 +1474,20 @@ function gadget:FeatureDestroyed(featureID)
 	destroyedFeatureDrawFlags[numdestroyedFeatures] = 0
 end
 
+function gadget:UnitStunned(unitID)
+	RefreshGlow(unitID)
+end
+
+function gadget:ViewResize()
+	energyGlow.ViewResize()
+end
+
+function gadget:DrawScreenEffects()
+	energyGlow.DrawLights()
+end
+
 function gadget:DrawWorld()
+	energyGlow.Draw()
 	if buildIDs[1] then constructionFX.Draw() end
 end
 

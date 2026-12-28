@@ -21,8 +21,8 @@ local beams = {data = {}, capacity = 0, layout = {
   points.layout[1], points.layout[2],
   {id = 2, name = "beamVector", size = 3},
 }}
-local glowShader, firstGlow, lastGlow, lastCollector, energyLights
-local sceneDepth, distantEnergy
+local glowShader, firstGlow, lastGlow, lastCollector
+local energyNeedsMaterials, distantEnergy
 local textures = {
   "$model_gbuffer_normtex", "$model_gbuffer_zvaltex",
   "$map_gbuffer_normtex", "$map_gbuffer_zvaltex", "$model_gbuffer_spectex",
@@ -76,6 +76,24 @@ local function initShaders()
   glowShader = compile("#define GLOW\n")
 end
 
+-- CUS calls this once for a nonempty batch. Request material buffers for
+-- the next frame only when local lights need them. Hysteresis keeps camera
+-- motion near the depth-only threshold from toggling the passes every frame.
+local function energySettings(canCopyDepth)
+  local effects = WG.lighteffects
+  if not effects or not effects.getDeferred() then return end
+  local _, y = Spring.GetCameraPosition()
+  local _, _, _, peak = Spring.GetGroundExtremes()
+  local altitude = y - math.max(0, peak) - 512
+  local _, height = gl.GetViewSizes()
+  local fov = Spring.GetCameraFOV()
+  distantEnergy = canCopyDepth and altitude > 0
+    and height < (distantEnergy and 0.25 or 0.21) * 2 * altitude * math.tan(math.rad(fov) * 0.5)
+  energyNeedsMaterials = not distantEnergy
+  if energyNeedsMaterials and not WG.deferredLightsActive then return end
+  return effects.getGlobalBrightness(), effects.getGlobalRadius(), distantEnergy
+end
+
 function widget:Initialize()
   if Spring.GetConfigInt("AllowDeferredMapRendering", 0) == 0 or Spring.GetConfigInt("AllowDeferredModelRendering", 0) == 0 then
     Spring.Echo("Dynamic lighting requires deferred map and model rendering.")
@@ -88,17 +106,12 @@ function widget:Initialize()
     widgetHandler:RemoveWidget(self)
     return
   end
+  widgetHandler:RegisterGlobal("CUSEnergyLights", energySettings)
   WG.DeferredLighting_RegisterFunction = register
   WG.DeferredLighting_UnregisterFunction = unregister
 end
 
-function widget:ViewResize()
-  if sceneDepth then gl.DeleteTexture(sceneDepth) end
-  sceneDepth = nil
-end
-
 function widget:Shutdown()
-  self:ViewResize()
   WG.DeferredLighting_RegisterFunction = nil
   WG.DeferredLighting_UnregisterFunction = nil
   WG.deferredLightsActive = nil
@@ -139,12 +152,8 @@ function widget:Update()
   local prevBeams, prevPoints = beamLightCount, pointLightCount
   beamLightCount, pointLightCount = 0, 0
   local effects = WG.lighteffects
-  energyLights = WG.Lups and WG.Lups.DrawEnergyLights
-  if energyLights and (not effects or not effects.getDeferred()) then energyLights = nil end
-  -- Keep reactor lighting stable across muzzle flashes. Only nearby reactors
-  -- need the material buffers. Other light sources always use the full pass.
-  distantEnergy = energyLights and WG.Lups.distantEnergy and sceneDepth ~= false
-  local needsMaterials = energyLights ~= nil and not distantEnergy
+  local needsMaterials = energyNeedsMaterials and effects and effects.getDeferred() or false
+  energyNeedsMaterials = false
   if effects and effects.collect then
     local unchanged
     beamLights, beamLightCount, pointLights, pointLightCount, unchanged = effects.collect(beamLights, 0, pointLights, 0)
@@ -181,28 +190,9 @@ function widget:DrawWorld()
 end
 
 function widget:DrawScreenEffects()
-  -- LUPS refreshes visibility after Update. Never reuse a hidden or unloaded batch.
-  local energyEffects = energyLights and WG.Lups and WG.Lups.DrawEnergyLights == energyLights and WG.lighteffects
-  if not energyEffects and beamLightCount + pointLightCount == 0 then return end
-  if energyEffects and distantEnergy then
-    -- Reconstruct nearby surfaces from forward depth, including moving units.
-    local w, h, x, y = Spring.GetViewGeometry()
-    if not sceneDepth then
-      sceneDepth = gl.CreateTexture(w, h, {
-        format = 0x81A6, -- GL_DEPTH_COMPONENT24
-        min_filter = GL.NEAREST, mag_filter = GL.NEAREST,
-      }) or false
-    end
-    if sceneDepth then
-      gl.CopyToTexture(sceneDepth, 0, 0, x, y, w, h)
-    else
-      energyEffects = nil -- Request the material buffers on the next Update.
-    end
-  end
+  if beamLightCount + pointLightCount == 0 then return end
   gl.Blending(GL.SRC_ALPHA, GL.ONE)
-  if WG.deferredLightsActive then
-    for i = 1, #textures do gl.Texture(i - 1, textures[i]) end
-  end
+  for i = 1, #textures do gl.Texture(i - 1, textures[i]) end
   if beamLightCount > 0 then
     gl.UseShader(beams.shader)
     beams.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, beamLightCount)
@@ -211,15 +201,7 @@ function widget:DrawScreenEffects()
     gl.UseShader(points.shader)
     points.vao:DrawArrays(GL.TRIANGLE_STRIP, 4, 0, pointLightCount)
   end
-  if energyEffects then
-    if distantEnergy then gl.Texture(3, sceneDepth) end
-    energyLights(energyEffects, distantEnergy)
-  end
   gl.UseShader(0)
-  if WG.deferredLightsActive then
-    for i = 1, #textures do gl.Texture(i - 1, false) end
-  else
-    gl.Texture(3, false)
-  end
+  for i = 1, #textures do gl.Texture(i - 1, false) end
   gl.Blending(GL.SRC_ALPHA, GL.ONE_MINUS_SRC_ALPHA)
 end

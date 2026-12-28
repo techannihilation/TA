@@ -557,7 +557,7 @@ function LupsJetRefraction()
 end
 
 -- This Recoil query walks every render unit. Share its read-only result
--- between AirJet, ThundAirJet and EnergyGlow for the current draw only.
+-- between AirJet and ThundAirJet for the current draw only.
 local changedFrame, changedIDs, subscribed
 local function receiveChanges(ids)
   local lo, hi = Spring.GetDrawFrame()
@@ -934,7 +934,6 @@ local function CreateVisibleFxList()
       end
       if classVisible then
         anyFXVisible = true
-        if class.DrawEnergyLights then GG.Lups.DrawEnergyLights = class.DrawEnergyLights end
         if class.pi.distortion and (not class.pi.jet or jetRefraction > 0) then
           anyDistortionsVisible = true
         end
@@ -1086,14 +1085,11 @@ local function UpdateVisibility()
   if widget and reuseVisibility() then return end
   visibilityDirty = false
   anyFXVisible = false
-  GG.Lups.DrawEnergyLights = nil
   anyDistortionsVisible = false
   if particlesCount > 0 then
     local scale = projectedScale()
     -- A typical 10-elmo nozzle fades from 4 pixels down to 2.
     jetRefraction = LupsDistortionsEnabled() and math.min(1, math.max(0, scale * 5 - 1)) or 0
-    -- Hysteresis avoids repeatedly switching passes during small camera motions.
-    GG.Lups.distantEnergy = scale < (GG.Lups.distantEnergy and 0.25 or 0.21)
     CreateVisibleFxList()
   end
 end
