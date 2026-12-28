@@ -38,7 +38,14 @@ local commanderBuildSpeed = 100
 local fontSize = 12
 local commandsPanelWidth = 100
 local mouseX, mouseY = 0, 0
-local selectedUnits = nil
+local selectedUnits = {}
+local selectedBuilders = {}
+local selectedBuilderSet = {}
+local selectedSpeed, selectedUpkeep, construction
+local selectionDirty = false
+local resourcesFrame
+local resources = {metal = {}, energy = {}}
+local metalMakersUpkeep = 0
 local tooltipDefaultY = 0
 local barWidth = 100
 local barHeight = 10
@@ -46,7 +53,8 @@ local screenHeight = 0
 local screenWidth = 0
 local widgetXPosition = 0
 local gameSpeed = 1
-local spectacing = false
+local spectating = false
+local hideBars = false
 local willStall = false
 
 local metalMakers = {}
@@ -59,7 +67,7 @@ local green = {0, 1, 0}
 local white = {1, 1, 1}
 local yellow = {1, 1, 0}
 
-local GetAllyTeamList = Spring.GetAllyTeamList
+local GetGameFrame = Spring.GetGameFrame
 local GetUnitDefID = Spring.GetUnitDefID
 local GetUnitHealth = Spring.GetUnitHealth
 local GetUnitIsBuilding = Spring.GetUnitIsBuilding
@@ -72,7 +80,6 @@ local GetTeamResources = Spring.GetTeamResources
 local TraceScreenRay = Spring.TraceScreenRay
 local GetUnitTeam = Spring.GetUnitTeam
 local AreTeamsAllied = Spring.AreTeamsAllied
-local GetUnitStates = Spring.GetUnitStates
 local GetGameSpeed = Spring.GetGameSpeed
 local GetMyTeamID = Spring.GetMyTeamID
 local GetTeamList = Spring.GetTeamList
@@ -139,36 +146,67 @@ function screenStettingChanged()
 end
 
 
-function addFactoryBuildingCosts(releasedExpenditures)
-  if # selectedUnits ~= 1 then
-    return
-  end
-  
-  local unitID = selectedUnits[1]  
-  if not builders[unitID] then
-    return
-  end
-  
-  local unitDef = builders[unitID].unitDef
-  if not unitDef.isFactory then
-    return
-  end
+local function invalidateBuilders()
+  selectedSpeed, selectedUpkeep, construction = nil, nil, nil
+end
 
-  local health,maxHealth,paralyzeDamage,capture,build = GetUnitHealth(unitID)
-  if not build or build == 1 then
-    return
-  end
-
-  for builderID, _ in pairs(builders) do
-    local targetID = GetUnitIsBuilding(builderID)
-    if targetID == unitID then
-      local _, metal, _, energy = GetUnitResources(builderID)  
-      releasedExpenditures.metal = releasedExpenditures.metal + metal
-      releasedExpenditures.energy = releasedExpenditures.energy + energy
+function widget:SelectionChanged(units)
+  selectedUnits = units
+  selectedBuilders, selectedBuilderSet = {}, {}
+  for _, unitID in ipairs(units) do
+    if builders[unitID] then
+      selectedBuilders[#selectedBuilders + 1] = unitID
+      selectedBuilderSet[unitID] = true
     end
   end
-  
+  selectionDirty = false
+  invalidateBuilders()
+end
+
+-- A hovered build and its potential assistants share a single builder scan.
+local function getConstruction(unitID)
+  local frame = GetGameFrame()
+  if construction and construction.frame == frame and construction.unitID == unitID then
+    return construction
+  end
+  local info = {frame = frame, unitID = unitID, active = {}, speed = 0,
+                metal = 0, energy = 0, allMetal = 0, allEnergy = 0}
+  for builderID, builder in pairs(builders) do
+    if GetUnitIsBuilding(builderID) == unitID then
+      if builderID ~= unitID then
+        info.active[builderID] = true
+        info.speed = info.speed + builder.originalBuildSpeed
+      else
+        info.selfSpeed = builder.originalBuildSpeed
+      end
+      local _, metal, _, energy = GetUnitResources(builderID)
+      if metal then
+        info.allMetal = info.allMetal + metal
+        info.allEnergy = info.allEnergy + energy
+        if spectating or builder.owned then
+          info.metal = info.metal + metal
+          info.energy = info.energy + energy
+        end
+      end
+    end
+  end
+  construction = info
+  return info
+end
+
+local function addFactoryBuildingCosts(released)
+  local unitID = selectedUnits[1]
+  if #selectedUnits ~= 1 or not builders[unitID] or not builders[unitID].unitDef.isFactory then
+    return released
+  end
+  local _, _, _, _, build = GetUnitHealth(unitID)
+  if not build or build == 1 then
+    return released
+  end
+
+  local info = getConstruction(unitID)
   hideBars = true
+  return {metal = released.metal + info.allMetal, energy = released.energy + info.allEnergy}
 end
 
 function registerUnits()
@@ -177,26 +215,30 @@ function registerUnits()
   possibleMetalMakersUpkeep = 0
   possibleMetalMakersProduction = 0
   
-  teams = GetTeamList(GetMyAllyTeamID())
+  local teams = GetTeamList(GetMyAllyTeamID())
   for _, teamID in ipairs(teams) do
     local units = GetTeamUnits(teamID)
     for _, unitID in ipairs(units) do
       local unitDefID = GetUnitDefID(unitID)
-      registerUnit(unitID, unitDefID, teamID)    
+      registerUnit(unitID, unitDefID, teamID)
     end
   end
+  resourcesFrame = nil
+  widget:SelectionChanged(GetSelectedUnits())
 end
 
-function widget:DrawScreen()  
+function widget:DrawScreen()
   mouseX, mouseY = GetMouseState()
-  selectedUnits = GetSelectedUnits()  
-  local _userSpeed, _internalSpeed, pause = GetGameSpeed()
-  gameSpeed = _internalSpeed
+  local _, internalSpeed = GetGameSpeed()
+  gameSpeed = internalSpeed
   hideBars = false
   willStall = false
-  
+
+  if selectionDirty then
+    self:SelectionChanged(GetSelectedUnits())
+  end
   if spectating then
-    newTeamID = GetMyTeamID()
+    local newTeamID = GetMyTeamID()
     if newTeamID ~= myTeamID then
       myTeamID = newTeamID
       registerUnits()
@@ -206,20 +248,22 @@ function widget:DrawScreen()
     end
     return
   end
-  
-  local tooltip = GetCurrentTooltip()
-  if tooltip and string.find(tooltip, "Build:") then
-    drawFrame(mouseX > commandsPanelWidth)             
-    local buildTime = getBuildTime(tooltip)
-    local speed = getSelectedUnitsBuildSpeed()
-      
+
+  local tooltip = #selectedBuilders > 0 and GetCurrentTooltip()
+  local buildTime, metalCost, energyCost
+  if tooltip and tooltip:find("Build:", 1, true) then
+    buildTime = tonumber(tooltip:match("Build time (%d+)"))
+    metalCost = tonumber(tooltip:match("Metal cost (%d+)"))
+    energyCost = tonumber(tooltip:match("Energy cost (%d+)"))
+  end
+  local speed = buildTime and getSelectedUnitsBuildSpeed()
+  if buildTime and buildTime > 0 and metalCost and energyCost and speed > 0 then
+    drawFrame(mouseX > commandsPanelWidth)
     local time = buildTime / speed
-    local metalConsumption = getMetalCost(tooltip) / time
-    local energyConsumption = getEnergyCost(tooltip) / time      
-    local releasedExpenditures = getSelectedUnitsUpkeep()  
-    
-    addFactoryBuildingCosts(releasedExpenditures)
-    
+    local metalConsumption = metalCost / time
+    local energyConsumption = energyCost / time
+    local releasedExpenditures = addFactoryBuildingCosts(getSelectedUnitsUpkeep())
+
     drawResourceChange("Energy", "energy", energyConsumption, time, releasedExpenditures.energy, 5, yellow)
     drawResourceChange("Metal", "metal", metalConsumption, time, releasedExpenditures.metal, 20, white)
     drawText("Time: ", 0, 35)    
@@ -231,17 +275,16 @@ function widget:DrawScreen()
     end
     
   elseif not assistBuildingTooltip() then
-    return
     displayBuildSpeed()
   end
 end
 
 function displayBuildSpeed()
-  if not selectedUnits or # selectedUnits == 0 then
+  if #selectedBuilders == 0 then
     return
   end
-  
-  local speed = getSelectedUnitsBuildSpeed() 
+
+  local speed = getSelectedUnitsBuildSpeed()
   local str = "Build speed: " .. format(getRelativeBuildSpeed(speed), true)
   
   if # selectedUnits == 1 and builders[selectedUnits[1]] then
@@ -264,64 +307,49 @@ function drawText(str, x, y, op)
   glText(str, windowX + 5 + x, windowY + y, fontSize, op or "o")
 end
 
-function getMetalMakersUpkeep()
-  local totalUpKeep = 0
-  for unitID, upKeep in pairs(metalMakers) do
-    local state = GetUnitStates(unitID)
-    if state.active then
-      -- totalUpKeep = totalUpKeep + upKeep
-    end  
-    local _, metal, _, energy = GetUnitResources(unitID)
-    totalUpKeep = totalUpKeep + energy
-  end
-
-  return totalUpKeep
+-- Team income and expense include other sources. Keep the per-unit forecast,
+-- but read both resources and maker upkeep together once per simulation frame.
+local function readTeamResource(kind)
+  local lvl, storage, pull, _, _, _, _, received = GetTeamResources(myTeamID, kind)
+  if not lvl then return false end
+  local r = resources[kind]
+  r.lvl, r.storage, r.pull, r.total, r.exp = lvl, storage, pull, received, 0
+  return true
 end
 
-function getMyResources(type)
-  local lvl, storage, pull, inc, exp, share, sent , recieved = GetTeamResources(myTeamID, type)
-
-  if not inc then
-    Spring.Echo("ERROR", myTeamID, type)
-    myTeamID = Spring.GetMyTeamID()
-    return
-  end
-
-  local total = recieved
-  local exp = 0
-  local units = GetTeamUnits(myTeamID)
-  
-  if type == "metal" then
-    for _, unitID in ipairs(units) do
-      local metalMake, metalUse, energyMake, energyUse = GetUnitResources(unitID)
-      total = total +  metalMake - metalUse
-      exp = exp + metalUse
+local function getMyResources(kind)
+  local frame = GetGameFrame()
+  if resourcesFrame ~= frame then
+    if not readTeamResource("metal") or not readTeamResource("energy") then
+      return
     end
-  else
-    for _, unitID in ipairs(units) do
-      local metalMake, metalUse, energyMake, energyUse = GetUnitResources(unitID)
-      total = total +  energyMake - energyUse
-      exp = exp + energyUse
+    local metal, energy = resources.metal, resources.energy
+    metalMakersUpkeep = 0
+    for _, unitID in ipairs(GetTeamUnits(myTeamID)) do
+      local mm, mu, em, eu = GetUnitResources(unitID)
+      if mm then
+        metal.total = metal.total + mm - mu
+        metal.exp = metal.exp + mu
+        energy.total = energy.total + em - eu
+        energy.exp = energy.exp + eu
+        if metalMakers[unitID] then
+          metalMakersUpkeep = metalMakersUpkeep + eu
+        end
+      end
     end
+    resourcesFrame = frame
   end
-  
-  local alreadyInStall = pull > exp and lvl < pull
-
-  return total, lvl, storage, exp, alreadyInStall
+  local r = resources[kind]
+  return r.total, r.lvl, r.storage, r.exp, r.pull > r.exp and r.lvl < r.pull
 end
 
-function drawResourceChange(name, type, consumption, time, releasedExpenditures, position, color)      
-  local currentChange, lvl, storage, _, alreadyInStall = getMyResources(type)
-
-  local changeWhenBuilding = currentChange - consumption + releasedExpenditures
-
+local function applyMetalMakers(type, changeWhenBuilding)
   if metalMakersControled and type == "metal" then  
     changeWhenBuilding = changeWhenBuilding - releasedMetal
   end
   
   releasedMetal = 0
   if metalMakersControled and type == "energy" and possibleMetalMakersUpkeep > 0 then     
-    local metalMakersUpkeep = getMetalMakersUpkeep()
     if changeWhenBuilding < 0 then      
       changeWhenBuilding = changeWhenBuilding + metalMakersUpkeep
       
@@ -336,7 +364,14 @@ function drawResourceChange(name, type, consumption, time, releasedExpenditures,
     end
   end
 
-  drawText(name .. ": ", 0, position)     
+  return changeWhenBuilding
+end
+
+function drawResourceChange(name, type, consumption, time, releasedExpenditures, position, color)
+  local currentChange, lvl, storage, _, alreadyInStall = getMyResources(type)
+  if not currentChange then return end
+  local changeWhenBuilding = applyMetalMakers(type, currentChange - consumption + releasedExpenditures)
+  drawText(name .. ": ", 0, position)
   drawText(numberToColorText(changeWhenBuilding), 30, position)
   drawText("<-",90, position)
   drawText(numberToColorText(currentChange), 95, position)
@@ -408,45 +443,31 @@ function formatTime(time)
   return string.format("%d", 1 + (time / gameSpeed)) .. "s"
 end
 
-function getBuildTime(tooltip)
-    local s, e = string.find(tooltip, "Build time %d*")
-    return tonumber(string.sub(tooltip, s + 11, e))
-end
-
-function getMetalCost(tooltip)
-  s, e = string.find(tooltip, "Metal cost %d*")
-  return tonumber(string.sub(tooltip, s + 11, e))
-end
-
-function getEnergyCost(tooltip)
-  s, e = string.find(tooltip, "Energy cost %d*")
-  return tonumber(string.sub(tooltip, s + 12, e))
-end
-
 function getSelectedUnitsUpkeep()
-  local alreadyCounted = {}
-  
-  local metal = 0
-  local energy = 0
-  
-  for _, unitID in ipairs(selectedUnits) do    
-    if builders[unitID] then
-      local metalUse, energyUse = traceUpkeep(unitID, alreadyCounted)
-      metal = metal + metalUse
-      energy = energy + energyUse
-    end
+  local frame = GetGameFrame()
+  if selectedUpkeep and selectedUpkeep.frame == frame then
+    return selectedUpkeep
   end
-  return {["metal"] = metal, ["energy"] = energy}
+  local alreadyCounted = {}
+  local metal, energy = 0, 0
+  for _, unitID in ipairs(selectedBuilders) do
+    local metalUse, energyUse = traceUpkeep(unitID, alreadyCounted)
+    metal = metal + metalUse
+    energy = energy + energyUse
+  end
+  selectedUpkeep = {frame = frame, metal = metal, energy = energy}
+  return selectedUpkeep
 end
 
 function traceUpkeep(unitID, alreadyCounted)
-  if alreadyCounted[unitID] then
+  if alreadyCounted[unitID] or not builders[unitID] then
     return 0, 0
   end
   
-  local metalMake, metal, energyMake, energy = GetUnitResources(unitID)  
+  local metalMake, metal, energyMake, energy = GetUnitResources(unitID)
+  if not metalMake then return 0, 0 end
   for _, guardID in ipairs(builders[unitID].guards) do
-    if builders[guardID].owned then
+    if builders[guardID] and builders[guardID].owned then
       local guarderMetal, guarderEnergy = traceUpkeep(guardID, alreadyCounted)
       metal = metal + guarderMetal
       energy = energy + guarderEnergy
@@ -458,55 +479,35 @@ function traceUpkeep(unitID, alreadyCounted)
   return metal - metalMake + builders[unitID].unitDef.metalMake, energy - energyMake + builders[unitID].unitDef.energyMake
 end
 
-function isAlreadyInTable(unitID, t)
-  local targetID = builders[unitID].targetID
-  if t[unitID] then
-    return true
-  elseif targetID then
-    return isAlreadyInTable(targetID, t)
-  else
-    return false
-  end
-end
-
-function getSelectedUnitsBuildSpeed()  
-  if not selectedUnits then
-    return 0
-  end
-  
-  if # selectedUnits == 1 then
-    if builders[selectedUnits[1]] then
-      return builders[selectedUnits[1]].buildSpeed
-    else
-      return 0
-    end
-  end
-
-  local selectedBuilders = {}  
-  
-  for _, unitID in ipairs(selectedUnits) do    
-    if builders[unitID] then
-      selectedBuilders[unitID] = unitID
-    end
-  end
-  
-  return getBuildersBuildSpeed(selectedBuilders)
-end
-
-function getBuildersBuildSpeed(selectedBuilders)
+-- Count a guard chain once, even when both the builder and its guards
+-- are selected. A builder already working on the hovered unit adds no speed.
+local function getBuildersBuildSpeed(active)
   local totalSpeed = 0
-  
-  for _, unitID in pairs(selectedBuilders) do   
-    local targetID = builders[unitID].targetID
-    if not targetID or not isAlreadyInTable(targetID, selectedBuilders) then
-      totalSpeed = totalSpeed + builders[unitID].buildSpeed
+  for _, unitID in ipairs(selectedBuilders) do
+    if not active or not active[unitID] then
+      local targetID = builders[unitID].targetID
+      while targetID and (not selectedBuilderSet[targetID] or (active and active[targetID])) do
+        targetID = builders[targetID].targetID
+      end
+      if not targetID then
+        totalSpeed = totalSpeed + builders[unitID].buildSpeed
+      end
     end
   end
-  
   return totalSpeed
 end
 
+function getSelectedUnitsBuildSpeed()
+  if not selectedSpeed then
+    selectedSpeed = getBuildersBuildSpeed()
+  end
+  return selectedSpeed
+end
+
 function widget:CommandNotify(commandID, params, options)
+  if selectionDirty then
+    self:SelectionChanged(GetSelectedUnits())
+  end
   if commandID == 25 then
     local targetID = params[1]
     if not guard(targetID) then
@@ -518,15 +519,9 @@ function widget:CommandNotify(commandID, params, options)
   end    
 end
 
-function stopGuarding()  
-  if not selectedUnits or # selectedUnits == 0 then
-    return
-  end  
-
-  for _, unitID in ipairs(selectedUnits) do
-    if builders[unitID] then
-      changeGuardTarget(unitID, nil)
-    end
+function stopGuarding()
+  for _, unitID in ipairs(selectedBuilders) do
+    changeGuardTarget(unitID, nil)
   end
 end
 
@@ -542,14 +537,10 @@ function traceTargets(unitID, testID)
 end
 
 function guard(targetID, units)
-  if not units  then
-    units = selectedUnits
-  end
-
-  if not builders[targetID] or not units then
+  units = units or selectedBuilders
+  if not builders[targetID] then
     return true
   end  
-  local targetsTargetID = builders[targetID].targetID
   
   for _, unitID in ipairs(units) do
     if builders[unitID] and unitID ~= targetID then
@@ -563,23 +554,26 @@ function guard(targetID, units)
 end
 
 function changeGuardTarget(unitID, targetID)
-   local currentTargetID = builders[unitID].targetID
-   
-   if currentTargetID then
+  local currentTargetID = builders[unitID].targetID
+  if currentTargetID == targetID then return end
+  invalidateBuilders()
+
+  if currentTargetID then
     local guards = builders[currentTargetID].guards
     for index, guardID in ipairs(guards) do
       if guardID == unitID then
         table.remove(guards, index)
+        break
       end
     end 
     changeBuildSpeed(currentTargetID, -builders[unitID].buildSpeed)
-   end
-   
-   if targetID then    
+  end
+
+  if targetID then
     table.insert(builders[targetID].guards, unitID)
     changeBuildSpeed(targetID, builders[unitID].buildSpeed)
-   end
-   builders[unitID].targetID = targetID
+  end
+  builders[unitID].targetID = targetID
 end
 
 function changeBuildSpeed(unitID, change)
@@ -601,41 +595,15 @@ function getTargetsBuild(unitID)
   end
 end
 
-function getUnitsBuildingUnit(unitID)
-  local building = {}
-  
-  for builderID, _ in pairs(builders) do
-    local targetID = GetUnitIsBuilding(builderID)
-    if targetID == unitID then
-      building[builderID] = builderID
-    end
-  end
-  
-  return building
-end
-
 function constructionTooltip(unitID, originalTarget, build)
   if originalTarget and not builders[originalTarget].unitDef.isFactory then
     return
   end
-  
-  local metalUpkeep, energyUpkeep = 0, 0
-  local currentBuildSpeed = 0
-  
-  for builderID, _ in pairs(builders) do
-    local targetID = GetUnitIsBuilding(builderID)
-    if targetID == unitID then
-      if spectating or builders[builderID].owned then
-        local _, metal, _, energy = GetUnitResources(builderID)
-        metalUpkeep = metalUpkeep + metal
-        energyUpkeep = energyUpkeep + energy
-      end
-      currentBuildSpeed = currentBuildSpeed + builders[builderID].originalBuildSpeed
-    end
-  end
-
   local unitDef = UnitDefs[GetUnitDefID(unitID)]
-  
+  if not unitDef or not build then return end
+  local info = getConstruction(unitID)
+  local currentBuildSpeed = info.speed + (info.selfSpeed or 0)
+  local metalUpkeep, energyUpkeep = info.metal, info.energy
   local buildLeft = (1 - build) * unitDef.buildTime
   local time =  buildLeft / currentBuildSpeed
   
@@ -666,45 +634,15 @@ function constructionTooltip(unitID, originalTarget, build)
   return true
 end
 
-function drawConstructionTooltipResource(name, type, consumption, time, position, color)       
+function drawConstructionTooltipResource(name, type, consumption, time, position, color)
   drawText(name .. ": ", 0, position)
-  
-  local currentChange, lvl, storage, exp, alreadyInStall = getMyResources(type)
-  local changeWhenBuilding = currentChange
-
-  if metalMakersControled and type == "metal" then  
-    changeWhenBuilding = changeWhenBuilding - releasedMetal
-  end
-  
-  releasedMetal = 0
-  if metalMakersControled and type == "energy" and possibleMetalMakersUpkeep > 0 then     
-    local metalMakersUpkeep = getMetalMakersUpkeep()
-    if changeWhenBuilding < 0 then      
-      changeWhenBuilding = changeWhenBuilding + metalMakersUpkeep
-      
-      local releasedEnergy = 0
-      if changeWhenBuilding > 0 then
-        releasedEnergy = changeWhenBuilding
-        changeWhenBuilding = 0                
-      else
-        releasedEnergy = metalMakersUpkeep
-      end
-      releasedMetal = possibleMetalMakersProduction * releasedEnergy / possibleMetalMakersUpkeep      
-    end
-  end
-   
   drawText(numberToColorText(-consumption), 50, position)
-  local percent = 100 * consumption / exp, true
-  if percent > 100 then
-    percent = 100
-  elseif exp == 0 then
-    percent = 0
-  end
-  
-  if spectating then
-    return
-  end
-  
+  if spectating then return end
+
+  local currentChange, lvl, storage, exp, alreadyInStall = getMyResources(type)
+  if not currentChange then return end
+  local changeWhenBuilding = applyMetalMakers(type, currentChange)
+  local percent = exp == 0 and 0 or math.min(100, 100 * consumption / exp)
   drawText("(" .. format(percent, true) .. "%)", 80, position)
   
   if not hideBars then
@@ -730,7 +668,7 @@ function assistBuildingTooltip()
   
   if not build or build == 1 then
     if builders[unitID] then
-      targetID = getTargetsBuild(unitID)
+      local targetID = getTargetsBuild(unitID)
       if targetID then
         originalTarget = unitID
         unitID = targetID        
@@ -743,44 +681,23 @@ function assistBuildingTooltip()
     end
   end
   
-  if spectating or not selectedUnits or # selectedUnits == 0 then    
+  if spectating or #selectedBuilders == 0 then
     return constructionTooltip(unitID, originalTarget, build)
   end
-
-
-  local selectedBuilders = {}  
-  
-  for _, id in ipairs(selectedUnits) do    
-    if builders[id] then
-      selectedBuilders[id] = id
-    end
-  end
-
-  local alreadyBuilding = {}
-  local currentBuildSpeed = 0  
-  local releasedExpenditures = getSelectedUnitsUpkeep()  --{metal = 0, energy = 0}
-  
-  for builderID, _ in pairs(builders) do
-    local targetID = GetUnitIsBuilding(builderID)
-    if targetID == unitID and builderID ~= unitID then
-      alreadyBuilding[builderID] = builderID
-      currentBuildSpeed = currentBuildSpeed + builders[builderID].originalBuildSpeed
-      
-      if selectedBuilders[builderID] or isAlreadyInTable(builderID, selectedBuilders) then
-        selectedBuilders[builderID] = nil
-      end      
-    end
-  end
-  
-  local buildSpeed = getBuildersBuildSpeed(selectedBuilders)
-  
-  if buildSpeed == 0 then    
-    return constructionTooltip(unitID, originalTarget, build)
-  end   
-  
-  drawFrame(false)
-  
   local unitDef = UnitDefs[GetUnitDefID(unitID)]
+  if not unitDef or not build then return end
+  local info = getConstruction(unitID)
+  if not info.extraSpeed then
+    info.extraSpeed = getBuildersBuildSpeed(info.active)
+  end
+  local buildSpeed = info.extraSpeed
+  if buildSpeed == 0 then
+    return constructionTooltip(unitID, originalTarget, build)
+  end
+
+  local currentBuildSpeed = info.speed
+  local releasedExpenditures = getSelectedUnitsUpkeep()
+  drawFrame(false)
 
   local buildLeft = (1 - build) * unitDef.buildTime
   local currentTime
@@ -819,9 +736,17 @@ function registerUnit(unitID, unitDefID, unitTeam)
     
   local unitDef = UnitDefs[unitDefID]
   
-  if isBuilder(unitDef) then  
-  
-    builders[unitID] = {["buildSpeed"] = unitDef.buildSpeed, originalBuildSpeed = unitDef.buildSpeed, ['unitDef'] = unitDef, ["owned"] = (unitTeam == myTeamID), ["targetID"] = nil, ["guards"] = {}}
+  if not unitDef then return end
+  if isBuilder(unitDef) then
+    if builders[unitID] then return end
+    construction = nil
+    builders[unitID] = {
+      buildSpeed = unitDef.buildSpeed,
+      originalBuildSpeed = unitDef.buildSpeed,
+      unitDef = unitDef,
+      owned = unitTeam == myTeamID,
+      guards = {},
+    }
     
     if unitDef.customParams.iscommander then
       commanderBuildSpeed = unitDef.buildSpeed
@@ -833,20 +758,21 @@ function registerUnit(unitID, unitDefID, unitTeam)
     return
   end
   
-  echo(UnitDefs[unitDefID].humanName .. " registered")
+  if debug then echo(unitDef.humanName .. " registered") end
 end
 
 function registerMetalMaker(unitID, unitDef)
-  metalMakers[unitID] = unitDef.energyUpkeep
+  if metalMakers[unitID] then return end
+  metalMakers[unitID] = unitDef
+  resourcesFrame = nil
   possibleMetalMakersUpkeep = possibleMetalMakersUpkeep + unitDef.energyUpkeep
   possibleMetalMakersProduction = possibleMetalMakersProduction + unitDef.makesMetal    
 end
 
-function unregisterMetalMaker(unitID, unitDef)
-  if not unitDef then
-    unitDef = UnitDefs[GetUnitDefID(unitID)]
-  end
+function unregisterMetalMaker(unitID)
+  local unitDef = metalMakers[unitID]
   metalMakers[unitID] = nil
+  resourcesFrame = nil
   possibleMetalMakersUpkeep = possibleMetalMakersUpkeep - unitDef.energyUpkeep
   possibleMetalMakersProduction = possibleMetalMakersProduction - unitDef.makesMetal    
 end
@@ -860,27 +786,27 @@ function isBuilder(unitDef)
 end
 
 function unregisterUnit(unitID, unitDefID, unitTeam)
-  if builders[unitID] then 
-
+  if builders[unitID] then
     changeGuardTarget(unitID, nil)
-    local guards = builders[unitID].guards
-    for index, guardID in ipairs(guards) do
-      changeGuardTarget(guardID, nil)
-    end   
-
+    -- The whole chain has already been deducted from its parent. Detach
+    -- the children directly so a factory with many guards stays linear.
+    for _, guardID in ipairs(builders[unitID].guards) do
+      local guard = builders[guardID]
+      if guard and guard.targetID == unitID then guard.targetID = nil end
+    end
+    builders[unitID] = nil
+    if selectedBuilderSet[unitID] then selectionDirty = true end
+    invalidateBuilders()
   elseif metalMakers[unitID] then
-    
     unregisterMetalMaker(unitID)
-  
   else
     return
   end
-  
-  echo(UnitDefs[unitDefID].humanName .. " unregistered")
-  
+  if debug then echo(unitID .. " unregistered") end
 end
 
 function widget:UnitCreated(unitID, unitDefID, unitTeam)
+  if unitTeam == myTeamID then resourcesFrame = nil end
   registerUnit(unitID, unitDefID, unitTeam)
 end
 
@@ -888,23 +814,27 @@ function widget:UnitGiven(unitID, unitDefID, unitTeam, oldTeam)
   if unitTeam == myTeamID then
     if builders[unitID] then
       builders[unitID].owned = true
+      invalidateBuilders()
     else
-      local unitDef = UnitDefs[unitDefID]
-      if isMetalMaker(unitDef) then  
-        registerMetalMaker(unitID, unitDef)
-      end
+      registerUnit(unitID, unitDefID, unitTeam)
+      if builders[unitID] then selectionDirty = true end
     end
+    resourcesFrame = nil
   end
 end
 
 function widget:UnitDestroyed(unitID, unitDefID, unitTeam)
+  if unitTeam == myTeamID then resourcesFrame = nil end
   unregisterUnit(unitID, unitDefID, unitTeam)
 end
 
 function widget:UnitTaken(unitID, unitDefID, unitTeam, newTeam) 
   if unitTeam == myTeamID then
+    resourcesFrame = nil
     if builders[unitID] then
       builders[unitID].owned = false
+      if selectedBuilderSet[unitID] then selectionDirty = true end
+      invalidateBuilders()
       
     elseif metalMakers[unitID] then
       unregisterMetalMaker(unitID)
@@ -938,6 +868,7 @@ end
 function widget:TeamDied(teamID)
   if teamID == myTeamID and debug == false then
     spectating = true
+    construction = nil
   end
 end
 
