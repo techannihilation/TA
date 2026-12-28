@@ -2,11 +2,11 @@
 function widget:GetInfo()
     return {
         name      = "Anti Ranges (TechA)",
-        desc      = "Draws circle to show anti defence ranges (options: /antiranges_glow, antiranges_fade)",
+        desc      = "Show anti-nuke coverage and stockpile status (/antiranges_fade)",
         author    = "[teh]decay, Floris",
         date      = "25 january 2015",
         license   = "GNU GPL, v2 or later",
-        version   = 6,
+        version   = 7,
         layer     = 5,
         enabled   = true  --  loaded by default?
     }
@@ -39,305 +39,180 @@ local fadeOnCloseup        		= true
 local fadeStartDistance			= 3300
 
 --------------------------------------------------------------------------------
--- Speedups
---------------------------------------------------------------------------------
-
-local spGetActiveCommand		= Spring.GetActiveCommand
-local spGetMouseState			= Spring.GetMouseState
-local spTraceScreenRay			= Spring.TraceScreenRay
-local spPos2BuildPos			= Spring.Pos2BuildPos
-
-local glColor				= gl.Color
-local glDepthTest			= gl.DepthTest
-local glLineWidth			= gl.LineWidth
-local glDrawGroundCircle		= gl.DrawGroundCircle
-
-
-local spGetMyPlayerID			= Spring.GetMyPlayerID
-local spGetPlayerInfo			= Spring.GetPlayerInfo
-local spGetMyAllyTeamID			= Spring.GetMyAllyTeamID
-local spGetUnitDefID			= Spring.GetUnitDefID
-local spGetUnitPosition			= Spring.GetUnitPosition
-local spGetUnitVelocity			= Spring.GetUnitVelocity
-local spMarkerAddPoint			= Spring.MarkerAddPoint
-local spGetTeamUnits			= Spring.GetTeamUnits
-local spGetPositionLosState		= Spring.GetPositionLosState
-local spGetCameraPosition		= Spring.GetCameraPosition
-local spGetUnitStockpile		= Spring.GetUnitStockpile
-local spGetAllUnits    			= Spring.GetAllUnits
-
-local antiInLos					= {}
-local antiOutLos				= {}
-local antiToDraw        = {}
-local camX, camY, camZ = spGetCameraPosition()
-local lineWidthMinus = 1
-local lineOpacityMultiplier = 1
-local HighPing = false
-local update = 0.5
-
-local antiNukes = {
---Arm
-  [UnitDefNames["armscab"].id] = true,
-  [UnitDefNames["armamd"].id] = true,
-  [UnitDefNames["armamd1"].id] = true,
-  [UnitDefNames["armamd2"].id] = true,
-  [UnitDefNames["armcarry"].id] = true,
-  [UnitDefNames["armucar"].id] = true,
---Core
-  [UnitDefNames["cormabm"].id] = true,
-  [UnitDefNames["corfmd"].id] = true,
-  [UnitDefNames["corfmd1"].id] = true,
-  [UnitDefNames["corfmd2"].id] = true,
-  [UnitDefNames["corcarry"].id] = true,
-  [UnitDefNames["corucar"].id] = true,
---The lost legacy
-  [UnitDefNames["tllturtle"].id] = true,
-  [UnitDefNames["tllantinuke"].id] = true,
-  [UnitDefNames["tllantinuke1"].id] = true,
-  [UnitDefNames["tllantinuke2"].id] = true,
-  [UnitDefNames["tllcarry"].id] = true,
-  [UnitDefNames["tllucar"].id] = true,
---Talon
-  [UnitDefNames["talon_damascus"].id] = true,
-  [UnitDefNames["talon_damascus1"].id] = true,
-  [UnitDefNames["talon_carry"].id] = true,
-  [UnitDefNames["talon_damascus2"].id] = true,
-  [UnitDefNames["talon_tribulation"].id] = true,
-  --[UnitDefNames["talon_ucar"].id] = true,
---Gok
-  [UnitDefNames["gok_antinuke"].id] = true,
-  [UnitDefNames["gok_antinuke1"].id] = true,
-  [UnitDefNames["gok_antinuke2"].id] = true,
-  [UnitDefNames["gok_carry"].id] = true,
-  [UnitDefNames["gok_ucar"].id] = true,
-  [UnitDefNames["gok_morningstar"].id] = true,
---Rumad
-  [UnitDefNames["rumad_antinuke"].id] = true,
-  [UnitDefNames["rumad_antinuke1"].id] = true,
-  [UnitDefNames["rumad_antinuke2"].id] = true,
-  [UnitDefNames["rumad_mantinuke"].id] = true,
-}
-
-for unitDefID, _ in pairs(antiNukes) do
-	--Spring.Echo("coverage range =",WeaponDefs[UnitDefs[unitDefID].weapons[1].weaponDef].coverageRange)
-    antiNukes[unitDefID] = {coverageRange = WeaponDefs[UnitDefs[unitDefID].weapons[1].weaponDef].coverageRange}
+-- Recoil picks the stockpiled interceptor irrespective of its weapon slot.
+-- TechA uses masks 1 and 4 for strategic missiles, and 16 for MDS.
+local antiNukes = {}
+for defID, def in pairs(UnitDefs) do
+    local weapon = WeaponDefs[def.stockpileWeaponDef]
+    if weapon and (weapon.interceptor == 1 or weapon.interceptor == 4) then
+        antiNukes[defID] = {coverageRange = weapon.coverageRange, mobile = not def.isImmobile}
+    end
 end
 
---------------------------------------------------------------------------------
--- Callins
---------------------------------------------------------------------------------
+local antiToDraw = {}
+local allyTeam, fullView
+local highPing = false
+local getPosition = Spring.GetUnitPosition
+local isSphereInView = Spring.IsSphereInView
+local glColor = gl.Color
+local glLineWidth = gl.LineWidth
+local glDrawGroundCircle = gl.DrawGroundCircle
+
+local function stockpileColor(count)
+    if not count then return enemyStockpileColor end
+    if count == 0 then return emptyStockpileColor end
+    if count == 1 then return filledStockpileColor end
+    if count < 6 then return multiStockpileColor end
+    return plentyStockpileColor
+end
+
+local function track(id, defID)
+    local anti = antiNukes[defID]
+    if not anti then
+        if antiToDraw[id] then antiToDraw[id] = nil end
+        return
+    end
+    local x, y, z = getPosition(id)
+    if not x then
+        antiToDraw[id] = nil
+        return
+    end
+    antiToDraw[id] = {
+        x = x, y = y, z = z,
+        defID = defID, mobile = anti.mobile, inLos = true,
+        coverageRange = anti.coverageRange,
+        circleColor = stockpileColor(Spring.GetUnitStockpile(id)),
+    }
+end
+
+function widget:UnitCreated(id, defID)
+    track(id, defID)
+end
+
+widget.UnitGiven = widget.UnitCreated
+
+function widget:UnitDestroyed(id)
+    if antiToDraw[id] then antiToDraw[id] = nil end
+end
+
+function widget:UnitEnteredLos(id)
+    if not fullView then track(id, Spring.GetUnitDefID(id)) end
+end
+
+function widget:UnitLeftLos(id)
+    local anti = antiToDraw[id]
+    if anti and not fullView then
+        -- Keep only the last sighting. Radar cannot update this position.
+        anti.inLos = false
+        anti.circleColor = enemyStockpileColor
+    end
+end
+
+widget.UnitTaken = widget.UnitLeftLos
+
+function widget:StockpileChanged(id, defID, team, weaponNum, oldCount, count)
+    local anti = antiToDraw[id]
+    if anti and anti.inLos then anti.circleColor = stockpileColor(count) end
+end
+
+function widget:GameFrame(frame)
+    local check = frame % 15 == 0
+    for id, anti in pairs(antiToDraw) do
+        if not anti.inLos then
+            if check then
+                local _, visible = Spring.GetPositionLosState(anti.x, anti.y, anti.z)
+                if visible then antiToDraw[id] = nil end
+            end
+        elseif check and Spring.GetUnitDefID(id) ~= anti.defID then
+            -- UnitDestroyed only reaches allies and full-view spectators.
+            antiToDraw[id] = nil
+        else
+            if anti.mobile then
+                local x, y, z = getPosition(id)
+                if x then
+                    anti.x, anti.y, anti.z = x, y, z
+                else
+                    antiToDraw[id] = nil
+                end
+            end
+            -- Direct SetUnitStockpile calls bypass StockpileChanged.
+            if check then anti.circleColor = stockpileColor(Spring.GetUnitStockpile(id)) end
+        end
+    end
+end
 
 function widget:DrawWorldPreUnit()
-  if Spring.IsGUIHidden() or HighPing then return end
-
-  for uID, pos in pairs(antiToDraw) do
-    drawCircle(uID, pos.coverageRange, pos.x, pos.y, pos.z, pos.circleColor)
-  end
-end
-
-function drawCircle(uID, coverageRange, x, y, z, circleColor)
-  if lineOpacityMultiplier > 0 then
-    glDepthTest(true)
-    glColor(circleColor[1],circleColor[2],circleColor[3], .5*lineOpacityMultiplier)
-    glLineWidth(3-lineWidthMinus)
-    glDrawGroundCircle(x, y, z, coverageRange, 64)
-  end
-end
-
-function widget:UnitEnteredLos(unitID)
-    local unitDefId = spGetUnitDefID(unitID)
-    processVisibleUnit(unitID, unitDefId)
-end
-
-function lineOpacity(x,y,z)
-   local xDifference = camX - x
-   local yDifference = camY - y
-   local zDifference = camZ - z
-   local camDistance = math.sqrt(xDifference*xDifference + yDifference*yDifference + zDifference*zDifference)
-   lineWidthMinus = (camDistance/fadeStartDistance)
-        if lineWidthMinus > 2 then
-                lineWidthMinus = 2
-        end
-        lineOpacityMultiplier = 1
-        if fadeOnCloseup then
-                lineOpacityMultiplier = (camDistance - fadeStartDistance) / 1800
-                if lineOpacityMultiplier > 1 then
-                        lineOpacityMultiplier = 1
+    if highPing or not next(antiToDraw) or Spring.IsGUIHidden() then return end
+    local cx, cy, cz = Spring.GetCameraPosition()
+    local drawing = false
+    for _, anti in pairs(antiToDraw) do
+        local x, y, z = anti.x, anti.y, anti.z
+        if isSphereInView(x, y, z, anti.coverageRange) then
+            local dx, dy, dz = cx - x, cy - y, cz - z
+            local distance = math.sqrt(dx*dx + dy*dy + dz*dz)
+            if not fadeOnCloseup or distance > fadeStartDistance then
+                if not drawing then
+                    gl.DepthTest(true)
+                    drawing = true
                 end
+                local fade = fadeOnCloseup and math.min(1, (distance - fadeStartDistance) / 1800) or 1
+                local color = anti.circleColor
+                glColor(color[1], color[2], color[3], 0.5 * opacityMultiplier * fade)
+                glLineWidth(3 - math.min(2, distance / fadeStartDistance))
+                glDrawGroundCircle(x, y, z, anti.coverageRange, 64)
+            end
         end
-        lineOpacityMultiplier = lineOpacityMultiplier * opacityMultiplier
-        --Spring.Echo(camDistance,lineWidthMinus,lineOpacityMultiplier)
-	return lineWidthMinus,lineOpacityMultiplier
+    end
+    if drawing then
+        glLineWidth(1)
+        glColor(1, 1, 1, 1)
+        gl.DepthTest(false)
+    end
 end
 
-function Stockpile(unitID)
-		local numStockpiled,_,_ = spGetUnitStockpile(unitID)
-                local circleColor = enemyStockpileColor
-
-                if numStockpiled and numStockpiled == 0 then
-                        circleColor = emptyStockpileColor
-                elseif numStockpiled and numStockpiled == 1 then
-                        circleColor = filledStockpileColor
-                elseif numStockpiled and numStockpiled > 1 and numStockpiled < 6 then
-                        circleColor = multiStockpileColor
-                elseif numStockpiled and numStockpiled > 5 then
-                        circleColor = plentyStockpileColor
+function widget:PlayerChanged()
+    local _, full = Spring.GetSpectatingState()
+    local ally = Spring.GetMyAllyTeamID()
+    if ally == allyTeam and full == fullView then return end
+    allyTeam, fullView = ally, full
+    antiToDraw = {}
+    for _, team in ipairs(Spring.GetTeamList()) do
+        for defID, ids in pairs(Spring.GetTeamUnitsSorted(team)) do
+            if antiNukes[defID] then
+                -- Recoil's indices within each definition can be sparse.
+                for _, id in pairs(ids) do
+                    local state = Spring.GetUnitLosState(id, nil, true)
+                    if fullView or (state and state % 2 == 1) then track(id, defID) end
                 end
-		return circleColor
-end
-
-function processVisibleUnit(unitID, unitDefId)
-    if antiNukes[unitDefId] then
-        local x, y, z = spGetUnitPosition(unitID)
-        local pos = {}
-        pos["x"] = x
-        pos["y"] = y
-        pos["z"] = z
-        pos.coverageRange = antiNukes[unitDefId].coverageRange
-		    pos.circleColor = Stockpile(unitID)
-        antiInLos[unitID] = pos
-        antiOutLos[unitID] = nil
-        if x ~= nil and y ~= nil and z ~= nil then
-          antiToDraw[unitID] = pos
+            end
         end
     end
 end
 
-function DrawStatus(_,_,ping)
-    HighPing = ping
-end
-
-function widget:UnitLeftLos(unitID)
-    local unitDefId = spGetUnitDefID(unitID)
-    if antiNukes[unitDefId] then
-        local x, y, z = spGetUnitPosition(unitID)
-        local pos = {}
-        pos["x"] = x or antiInLos[unitID].x
-        pos["y"] = y or antiInLos[unitID].y
-        pos["z"] = z or antiInLos[unitID].z
-        pos.coverageRange = antiNukes[unitDefId].coverageRange
-		    pos.circleColor = Stockpile(unitID)
-        antiOutLos[unitID] = pos
-        antiInLos[unitID] = nil
-        if x ~= nil and y ~= nil and z ~= nil then
-          antiToDraw[unitID] = pos
-        end
-    end
-end
-
-function widget:UnitCreated(unitID, unitDefID, teamID, builderID)
-    processVisibleUnit(unitID, unitDefID)
-end
-
-function widget:UnitTaken(unitID, unitDefID, unitTeam, newTeam)
-    processVisibleUnit(unitID, unitDefID)
-end
-
-function widget:UnitGiven(unitID, unitDefID, unitTeam, oldTeam)
-    processVisibleUnit(unitID, unitDefID)
-end
-
-local timeCounter = math.huge -- force the first update
-function widget:Update(deltaTime)
-  if (timeCounter < update) then
-    timeCounter = timeCounter + deltaTime
-    return
-  end
-  timeCounter = 0
-
-  for unitID, _ in pairs(antiInLos) do
-    if not spGetUnitDefID(unitID) then
-      antiInLos[unitID] = nil -- has died
-      antiToDraw[unitID] = nil
-    end
-  end
-  camX, camY, camZ = spGetCameraPosition()
-  for uID, pos in pairs(antiInLos) do
-  local x, y, z = spGetUnitPosition(uID)
-  if x ~= nil and y ~= nil and z ~= nil and Spring.IsSphereInView(x, y, z, pos[4]) then
-  lineOpacity(x,y,z)
-	local unitDefId = spGetUnitDefID(uID)
-	local pos = {}
-    pos["x"] = x
-    pos["y"] = y
-    pos["z"] = z
-	if antiNukes[unitDefId] == nil then
-	  Spring.Echo("nix its", unitDefId,"    Valid unitid ",Spring.ValidUnitID(uID))
-	  return
-	end
-	pos.coverageRange = antiNukes[unitDefId].coverageRange
-	pos.circleColor = Stockpile(uID)
-	antiInLos[uID] = pos
-    end
-  end
-  for uID, pos in pairs(antiInLos) do
-    local _, inLos, _ = spGetPositionLosState(pos.x, pos.y, pos.z)
-    if not inLos then
-      antiOutLos[uID] = pos
-      antiInLos[uID] = nil
-    end
-  end
-  for uID, pos in pairs(antiOutLos) do
-    local _, inLos, _ = spGetPositionLosState(pos.x, pos.y, pos.z)
-    if inLos then
-      antiOutLos[uID] = nil
-      antiInLos[uID] = pos
-    end
-  end
-  if x ~= nil and y ~= nil and z ~= nil then
-    antiToDraw[unitID] = pos
-  end
-end
-
-function widget:GameFrame(n)
-
+local function drawStatus(_, _, ping)
+    highPing = ping
 end
 
 function widget:Initialize()
-        widgetHandler:RegisterGlobal('DrawManager_anti_ranges', DrawStatus)
-	checkAllUnits()
-end
-
-function widget:PlayerChanged(playerID)
-	checkAllUnits()
-end
-
-function checkAllUnits()
-    local _, _, spec, teamId = spGetPlayerInfo(spGetMyPlayerID())
-
-	antiInLos				= {}
-	antiOutLos				= {}
-
-	local allUnits = spGetAllUnits()
-        for _, unitID in ipairs(allUnits) do
-	    local unitDefId = spGetUnitDefID(unitID)
-	    processVisibleUnit(unitID, unitDefId)
-    end
+    widgetHandler:RegisterGlobal('DrawManager_anti_ranges', drawStatus)
+    self:PlayerChanged()
 end
 
 function widget:Shutdown()
-  widgetHandler:DeregisterGlobal('DrawManager_anti_ranges', DrawStatus)
+    widgetHandler:DeregisterGlobal('DrawManager_anti_ranges')
 end
---------------------------------------------------------------------------------
 
-function widget:GetConfigData(data)
-    savedTable = {}
-    savedTable.fadeOnCloseup		= fadeOnCloseup
-    return savedTable
+function widget:GetConfigData()
+    return {fadeOnCloseup = fadeOnCloseup}
 end
 
 function widget:SetConfigData(data)
-    if data.fadeOnCloseup ~= nil 		then  fadeOnCloseup			= data.fadeOnCloseup end
+    if data.fadeOnCloseup ~= nil then fadeOnCloseup = data.fadeOnCloseup end
 end
 
 function widget:TextCommand(command)
-    --Spring.Echo(command)
-    if (string.find(command, "antiranges_fade") == 1  and  string.len(command) == 15) then
-		fadeOnCloseup = not fadeOnCloseup
-		if fadeOnCloseup then
-			Spring.Echo("Anti Ranges:  Fade-out on closeup enabled")
-		else
-			Spring.Echo("Anti Ranges:  Fade-out on closeup disabled")
-		end
-	end
+    if command == "antiranges_fade" then
+        fadeOnCloseup = not fadeOnCloseup
+        Spring.Echo("Anti Ranges:  Fade-out on closeup " .. (fadeOnCloseup and "enabled" or "disabled"))
+    end
 end
