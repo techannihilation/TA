@@ -156,24 +156,12 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer)
   
   if (UnitDefs[unitDefID] == nil) then return end
     
-  if paralyzer then
-    if unitParalyze[unitID] then
-      unitParalyze[unitID].damage = (unitParalyze[unitID].damage + damage)
-    end
-    return
-  elseif unitDamage[unitID] then
-    unitDamage[unitID].damage = (unitDamage[unitID].damage + damage)
-    return
-  end
-    
-  if paralyze then 
-    unitParalyze[unitID] = {}
-    unitParalyze[unitID].damage = damage
-    unitParalyze[unitID].time = (lastTime + 0.1)
+  local pending = paralyzer and unitParalyze or unitDamage
+  local entry = pending[unitID]
+  if entry then
+    entry.damage = entry.damage + damage
   else
-    unitDamage[unitID] = {}
-    unitDamage[unitID].damage = damage
-    unitDamage[unitID].time = (lastTime + 0.1)
+    pending[unitID] = {damage = damage, time = lastTime + 0.1}
   end
 end
 
