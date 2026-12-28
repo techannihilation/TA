@@ -157,33 +157,33 @@ const ShadowQuality shadowQualityPresets[SHADOW_QUALITY_PRESETS] = ShadowQuality
 /***********************************************************************/
 // Varyings
 in Data {
-	vec3 pieceVertexPosOrig;
-	vec4 worldVertexPos; //.w contains cloakTime
+	CUS_SAMPLE vec3 pieceVertexPosOrig;
+	CUS_SAMPLE vec4 worldVertexPos; //.w contains cloakTime
 	// TBN matrix components
-	vec3 worldNormal;
+	CUS_SAMPLE vec3 worldNormal;
 	#ifdef CUS_CONSTANT_NORMAL
-		vec3 lightingNormal;
+		CUS_SAMPLE vec3 lightingNormal;
 	#else
-		vec3 worldTangent;
-		vec3 worldBitangent;
+		CUS_SAMPLE vec3 worldTangent;
+		CUS_SAMPLE vec3 worldBitangent;
 	#endif
 
-	vec2 uvCoords;
+	CUS_SAMPLE vec2 uvCoords;
 	flat uint paletteAndSelection;
 	#ifdef CUS_CONSTRUCTION
-		vec3 buildPos;
+		CUS_SAMPLE vec3 buildPos;
 		flat vec4 buildParams;
 	#endif
-	float selectionFacing;
+	CUS_SAMPLE float selectionFacing;
 
 	// shadowPosition
-	vec4 shadowVertexPos;
+	CUS_SAMPLE vec4 shadowVertexPos;
 
 
 	//vec3 debugvarying; // for passing through debug garbage
 	// auxilary varyings
-	float aoTerm;
-	float fogFactor;
+	CUS_SAMPLE float aoTerm;
+	CUS_SAMPLE float fogFactor;
 	flat float selfIllumMod;
 	flat float healthFraction;
 	flat int unitID;
@@ -837,7 +837,7 @@ vec4 buildField(int mode, vec3 localPos, vec3 buildNormal) {
 	if (mode == 5) { // GOK hex plates
 		d += t * 19.0;
 		if (d < 0.0 || d > 77.0) return vec4(d, 0.0, 0.0, -1.0);
-		vec2 coord = face / 17.0;
+		vec2 coord = face / 4.25;
 		vec2 cell = buildHex(coord);
 		float seed = buildNoise(vec3(floor((coord - cell) * 4.0 + 0.01), 0.0));
 		d -= 19.0 * seed;
@@ -869,52 +869,11 @@ vec4 buildSurface(int mode, out vec3 buildNormal) {
 	}
 	vec4 surface = buildField(mode, buildPos, buildNormal);
 #ifdef CUS_BUILD_MSAA
-	// A clipped triangle may cover samples even when its centre is hidden.
+	// The rasterizer clips the flat ARM front. Irregular fronts and distant
+	// models use the interpolated position of this sample for the cut below.
 	if (mode == 1) {
 		surface.x = max(0.0, surface.x);
 		return surface;
-	}
-	// Distant models have a planar front. Test only its one-pixel edge.
-	if (mode > 6) {
-		float d = surface.x;
-		if (gl_NumSamples > 1 && abs(d) <= 0.5 * fwidth(d)) {
-			float cut = t * buildParams.z;
-			int mask = 0;
-			for (int i = 0; i < gl_NumSamples; ++i) {
-				if (interpolateAtSample(buildPos, i).y <= cut) mask |= 1 << i;
-			}
-			if (mask == 0) discard;
-			gl_SampleMask[0] = mask;
-			surface.x = max(0.0, d);
-		}
-		if (surface.x < 0.0) discard;
-		return surface;
-	}
-
-	// Only the irregular band can mix hidden and visible samples.
-	// Below it even the latest tile is complete. Include half a pixel
-	// so sloped faces and cell boundaries cannot lose a covered sample.
-	float h = buildParams.z;
-	float low;
-	if (mode == 2) low = (floor(t * 12.9 - 1.8) + 1.0) * (h / 11.0);
-	else if (mode == 3) low = t * (h + 24.0) - 24.0;
-	else if (mode == 4) low = t * (h + 14.0) - 14.0;
-	else if (mode == 5) low = t * (h + 19.0) - 19.0;
-	else low = (t * 1.22 - 0.218) * h;
-	float upper = buildPos.y + 0.5 * fwidth(buildPos.y);
-	if (gl_NumSamples > 1 && upper >= low) {
-		// Evaluate just coverage at real sample positions. Material and
-		// lighting still run once, including on partially covered pixels.
-		int mask = 0;
-		for (int i = 0; i < gl_NumSamples; ++i) {
-			vec4 part = buildField(mode, interpolateAtSample(buildPos, i), buildNormal);
-			if (part.x >= 0.0) {
-				mask |= 1 << i;
-				if (surface.x < 0.0) surface = part;
-			}
-		}
-		if (mask == 0) discard;
-		gl_SampleMask[0] = mask;
 	}
 #endif
 	if (surface.x < 0.0) discard;
@@ -997,10 +956,6 @@ void main(void){
 	#line 30540
 
 	#ifdef CUS_CONSTRUCTION
-		#ifdef CUS_BUILD_MSAA
-			// Completed models can share this program with nanoframes.
-			gl_SampleMask[0] = -1;
-		#endif
 		int buildMode = int(buildParams.x);
 		vec4 surface = vec4(-1.0);
 		vec3 buildNormal;
