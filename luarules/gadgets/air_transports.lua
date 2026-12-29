@@ -48,12 +48,23 @@ end
 -- add transports to table when they load a unit
 function gadget:UnitLoaded(unitId, unitDefId, unitTeam, transportId, transportTeam)
 	local ud = UnitDefs[Spring.GetUnitDefID(transportId)]
-	if ud.canFly and not airTransports[transportId] then
+	if ud and ud.canFly then
 		airTransports[transportId] = ud
 
 		-- update allowed speed
 		updateAllowedSpeed(transportId, ud)
 	end
+end
+
+function gadget:Initialize()
+    if Spring.GetGameFrame() <= 0 then return end
+    for _, id in ipairs(Spring.GetAllUnits()) do
+        local def = UnitDefs[Spring.GetUnitDefID(id)]
+        if def.canFly and def.isTransport and Spring.GetUnitIsTransporting(id)[1] then
+            airTransports[id] = def
+            updateAllowedSpeed(id, def)
+        end
+    end
 end
 
 -- cleanup transports and unloaded unit tables when destroyed
@@ -82,14 +93,15 @@ end
 
 function gadget:UnitUnloaded(unitId, unitDefId, teamId, transportId)
 	local ud = UnitDefs[Spring.GetUnitDefID(transportId)]
-	if ud.canFly then
-		if airTransports[transportId] and not Spring.GetUnitIsTransporting(transportId)[1] then
+	if ud and ud.canFly then
+		if not Spring.GetUnitIsTransporting(transportId)[1] then
 			-- transport is empty, cleanup tables
 			airTransports[transportId] = nil
 			airTransportMaxSpeeds[transportId] = nil
 		else
 			-- update allowed speed
-			updateAllowedSpeed(transportId, airTransports[transportId])
+			airTransports[transportId] = ud
+			updateAllowedSpeed(transportId, ud)
 		end
 	end
 end

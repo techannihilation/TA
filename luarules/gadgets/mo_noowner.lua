@@ -23,8 +23,7 @@ if not gadgetHandler:IsSyncedCode() then
 	return
 end
 
-local enabled = tonumber(Spring.GetModOption("mo_noowner") or 0)
-if enabled == 0 then
+if not Spring.GetModOptions().mo_noowner then
 	return false
 end
 
@@ -81,13 +80,13 @@ local function iterTeams()
 end
 
 local function getTeamControlState(teamID)
-	if teamID == gaiaID or GetTeamLuaAI(teamID) ~= "" then
+	if teamID == gaiaID or (GetTeamLuaAI(teamID) or "") ~= "" then
 		return false, false
 	end
 
 	local players     = GetPlayerList(teamID) or {}
 	local noneControl = true
-	local allResigned = true
+	local allResigned = #players > 0
 
 	for _, pID in ipairs(players) do
 		local _, active, spectating = GetPlayerInfo(pID)
@@ -103,8 +102,8 @@ local function getTeamControlState(teamID)
 		allResigned = false
 		local hostID = select(3, GetAIInfo(teamID))
 		if hostID then
-			local _, hostActive, hostSpec = GetPlayerInfo(hostID)
-			if hostActive and not hostSpec then
+			local _, hostActive = GetPlayerInfo(hostID)
+			if hostActive then
 				noneControl = false
 			end
 		end

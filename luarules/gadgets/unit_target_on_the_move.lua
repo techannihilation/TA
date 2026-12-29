@@ -19,7 +19,7 @@ CMD.CMD_UNIT_SET_TARGET_NO_GROUND = CMD_UNIT_SET_TARGET_NO_GROUND
 CMD[CMD_UNIT_SET_TARGET_NO_GROUND] = 'UNIT_SET_TARGET_NO_GROUND'
 CMD.UNIT_SET_TARGET = CMD_UNIT_SET_TARGET
 CMD[CMD_UNIT_SET_TARGET] = 'UNIT_SET_TARGET'
-CMD.UNIT_CANCEL_TARGET = CMD_UNIT_SET_TARGET
+CMD.UNIT_CANCEL_TARGET = CMD_UNIT_CANCEL_TARGET
 CMD[CMD_UNIT_CANCEL_TARGET] = 'UNIT_CANCEL_TARGET'
 CMD.UNIT_SET_TARGET_RECTANGLE = CMD_UNIT_SET_TARGET_RECTANGLE
 CMD[CMD_UNIT_SET_TARGET_RECTANGLE] = 'UNIT_SET_TARGET_RECTANGLE'
@@ -219,7 +219,7 @@ local unitCancelTargetCmdDesc = {
 	end
 
 	local function distance(posA, posB)
-		diag(posA[1] - posB[1], posA[2] - posB[2], posA[3] - posB[3])
+		return diag(posA[1] - posB[1], posA[2] - posB[2], posA[3] - posB[3])
 	end
 
 	--------------------------------------------------------------------------------
@@ -286,7 +286,8 @@ local unitCancelTargetCmdDesc = {
 		unitTargets[unitID] = nil
 	end
 
-	function removeTarget(unitID, index)
+	local function removeTarget(unitID, index)
+		if not unitTargets[unitID].targets[index] then return end
 		tremove(unitTargets[unitID].targets, index)
 		if #unitTargets[unitID].targets == 0 then
 			removeUnit(unitID)
@@ -485,26 +486,13 @@ local unitCancelTargetCmdDesc = {
 				elseif #cmdParams == 1 and cmdOptions.alt then
 					--it's a position in the queue
 					removeTarget(unitID, cmdParams[1])
-				elseif #cmdParams == 1 and not cmdOptions.alt then
-					--target is unitID
-					for index, val in ipairs(unitTargets[unitID].targets) do
-						if tonumber(val) then
-							--element is a unitID
-							if val == cmdParams[1] then
-								removeTarget(unitID, index)
-								break
-							end
-						end
-					end
-				elseif #cmdParams == 3 then
-					--target is a location
-					for index, val in ipairs(unitTargets[unitID].targets) do
-						if not tonumber(val) and val then
-							--element is not a unitID
-							if distance(val, cmdParams) < deleteMaxDistance then
-								removeTarget(unitID, index)
-								break
-							end
+				elseif #cmdParams == 1 or #cmdParams == 3 then
+					for index, record in ipairs(unitTargets[unitID].targets) do
+						local target = record.target
+						if (#cmdParams == 1 and target == cmdParams[1]) or
+						   (#cmdParams == 3 and type(target) == "table" and distance(target, cmdParams) < deleteMaxDistance) then
+							removeTarget(unitID, index)
+							break
 						end
 					end
 				end
@@ -525,11 +513,7 @@ local unitCancelTargetCmdDesc = {
 		pausedTargets[unitID] = nil
 	end
 
-	function gadget:UnitCmdDone(unitID, unitDefID, teamID, cmdID, cmdTag, cmdParams, cmdOptions)
-		if type(cmdOptions) ~= 'table' then
-			-- does UnitCmdDone always returns number instead of table?
-			cmdOptions = {}
-		end
+	function gadget:UnitCmdDone(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions, cmdTag)
 		processCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions)
 		if cmdID == CMD_STOP then
 			if unitTargets[unitID] and not unitTargets[unitID].ignoreStop then
@@ -704,7 +688,7 @@ else	-- UNSYNCED
 		if not targetList[unitID] then
 			return
 		end
-		targetList[unitID].targetIndex = index
+		targetList[unitID].currentIndex = index
 	end
 
 	function handleUnitTargetDrawEvent(_, _, params)
@@ -766,7 +750,7 @@ else	-- UNSYNCED
 		local _, _, _, x1, y1, z1 = spGetUnitPosition(unitID, true)
 		glVertex(x1, y1, z1)
 		--TODO: show cursor animation at target point
-		drawTargetCommand(unitData.targets[unitData.targetIndex], myTeam, myAllyTeam)
+		drawTargetCommand(unitData.targets[unitData.currentIndex], myTeam, myAllyTeam)
 	end
 
 	local function drawTargetQueue(unitID, unitData, myTeam, myAllyTeam)
@@ -792,7 +776,7 @@ else	-- UNSYNCED
 					end
 					glColor(queueColour)
 					glBeginEnd(GL_LINE_STRIP, drawTargetQueue, unitID, unitData, myTeam, myAllyTeam)
-					if unitData.targetIndex then
+					if unitData.currentIndex then
 						glColor(commandColour)
 						glBeginEnd(GL_LINES, drawCurrentTarget, unitID, unitData, myTeam, myAllyTeam)
 					end

@@ -242,7 +242,7 @@ function M.Create(metadata,teams,metalSpots,geoSpots)
 						for facing=0,lastFacing do
 							if Allowed(ai,defID,x,z,facing) then
 								local y=S.GetGroundHeight(x,z)
-								if S.TestBuildOrder(defID,x,y,z,facing)>0 then return x,y,z,facing end
+								if CallAsTeam(ai.teamID, S.TestBuildOrder, defID,x,y,z,facing)>0 then return x,y,z,facing end
 							end
 						end
 					end
@@ -263,7 +263,7 @@ function M.Create(metadata,teams,metalSpots,geoSpots)
 						for facing=0,lastFacing do
 							if Allowed(ai,defID,x,z,facing) then
 								local y=S.GetGroundHeight(x,z)
-								if S.TestBuildOrder(defID,x,y,z,facing)>0 then return x,y,z,facing end
+								if CallAsTeam(ai.teamID, S.TestBuildOrder, defID,x,y,z,facing)>0 then return x,y,z,facing end
 							end
 						end
 					end

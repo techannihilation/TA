@@ -70,33 +70,19 @@ function gadget:UnitDestroyed(unitID)
 end
 
 function gadget:GameFrame(n)
- if n % 20 == 0 then
-    for unitid, dist in pairs(autocapture_enabled) do
-        local cmds = Spring.GetUnitCommands(unitid,5)
-        if #cmds > 0 and cmds[1].id == CMD.CAPTURE then
-            --Spring.Echo("Already capturing")
-
-        else
-            local x,y,z = Spring.GetUnitPosition(unitid)
-            local myally = Spring.GetUnitAllyTeam(unitid)
-            --Spring.Echo("Checking "..unitid.." "..x.." "..z.." "..dist)
-            local targets = CallAsTeam(Spring.GetUnitTeam(unitid), Spring.GetUnitsInCylinder, x, z, dist)
-            for i,target in ipairs(targets) do
-                if Spring.GetUnitAllyTeam(target) ~= myally then
-                    --Spring.Echo(target)
-                      --//copy command queue
-                    local cmds = Spring.GetUnitCommands(unitid,5) --only copy last 4 command as first is skipped
-
-                    Spring.GiveOrderToUnit(unitid, CMD.CAPTURE, { target}, {""})
-                    for i = 1, #cmds do  -- skip the first command (CMD_MORPH)
-                        local cmd = cmds[i]
-                        Spring.GiveOrderToUnit(unitid, cmd.id, cmd.params, {"shift"})
-                    end
-
-                    break -- Only queue ONE capture command
+    if n % 20 ~= 0 then return end
+    for id, distance in pairs(autocapture_enabled) do
+        if Spring.GetUnitCurrentCommand(id) ~= CMD.CAPTURE then
+            local x, _, z = Spring.GetUnitPosition(id)
+            local ally = Spring.GetUnitAllyTeam(id)
+            local targets = CallAsTeam(Spring.GetUnitTeam(id), Spring.GetUnitsInCylinder, x, z, distance)
+            for _, target in ipairs(targets) do
+                if Spring.GetUnitAllyTeam(target) ~= ally then
+                    -- ALT addresses queue position zero, preserving all existing tags and options.
+                    Spring.GiveOrderToUnit(id, CMD.INSERT, {0, CMD.CAPTURE, 0, target}, CMD.OPT_ALT)
+                    break
                 end
             end
         end
     end
- end
 end

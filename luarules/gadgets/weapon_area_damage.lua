@@ -190,7 +190,7 @@ end
 
 function gadget:Initialize()
 	for w,_ in pairs(weaponInfo) do
-		Script.SetWatchWeapon(w, true)
+		Script.SetWatchExplosion(w, true)
 	end
 end
 

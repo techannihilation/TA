@@ -18,160 +18,92 @@ function gadget:GetInfo()
 end
 
 
--- SYNC-SIDE ONLY ---------------------------------------------------------------
-if not gadgetHandler:IsSyncedCode() then return end
+if not gadgetHandler:IsSyncedCode() then return false end
 
---------------------------------------------------------------------------------
---  Helpers
---------------------------------------------------------------------------------
-local echo = function(...) Spring.Echo("\255\255\180\000[ComEnds]\008", ...) end
+local mode = Spring.GetModOptions().deathmode
+if mode ~= "com" and mode ~= "own_com" then return false end
 
-local GetAllyTeamID = Spring.GetTeamAllyTeamID
-local deathmode = Spring.GetModOptions().deathmode
+local commanders = VFS.Include("luarules/configs/comDefIDs.lua")
+local gaia = Spring.GetGaiaTeamID()
+local owners, counts, pending = {}, {}, {}
 
-local function TeamIsDead(teamID)
-  local _, _, isDead = Spring.GetTeamInfo(teamID, false)
-  return isDead
-end
-
-
---------------------------------------------------------------------------------
---  Commander look-up
---------------------------------------------------------------------------------
-local comDefs = assert(VFS.Include("luarules/configs/comDefIDs.lua"),
-                       "Missing configs/comDefIDs.lua (list of commander UnitDefIDs)")
-
---------------------------------------------------------------------------------
---  Book-keeping tables
---------------------------------------------------------------------------------
-local gaiaID              = Spring.GetGaiaTeamID()
-local aliveComCount       = {}   -- allyTeamID -> integer
-local aliveTeamComCount   = {}   -- teamID     -> integer
-local commanderDeathQueue = {}   -- unitID     -> {team,x,z}
-
---------------------------------------------------------------------------------
---  Core logic
---------------------------------------------------------------------------------
-local function commanderDeath(teamID, x, z)
-  local ally = GetAllyTeamID(teamID)
-  aliveComCount    [ally]  = aliveComCount    [ally]  - 1
-  aliveTeamComCount[teamID] = aliveTeamComCount[teamID] - 1
-
-  ----------------------------------------------------------------------
-  --  own_com  ->  eliminate *this* team if it lost every commander
-  ----------------------------------------------------------------------
-  if deathmode == "own_com" and aliveTeamComCount[teamID] <= 0 then
-    if not TeamIsDead(teamID) then
-      echo(("Team %d lost its last commander at <%d,%d> -> eliminated.")
-           :format(teamID, x or 0, z or 0))
-      Spring.KillTeam(teamID)
+-- UnitGiven is the committed half of a transfer. Recoil also emits UnitTaken.
+-- Change the ledger immediately, then decide defeat once all replacements settle.
+local function setOwner(id, team)
+    local previous = owners[id]
+    if previous == team then return end
+    if previous then
+        counts[previous] = counts[previous] - 1
+        pending[previous] = true
     end
-  end
+    owners[id] = team
+    if team then counts[team] = (counts[team] or 0) + 1 end
+end
 
-  ----------------------------------------------------------------------
-  --  both modes  ->  eliminate ally-team if NO commanders remain
-  ----------------------------------------------------------------------
-  if aliveComCount[ally] <= 0 then
-    echo(("Ally-team %d has no commanders left -> all its teams resign."):format(ally))
-    for _, t in ipairs(Spring.GetTeamList(ally)) do
-      if not TeamIsDead(t) then Spring.KillTeam(t) end
+function gadget:UnitCreated(id, defID, team)
+    if commanders[defID] then
+        if team == gaia then team = nil end
+        setOwner(id, team)
     end
-  else
-    --echo(("Commander down!  Ally-team %d: %d remaining  |  Team %d: %d remaining"):format(ally, aliveComCount[ally], teamID, aliveTeamComCount[teamID]))
-  end
 end
 
+gadget.UnitGiven = gadget.UnitCreated
 
---------------------------------------------------------------------------------
---  Call-ins
---------------------------------------------------------------------------------
-function gadget:GameFrame()
-  -- one-frame delay (handles transfer/reclaim edge-cases safely)
-  for unitID, d in pairs(commanderDeathQueue) do
-    commanderDeath(d.team, d.x, d.z)
-    commanderDeathQueue[unitID] = nil
-  end
+function gadget:UnitDestroyed(id)
+    if owners[id] then setOwner(id, nil) end
 end
 
-
-function gadget:UnitCreated(uID, uDefID, uTeam)
-  if uTeam ~= gaiaID and comDefs[uDefID] then
-    local ally = GetAllyTeamID(uTeam)
-    aliveComCount    [ally]   = aliveComCount    [ally]   + 1
-    aliveTeamComCount[uTeam]  = aliveTeamComCount[uTeam]  + 1
-  end
+-- The no-draw rule uses the same ownership boundary as the defeat rule.
+function GG.IsLastCommander(id)
+    local team = owners[id]
+    if not team or counts[team] ~= 1 then return false end
+    if mode == "own_com" then return true end
+    for _, other in ipairs(Spring.GetTeamList(Spring.GetTeamAllyTeamID(team))) do
+        if other ~= team and (counts[other] or 0) > 0 then return false end
+    end
+    return true
 end
 
-
-function gadget:UnitDestroyed(uID, uDefID, uTeam)
-  if uTeam ~= gaiaID and comDefs[uDefID] then
-    local x, _, z = Spring.GetUnitPosition(uID)
-    commanderDeathQueue[uID] = { team = uTeam, x = x, z = z }
-  end
+function gadget:Shutdown()
+    GG.IsLastCommander = nil
 end
 
-
--- transfers (Given / Taken) ----------------------------------------------------
-local function handleTransfer(uID, oldTeam, newTeam)
-  if oldTeam == gaiaID or newTeam == gaiaID then return end
-  local allyOld, allyNew = GetAllyTeamID(oldTeam), GetAllyTeamID(newTeam)
-  if allyOld ~= allyNew then
-    aliveComCount    [allyNew] = aliveComCount    [allyNew] + 1
-    aliveTeamComCount[newTeam] = aliveTeamComCount[newTeam] + 1
-    local x, _, z = Spring.GetUnitPosition(uID)
-    commanderDeathQueue[uID] = { team = oldTeam, x = x, z = z }  -- fake death
-  end
-end
-
-function gadget:UnitGiven(uID, uDefID, newTeam, oldTeam)
-  if comDefs[uDefID] then handleTransfer(uID, oldTeam, newTeam) end
-end
-function gadget:UnitTaken(uID, uDefID, oldTeam, newTeam)
-  if comDefs[uDefID] then handleTransfer(uID, oldTeam, newTeam) end
-end
-
-
---------------------------------------------------------------------------------
---  Initialise / reload safety
---------------------------------------------------------------------------------
 function gadget:Initialize()
-  if deathmode ~= "com" and deathmode ~= "own_com" then
-    echo("Disabled (deathmode = " .. tostring(deathmode) .. ")")
-    gadgetHandler:RemoveGadget(self)
-    return
-  end
-
-  -- zero the counters
-  for _, ally in ipairs(Spring.GetAllyTeamList()) do aliveComCount[ally] = 0 end
-  for _, team in ipairs(Spring.GetTeamList())      do aliveTeamComCount[team] = 0 end
-
-  -- count existing commanders (after /luarules reload too)
-  for _, u in ipairs(Spring.GetAllUnits()) do
-    local def = Spring.GetUnitDefID(u)
-    if comDefs[def] then
-      local t = Spring.GetUnitTeam(u)
-      if t ~= gaiaID then
-        local a = GetAllyTeamID(t)
-        aliveComCount    [a] = aliveComCount    [a] + 1
-        aliveTeamComCount[t] = aliveTeamComCount[t] + 1
-      end
+    for _, id in ipairs(Spring.GetAllUnits()) do
+        self:UnitCreated(id, Spring.GetUnitDefID(id), Spring.GetUnitTeam(id))
     end
-  end
-
-  -- announce initial counts
-  echo("Initial commander counts per ally-team:")
-  for ally, n in pairs(aliveComCount) do
-    echo(("  Ally-team %d -> %d commanders alive"):format(ally, n))
-  end
-
-  -- if a reload happens mid-game, finish off already-dead sides now
-  local frame, day = Spring.GetGameFrame()
-  if (frame > 1) or (day and day > 0) then
-    for ally, n in pairs(aliveComCount) do
-      if n <= 0 then
-        echo(("Ally-team %d already has zero commanders - eliminating its teams"):format(ally))
-        for _, t in ipairs(Spring.GetTeamList(ally)) do commanderDeath(t) end
-      end
+    if Spring.GetGameFrame() > 0 then
+        for _, team in ipairs(Spring.GetTeamList()) do
+            if team ~= gaia then pending[team] = true end
+        end
     end
-  end
+end
+
+local function eliminate(team)
+    if team ~= gaia and not select(3, Spring.GetTeamInfo(team, false)) then
+        Spring.KillTeam(team)
+    end
+end
+
+function gadget:GameFrame()
+    if not next(pending) then return end
+    local losses = pending
+    pending = {}
+    local affected = {}
+    for team in pairs(losses) do
+        if (counts[team] or 0) == 0 then
+            if mode == "own_com" then eliminate(team) end
+            affected[Spring.GetTeamAllyTeamID(team)] = true
+        end
+    end
+    for ally in pairs(affected) do
+        local teams = Spring.GetTeamList(ally)
+        local any = false
+        for _, team in ipairs(teams) do
+            if (counts[team] or 0) > 0 then any = true break end
+        end
+        if not any then
+            for _, team in ipairs(teams) do eliminate(team) end
+        end
+    end
 end

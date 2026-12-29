@@ -61,7 +61,7 @@ else
 		for id,Def in pairs(WeaponDefs) do
 			local weaponID
 			if Def.damageAreaOfEffect ~= nil and Def.damageAreaOfEffect > 8 and not nonexplosiveWeapons[Def.type] then
-				Script.SetWatchWeapon(Def.id, true)
+				Script.SetWatchExplosion(Def.id, true)
 			end
 		end
 	end

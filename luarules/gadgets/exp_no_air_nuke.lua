@@ -33,7 +33,7 @@ for i=1,#WeaponDefs do
      inter[wd.id] = true
    end
    wantedList[#wantedList + 1] = wd.id
-   Script.SetWatchWeapon(wd.id, true)
+   Script.SetWatchExplosion(wd.id, true)
   end
 end
 

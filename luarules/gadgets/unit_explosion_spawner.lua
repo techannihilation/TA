@@ -31,7 +31,7 @@ function gadget:Initialize()
 			if (UnitDefNames[spawn_def.name] and not spawn_def.feature) or (FeatureDefNames[spawn_def.name] and spawn_def.feature) then
 				spawn_defs_id[weaponID] = spawn_def
 				wantedList[#wantedList + 1] = weaponID
-				Script.SetWatchWeapon(weaponID, true)
+				Script.SetWatchExplosion(weaponID, true)
 			end
 		end
 	end

@@ -6,7 +6,7 @@ function gadget:GetInfo()
 		author    = 'Niobium',
 		date      = 'May 2011',
 		license   = 'GNU GPL, v2 or later',
-		layer     = 0,
+		layer     = 1, -- deposit after Initial Spawn
 		enabled   = true
 	}
 end
@@ -21,65 +21,39 @@ end
 ----------------------------------------------------------------
 -- Callins
 ----------------------------------------------------------------
-function gadget:Initialize()
-	
-	local modOptions = Spring.GetModOptions() or {}
-	local startMetal  = tonumber(modOptions.startmetal)  or 1000
-	local startEnergy = tonumber(modOptions.startenergy) or 1000
-    if startMetal > 100000000 then
-        startMetal = math.huge
-    end
-    if startEnergy > 100000000 then
-        startEnergy = math.huge
-    end
-    local tea
-	local teamResources = true 
+local startingAmount = VFS.Include("common/starting_resources.lua")
+local grants = {}
 
-	if ((modOptions.mo_storageowner) and (modOptions.mo_storageowner == "com")) then
-    teamResources = false
-	end
-	
+function gadget:Initialize()
+    if Spring.GetGameFrame() > 0 then return end
+    local options = Spring.GetModOptions()
+    local commanderStorage = options.mo_storageowner == "com"
+    local players = {}
     if GG.coopMode then
-        
-        local teamPlayerCounts = {}
-        local playerList = Spring.GetPlayerList()
-        for i = 1, #playerList do
-            local playerID = playerList[i]
-            local _, _, isSpec, teamID = Spring.GetPlayerInfo(playerID)
-            if not isSpec then
-                teamPlayerCounts[teamID] = (teamPlayerCounts[teamID] or 0) + 1
-            end
-        end
-        
-        local teamList = Spring.GetTeamList()
-        for i = 1, #teamList do
-            local teamID = teamList[i]
-            local multiplier = teamPlayerCounts[teamID] or 1 -- Gaia has no players
-            if (teamResources) then
-              Spring.SetTeamResource(teamID, 'es', startEnergy * multiplier)
-              Spring.SetTeamResource(teamID, 'ms', startMetal  * multiplier)
-            else
-              Spring.SetTeamResource(teamID, 'es', 20 * multiplier)
-              Spring.SetTeamResource(teamID, 'ms', 20 * multiplier)
-            end
-            Spring.SetTeamResource(teamID, 'm' , startMetal  * multiplier)
-            Spring.SetTeamResource(teamID, 'e' , startEnergy * multiplier)
-        end
-    else
-        local teamList = Spring.GetTeamList()
-        for i = 1, #teamList do
-            local teamID = teamList[i]
-            if (teamResources) then
-              Spring.SetTeamResource(teamID, 'ms', startMetal)
-              Spring.SetTeamResource(teamID, 'es', startEnergy)
-            else
-              Spring.SetTeamResource(teamID, 'es', 20)
-              Spring.SetTeamResource(teamID, 'ms', 20)
-            end
-            Spring.SetTeamResource(teamID, 'm' , startMetal)
-            Spring.SetTeamResource(teamID, 'e' , startEnergy)
+        for _, player in ipairs(Spring.GetPlayerList()) do
+            local _, _, spectator, team = Spring.GetPlayerInfo(player)
+            if not spectator then players[team] = (players[team] or 0) + 1 end
         end
     end
+    for _, team in ipairs(Spring.GetTeamList()) do
+        if team ~= Spring.GetGaiaTeamID() then
+            local count = players[team] or 1
+            local metal = startingAmount(options.startmetal, count)
+            local energy = startingAmount(options.startenergy, count)
+            Spring.SetTeamResource(team, "ms", commanderStorage and 20 * count or metal)
+            Spring.SetTeamResource(team, "es", commanderStorage and 20 * count or energy)
+            grants[team] = {metal = metal, energy = energy}
+        end
+    end
+end
+
+function gadget:GameStart()
+    -- SetTeamResource clips balances to storage. Commanders now contribute their capacity.
+    for team, amount in pairs(grants) do
+        Spring.SetTeamResource(team, "m", amount.metal)
+        Spring.SetTeamResource(team, "e", amount.energy)
+    end
+    grants = {}
 end
 
 function gadget:TeamDied(teamID)

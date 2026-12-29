@@ -559,7 +559,7 @@ if (gadgetHandler:IsSyncedCode()) then
 
     end
 
-    function gadget:ShutDown()
+    function gadget:Shutdown()
         for unitID, _ in pairs(tractorPlanes) do
             Spring.MoveCtrl.Disable(unitID)
             Spring.MoveCtrl.SetTag(unitID,0)

@@ -23,7 +23,11 @@ if (gadgetHandler:IsSyncedCode()) then
 
 function gadget:RecvLuaMsg(msg, playerID)
 	if msg == "forceresign" then
-		local team = select(4, Spring.GetPlayerInfo(playerID))
+		local _, active, spectator, team = Spring.GetPlayerInfo(playerID, false)
+        if not active or spectator or not team or team == Spring.GetGaiaTeamID() then return end
+        for _, other in ipairs(Spring.GetPlayerList(team)) do
+            if other ~= playerID and not select(3, Spring.GetPlayerInfo(other, false)) then return end
+        end
 		Spring.KillTeam(team)
 		Spring.SetTeamRulesParam(team, "WasKilled", 1)
 	end

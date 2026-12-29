@@ -15,41 +15,20 @@ end
 
 -------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------
-local unlocktime = tonumber(Spring.GetModOptions().mo_comtranslock) or 0
+local unlockTime = (Spring.GetModOptions().mo_comtranslock or 0) * 60
+if not gadgetHandler:IsSyncedCode() or unlockTime <= 0 then return false end
 
-if unlocktime then
-  unlocktime = unlocktime * 60
+local commanders = VFS.Include("luarules/configs/comDefIDs.lua")
+
+-- This check also runs for passengers chosen by area and queued orders.
+function gadget:AllowUnitTransport(_, _, _, passenger, defID)
+    return not commanders[defID] or Spring.GetGameSeconds() >= unlockTime
 end
 
-if (not gadgetHandler:IsSyncedCode()) then
-	return false
+function gadget:AllowCommand(_, _, team, cmdID, params)
+    if cmdID ~= CMD.LOAD_UNITS or #params ~= 1 then return true end
+    local remaining = unlockTime - Spring.GetGameSeconds()
+    if remaining <= 0 or not commanders[Spring.GetUnitDefID(params[1])] then return true end
+    Spring.SendMessageToTeam(team, "Commander transport locked for " .. math.ceil(remaining) .. " seconds")
+    return false
 end
-
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
-
-local CMD_UNLOAD_UNIT = CMD.UNLOAD_UNIT
-
-local COMMANDER = VFS.Include("luarules/configs/comDefIDs.lua")
-
-function gadget:AllowCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions, cmdTag, synced)
-  local Gametime = Spring.GetGameSeconds()
-  --Spring.Echo(Gametime,unlocktime)
-  if (cmdID == 75) then
-     for i = 1, #cmdParams do
-     local unitToLoad = Spring.GetUnitDefID(cmdParams[i])
-     --spring.Echo("unittoload ",unitToLoad)
-      if COMMANDER[unitToLoad] and ( Gametime < unlocktime ) then
-	local eta = math.floor(unlocktime - Gametime)
-	Spring.SendMessageToTeam(teamID,"\255\255\255\001Warning Commander Transport lock please wait " .. eta  .. " secs")
-	--Spring.Echo("Not loaded")
-        return false
-      end
-    end
-  end
-  return true
-end
-
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------

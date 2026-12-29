@@ -96,6 +96,8 @@ local callInLists = {
   "GameStart",
   "GameOver",
   "GameID",
+  "GameProgress",
+  "TeamChanged",
   "TeamDied",
 
   "PlayerAdded",
@@ -1054,11 +1056,17 @@ function gadgetHandler:Shutdown()
   return
 end
 
+-- Keep layer order even if a callback removes itself. Reuse the buffer every frame.
+local frameListeners = {}
 function gadgetHandler:GameFrame(frameNum)
-  for _, g in ipairs(self.GameFrameList) do
+  local list = self.GameFrameList
+  local count = #list
+  for i = 1, count do frameListeners[i] = list[i] end
+  for i = 1, count do
+    local g = frameListeners[i]
+    frameListeners[i] = nil
     g:GameFrame(frameNum)
   end
-  return
 end
 
 function gadgetHandler:GameFramePost(frameNum)
@@ -1588,9 +1596,9 @@ function gadgetHandler:UnitIdle(unitID, unitDefID, unitTeam)
   return
 end
 
-function gadgetHandler:UnitCmdDone(unitID, unitDefID, unitTeam, cmdID, cmdTag, cmdParams, cmdOpts)
+function gadgetHandler:UnitCmdDone(unitID, unitDefID, unitTeam, cmdID, cmdParams, cmdOpts, cmdTag)
   for _, g in ipairs(self.UnitCmdDoneList) do
-    g:UnitCmdDone(unitID, unitDefID, unitTeam, cmdID, cmdTag, cmdParams, cmdOpts)
+    g:UnitCmdDone(unitID, unitDefID, unitTeam, cmdID, cmdParams, cmdOpts, cmdTag)
   end
   return
 end

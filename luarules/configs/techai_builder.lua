@@ -127,11 +127,11 @@ function M.Create(api)
 			local nearBase=not commander or (spot.x-sx)^2+(spot.z-sz)^2 <= (ai.maxCommanderDist or 1100)^2
 			if not own and not claim and nearBase and (not bestScore or distance<bestScore) then
 				local y=spot.y or S.GetGroundHeight(spot.x,spot.z)
-				if api.threat(ai,spot.x,spot.z)<160 and S.TestBuildOrder(defID,spot.x,y,spot.z,0)>0
+				if api.threat(ai,spot.x,spot.z)<160 and CallAsTeam(ai.teamID, S.TestBuildOrder, defID,spot.x,y,spot.z,0)>0
 					and (not api.layout or api.layout.Allowed(ai,defID,spot.x,spot.z,0)) then
 					local occupied=false
-					for _,id in ipairs(S.GetUnitsInCylinder(spot.x,spot.z,64) or {}) do
-						local ud=UnitDefs[S.GetUnitDefID(id)]
+					for _,id in ipairs(CallAsTeam(ai.teamID, S.GetUnitsInCylinder, spot.x,spot.z,64) or {}) do
+						local ud=UnitDefs[CallAsTeam(ai.teamID, S.GetUnitDefID, id)]
 						if ud and ((ud.extractsMetal or 0)>0 or not ud.canMove) then occupied=true; break end
 					end
 					if not occupied then best={x=spot.x,y=y,z=spot.z,key=key}; bestScore=distance end

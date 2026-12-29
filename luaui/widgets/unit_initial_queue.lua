@@ -503,7 +503,7 @@ end
 ------------------------------------------------------------
 -- Game start
 ------------------------------------------------------------
-local comGate = tonumber(Spring.GetModOptions().mo_comgate) or 0 --if comgate is on, all orders are blocked before frame 105
+local comGate = Spring.GetModOptions().mo_comgate
 
 function widget:GameFrame(n)
 	if not gameStarted then
@@ -539,8 +539,7 @@ function widget:GameFrame(n)
 		return
 	end
 
-	--comGate takes up until frame 105
-	if (comGate == 0 or Spring.GetGameFrame() == 141) then
+	if (not comGate or n >= 141) then
 		local tasker
 		-- Search for our starting unit
 		local units = Spring.GetTeamUnits(Spring.GetMyTeamID())
