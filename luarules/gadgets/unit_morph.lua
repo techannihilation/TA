@@ -128,6 +128,8 @@ local SpEditUnitCmdDesc = Spring.EditUnitCmdDesc
 local SpFindUnitCmdDesc = Spring.FindUnitCmdDesc
 local SpInsertUnitCmdDesc = Spring.InsertUnitCmdDesc
 local SpGetUnitCommands = Spring.GetUnitCommands
+local SpGetUnitCurrentCommand = Spring.GetUnitCurrentCommand
+local SpGetUnitCommandCount = Spring.GetUnitCommandCount
 local SpGiveOrderToUnit = Spring.GiveOrderToUnit
 local SpSetUnitResourcing = Spring.SetUnitResourcing
 local SpAddUnitResource = Spring.AddUnitResource
@@ -490,18 +492,19 @@ local function UpdateMorphReqs(teamID)
   local teamUnits = SpGetTeamUnits(teamID)
   for n=1,#teamUnits do
     local unitID   = teamUnits[n]
-    local unitXP   = SpGetUnitExperience(unitID)
-    local unitRank = GetUnitRank(unitID)
     local unitDefID = SpGetUnitDefID(unitID)
-    local morphDefs = morphDefs[unitDefID] or {}
-
-    for _,morphDef in pairs(morphDefs) do
-      local cmdDescID = SpFindUnitCmdDesc(unitID, morphDef.cmd)
-      if (cmdDescID) then
-        local teamOwnsReqUnit = UnitReqCheck(teamID,morphDef.require)
-        morphCmdDesc.disabled = (morphDef.tech > teamTech)or(morphDef.rank > unitRank)or(morphDef.xp > unitXP)or(not teamOwnsReqUnit)
-        morphCmdDesc.tooltip  = GetMorphToolTip(unitID, unitDefID, teamID, morphDef, teamTech, unitXP, unitRank, teamOwnsReqUnit)
-        SpEditUnitCmdDesc(unitID, cmdDescID, morphCmdDesc)
+    local morphDefSet = morphDefs[unitDefID]
+    if morphDefSet then
+      local unitXP   = SpGetUnitExperience(unitID)
+      local unitRank = GetUnitRank(unitID)
+      for _,morphDef in pairs(morphDefSet) do
+        local cmdDescID = SpFindUnitCmdDesc(unitID, morphDef.cmd)
+        if (cmdDescID) then
+          local teamOwnsReqUnit = UnitReqCheck(teamID,morphDef.require)
+          morphCmdDesc.disabled = (morphDef.tech > teamTech)or(morphDef.rank > unitRank)or(morphDef.xp > unitXP)or(not teamOwnsReqUnit)
+          morphCmdDesc.tooltip  = GetMorphToolTip(unitID, unitDefID, teamID, morphDef, teamTech, unitXP, unitRank, teamOwnsReqUnit)
+          SpEditUnitCmdDesc(unitID, cmdDescID, morphCmdDesc)
+        end
       end
     end
   end
@@ -578,12 +581,14 @@ local function ReAssignAssists(newUnit,oldUnit)
     local alliedUnits = SpGetTeamUnits(teamID)
     for i=1,#alliedUnits do
       local unitID = alliedUnits[i]
-      local cmds = SpGetUnitCommands(unitID,20)
-      for j=1,#cmds do
-        local cmd = cmds[j]
-        if (cmd.id == CMD_GUARD)and(cmd.params[1] == oldUnit) then
-          SpGiveOrderToUnit(unitID,CMD_INSERT,{cmd.tag,CMD_GUARD,0,newUnit},{})
-          SpGiveOrderToUnit(unitID,CMD_REMOVE,{cmd.tag},{})
+      if SpGetUnitCommandCount(unitID) > 0 then
+        local cmds = SpGetUnitCommands(unitID,20)
+        for j=1,#cmds do
+          local cmd = cmds[j]
+          if (cmd.id == CMD_GUARD)and(cmd.params[1] == oldUnit) then
+            SpGiveOrderToUnit(unitID,CMD_INSERT,{cmd.tag,CMD_GUARD,0,newUnit},{})
+            SpGiveOrderToUnit(unitID,CMD_REMOVE,{cmd.tag},{})
+          end
         end
       end
     end
@@ -801,8 +806,7 @@ end
 local PROGRESS_SYNC_FREQUENCY = 5
 
 local function UpdateMorph(unitID, morphData, canfinish)
-  local cmdQueue = SpGetUnitCommands(unitID, 1)
-  if cmdQueue and cmdQueue[1] and cmdQueue[1].id == CMD.WAIT then return true end
+  if SpGetUnitCurrentCommand(unitID) == CMD.WAIT then return true end
   if SpGetUnitTransporter(unitID) then return true end
 
   -- Another build may have taken the replacement slot during the morph.
@@ -949,16 +953,17 @@ end
 function gadget:UnitFinished(unitID, unitDefID, teamID)
   local bfrTechLevel = teamTechLevel[teamID] or 0
   AddFactory(unitID, unitDefID, teamID)
+  local updateButtons = bfrTechLevel ~= teamTechLevel[teamID]
 
   if (reqDefIDs[unitDefID]) then
     local teamReq = teamReqUnits[teamID]
     teamReq[unitDefID] = (teamReq[unitDefID] or 0) + 1
     if (teamReq[unitDefID]==1) then
-      UpdateMorphReqs(teamID)
+      updateButtons = true
     end
   end
 
-  if (bfrTechLevel~=teamTechLevel[teamID]) then
+  if updateButtons then
     UpdateMorphReqs(teamID)
   end
 end
@@ -975,7 +980,9 @@ end
 
 function gadget:UnitDestroyed(unitID, unitDefID, teamID)
     -- 1) clean up any pending XP-morph entry
-    RemoveFromXpMorphUnits(unitID)
+    if morphDefs[unitDefID] then
+        RemoveFromXpMorphUnits(unitID)
+    end
 
     -- 2) stop any in-flight morph
     if morphUnits[unitID] then

@@ -31,7 +31,6 @@ end
 --  SHALLOW IMPORTS / SHORTCUTS
 --------------------------------------------------------------------------------
 
-local GetGameFrame        = Spring.GetGameFrame
 local GetPlayerInfo       = Spring.GetPlayerInfo
 local GetPlayerList       = Spring.GetPlayerList
 local GetTeamList         = Spring.GetTeamList
@@ -40,8 +39,6 @@ local DestroyUnit         = Spring.DestroyUnit
 local GetUnitTransporter  = Spring.GetUnitTransporter
 local GetAIInfo           = Spring.GetAIInfo
 local GetTeamLuaAI        = Spring.GetTeamLuaAI
-local GetTeamRulesParam   = Spring.GetTeamRulesParam
-local SetTeamRulesParam   = Spring.SetTeamRulesParam
 
 --------------------------------------------------------------------------------
 --  CONSTANTS (frames)
@@ -67,18 +64,6 @@ local teamsQueuedToDie    = {}   -- [teamID] = true    (unit kill waiting list)
 --  UTILITIES
 --------------------------------------------------------------------------------
 
-local function teamIsAI(teamID)
-	local shortName = select(1, GetAIInfo(teamID))
-	return shortName ~= nil
-end
-
-local function iterTeams()
-	local t = GetTeamList()
-	for i = 1, (t and #t or 0) do
-		coroutine.yield(t[i])
-	end
-end
-
 local function getTeamControlState(teamID)
 	if teamID == gaiaID or (GetTeamLuaAI(teamID) or "") ~= "" then
 		return false, false
@@ -89,20 +74,20 @@ local function getTeamControlState(teamID)
 	local allResigned = #players > 0
 
 	for _, pID in ipairs(players) do
-		local _, active, spectating = GetPlayerInfo(pID)
+		local _, active, spectating = GetPlayerInfo(pID, false)
 		if active and not spectating then
-			noneControl = false
+			return false, false
 		end
 		if not spectating then
 			allResigned = false
 		end
 	end
 
-	if teamIsAI(teamID) then
+	local aiID, _, hostID = GetAIInfo(teamID)
+	if aiID ~= nil then
 		allResigned = false
-		local hostID = select(3, GetAIInfo(teamID))
 		if hostID then
-			local _, hostActive = GetPlayerInfo(hostID)
+			local _, hostActive = GetPlayerInfo(hostID, false)
 			if hostActive then
 				noneControl = false
 			end
@@ -146,7 +131,7 @@ function gadget:GameFrame(frame)
 	end
 
 	-- detect new drops or reconnections
-	for teamID in coroutine.wrap(iterTeams) do
+	for _, teamID in ipairs(GetTeamList()) do
 		if not deadTeam[teamID] then
 			local noneControl, allResigned = getTeamControlState(teamID)
 
@@ -154,7 +139,6 @@ function gadget:GameFrame(frame)
 				if allResigned then
 					destroyTeamUnits(teamID, frame)
 				elseif not droppedTeamFrame[teamID] then
-					local grace = (frame < EARLY_DROP_END) and EARLY_GRACE or LATE_GRACE
 					droppedTeamFrame[teamID] = frame
 				end
 

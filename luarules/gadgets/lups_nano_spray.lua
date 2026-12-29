@@ -14,52 +14,6 @@ function gadget:GetInfo()
   }
 end
 
-local builderWorkTime = {}
-local min, max = 5000,0
-for uDefID, uDef in pairs(UnitDefs) do
-  if uDef.isBuilder then
-    local buildSpeed = uDef.buildSpeed or 220
-    if buildSpeed > max then max = buildSpeed end
-    if buildSpeed < min then max = buildSpeed end
-
-    local OldMax, OldMin, NewMax, NewMin = 220,5000,0.2,2.2
-    local OldRange = (OldMax - OldMin)
-    local NewRange = (NewMax - NewMin)
-    buildSpeed = (((buildSpeed - OldMin) * NewRange) / OldRange) + NewMin
-    --Spring.Echo(uDef.name, uDef.buildSpeed,value)
-    builderWorkTime[uDefID] = buildSpeed
-  end
-end
---Spring.Echo("min buildpower is ", min) --220
---Spring.Echo("max buildpower is ", max) --5000
-
-local spGetFactoryCommands = Spring.GetFactoryCommands
-local spGetUnitCommands    = Spring.GetUnitCommands
-
-local function GetCmdTag(unitID)
-    local cmdTag = 0
-    local cmds = spGetFactoryCommands(unitID,1)
-	if (cmds) then
-		local cmd = cmds[1]
-		if cmd then
-			cmdTag = cmd.tag
-		end
-	end
-	if cmdTag == 0 then
-		local cmds = spGetUnitCommands(unitID,1)
-		if (cmds) then
-			local cmd = cmds[1]
-			if cmd then
-				cmdTag = cmd.tag
-			end
-        end
-	end
-	return cmdTag
-end
-
-
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
 if (gadgetHandler:IsSyncedCode()) then
 -------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------
@@ -93,35 +47,32 @@ local Lups  --// Lua Particle System
 -------------------------------------------------------------------------------------
 -------------------------------------------------------------------------------------
 
---// Speed-ups
-local GetUnitRadius        = Spring.GetUnitRadius
-local GetFeatureRadius     = Spring.GetFeatureRadius
-local spGetFeatureDefID    = Spring.GetFeatureDefID
-local spGetTeamColor       = Spring.GetTeamColor
-local spGetGameFrame       = Spring.GetGameFrame
-local spIsUnitInView       = Spring.IsUnitInView
+-- Only the unsynced emitter uses build speeds and command tags.
+local builderWorkTime = {}
+for id, def in pairs(UnitDefs) do
+	if def.isBuilder then
+		local speed = def.buildSpeed or 220
+		builderWorkTime[id] = ((speed - 5000) * (0.2 - 2.2)) / (220 - 5000) + 2.2
+	end
+end
 
-local type  = type
+local GetFactoryCommands = Spring.GetFactoryCommands
+local GetUnitCurrentCommand = Spring.GetUnitCurrentCommand
+local GetUnitRadius = Spring.GetUnitRadius
+local GetFeatureRadius = Spring.GetFeatureRadius
+local spGetTeamColor = Spring.GetTeamColor
+local spGetGameFrame = Spring.GetGameFrame
+local type = type
 local pairs = pairs
 
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
-
-if (not GetFeatureRadius) then
-  GetFeatureRadius = function(featureID)
-    local fDefID = spGetFeatureDefID(featureID)
-    return (FeatureDefs[fDefID].radius or 0)
-  end
+local function GetCmdTag(unitID)
+	-- A factory's production queue is distinct from orders given to new units.
+	local factory = GetFactoryCommands(unitID, 1)
+	local cmd = factory and factory[1]
+	if cmd and cmd.tag ~= 0 then return cmd.tag end
+	local _, _, tag = GetUnitCurrentCommand(unitID)
+	return tag or 0
 end
-
-
-local function SetTable(table,arg1,arg2,arg3,arg4)
-  table[1] = arg1
-  table[2] = arg2
-  table[3] = arg3
-  table[4] = arg4
-end
-
 
 local function CopyTable(outtable,intable)
   for i,v in pairs(intable) do
@@ -134,19 +85,6 @@ local function CopyTable(outtable,intable)
   end
 end
 
-
-local function CopyMergeTables(table1,table2)
-  local ret = {}
-  CopyTable(ret,table2)
-  CopyTable(ret,table1)
-  return ret
-end
-
---------------------------------------------------------------------------------
---------------------------------------------------------------------------------
---
---  �� some basic functions ��
---
 
 local supportedFxs = {}
 local function fxSupported(fxclass)
@@ -268,76 +206,62 @@ function gadget:UnitDestroyed(unitID)
 	builderSlots[unitID] = nil
 end
 
+local function emitNano(unitID, unitDefID, strength, fullView, remaining)
+	local action, target, isFeature = Spring.Utilities.GetUnitNanoTarget(unitID)
+	if not target then return 0 end
+	local allyID = Spring.GetUnitAllyTeam(unitID)
+	if not fullView then
+		local viewer = Spring.GetMyAllyTeamID()
+		local ownBeam = viewer == allyID and (not Spring.IsUnitIcon(unitID)
+			or (not isFeature and not Spring.IsUnitIcon(target)))
+		if not ownBeam and viewer ~= Spring.GetUnitAllyTeam(target) then return 0 end
+	end
+
+	-- Reserve the complete emitter group before reading its command and color.
+	local pieces = Spring.GetUnitNanoPieces(unitID)
+	local count = pieces and #pieces or 0
+	if count == 0 or count > remaining then return count end
+	local getRadius = isFeature and GetFeatureRadius or GetUnitRadius
+	local radius = (getRadius(target) or 1) * 0.80
+	local cmdTag = GetCmdTag(unitID)
+	local teamID = Spring.GetUnitTeam(unitID)
+	local r, g, b, a = spGetTeamColor(teamID)
+
+	for j = 1, count do
+		local settings = {
+			targetID = target, isFeature = isFeature,
+			unitpiece = pieces[j], nanopiece = pieces[j],
+			unitID = unitID, unitDefID = unitDefID,
+			teamID = teamID, allyID = allyID,
+			count = strength * updateFramerate,
+			streamThickness = 4 + strength * 0.34,
+			color = {r, g, b, a},
+			type = action, targetradius = radius,
+			inversed = action == "reclaim", cmdTag = cmdTag,
+		}
+		CopyTable(settings, NanoFx.default)
+		ExecuteLuaCode(settings)
+		Lups.AddParticles(settings.fxtype, settings)
+	end
+	return count
+end
+
 function gadget:GameFrame(frame)
 	if not Lups or currentNanoEffect == NanoFxNone then return end
-
 	local builders = buildersByFrame[frame % updateFramerate]
 	if #builders == 0 then return end
 
-	local totalNanoEmitters = 0
-	local _, myFullview = Spring.GetSpectatingState()
+	local remaining = maxNewNanoEmitters
+	local _, fullView = Spring.GetSpectatingState()
 	for i = 1, #builders do
-		if totalNanoEmitters >= maxNewNanoEmitters then break end
+		if remaining <= 0 then break end
 		local unitID = builders[i]
 		local unitDefID = Spring.GetUnitDefID(unitID)
 		local buildpower = builderWorkTime[unitDefID]
 		if buildpower then
 			local strength = (Spring.GetUnitCurrentBuildPower(unitID) or 1) * buildpower
-			if (strength > 0) then
-				local type, target, isFeature = Spring.Utilities.GetUnitNanoTarget(unitID)
-				if (target) then
-					--Spring.Echo("IsUnitIcon", Spring.IsUnitIcon(unitID), unitID, "   Is Target Icon", Spring.IsUnitIcon(target),target)
-                        if not Spring.IsUnitIcon(unitID) and (myFullview or Spring.GetMyAllyTeamID() == Spring.GetUnitAllyTeam(unitID)) or
-                        not isFeature and not (Spring.IsUnitIcon(unitID) and Spring.IsUnitIcon(target)) and (myFullview or Spring.GetMyAllyTeamID() == Spring.GetUnitAllyTeam(unitID)) or (myFullview or Spring.GetMyAllyTeamID() == Spring.GetUnitAllyTeam(target)) then
-						local radius
-						if isFeature then
-							radius = (GetFeatureRadius(target) or 1) * 0.80
-						else
-							radius = (GetUnitRadius(target) or 1) * 0.80
-						end
-
-						local cmdTag = GetCmdTag(unitID)
-						local teamID = Spring.GetUnitTeam(unitID)
-						local allyID = Spring.GetUnitAllyTeam(unitID)
-						local teamColor = {Spring.GetTeamColor(teamID)}
-						local nanoPieces = Spring.GetUnitNanoPieces(unitID) or {}
-
-						totalNanoEmitters = totalNanoEmitters + #nanoPieces
-						if totalNanoEmitters > maxNewNanoEmitters then
-							break
-						end
-
-						for j=1,#nanoPieces do
-							local nanoPieceID = nanoPieces[j]
-							--local nanoPieceIDAlt = Spring.GetUnitScriptPiece(unitID, nanoPieceID)
-							--if (unitID+frame)%60 == 0 then
-							--	Spring.Echo("Nanopiece nums (output)", j, UnitDefs[unitDefID].name, nanoPieceID, nanoPieceIDAlt)
-							--end
-
-							local nanoParams = {
-								targetID     = target,
-								isFeature    = isFeature,
-								unitpiece    = nanoPieceID,
-								unitID       = unitID,
-								unitDefID    = unitDefID,
-								teamID       = teamID,
-								allyID       = allyID,
-								nanopiece    = nanoPieceID,
-								count        = strength*updateFramerate,
-								streamThickness = 4+strength*0.34,
-								color        = teamColor,
-								type         = type,
-								targetradius = radius,
-								inversed     = type == "reclaim",
-								cmdTag       = cmdTag, --//used to end the fx when the command is finished
-							}
-
-							local nanoSettings = CopyMergeTables(NanoFx.default, nanoParams)
-							ExecuteLuaCode(nanoSettings)
-							Lups.AddParticles(nanoSettings.fxtype, nanoSettings)
-						end
-					end
-				end
+			if strength > 0 then
+				remaining = remaining - emitNano(unitID, unitDefID, strength, fullView, remaining)
 			end
 		end
 	end

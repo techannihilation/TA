@@ -18,87 +18,40 @@ local function IsFeatureInRange(unitID, featureID, range)
 end
 
 function Spring.Utilities.GetUnitNanoTarget(unitID)
-  local type = ""
-  local target
-  local isFeature = false
-  local inRange
-
   local buildID = Spring.GetUnitIsBuilding(unitID)
-  if (buildID) then
-    target = buildID
-    type   = "building"
-    inRange = true
-  else
-    local unitDefID = Spring.GetUnitDefID(unitID)
-    if unitDefID == nil then return end
-    if not CachedBuildDistance[unitDefID] then
-      local unitDef = UnitDefs[unitDefID] or {}
-      CachedBuildDistance[unitDefID] = unitDef.buildDistance or 0
-    end
-    local buildRange = CachedBuildDistance[unitDefID]
-    local cmds = Spring.GetUnitCommands(unitID,1)
-    if (cmds)and(cmds[1]) then
-      local cmd   = cmds[1]
-      local cmdID = cmd.id
-      local cmdParams = cmd.params
+  if buildID then return "building", buildID, false end
 
-      if cmdID == CMD.RECLAIM then
-        --// anything except "#cmdParams = 1 or 5" is either invalid or discribes an area reclaim
-        if (not cmdParams[2])or(cmdParams[5]) then
-          local id = cmdParams[1]
-          local unitID_ = id
-          local featureID = id - Game.maxUnits
-
-          if (featureID >= 0) then
-            if Spring.ValidFeatureID(featureID) then
-              target    = featureID
-              isFeature = true
-              type      = "reclaim"
-	          inRange	= IsFeatureInRange(unitID, featureID, buildRange)
-            end
-          else
-            if Spring.ValidUnitID(unitID_) then
-              target = unitID_
-              type   = "reclaim"
-	          inRange = Spring.GetUnitSeparation(unitID, unitID_, true) <= buildRange
-            end
-          end
-        end
-
-      elseif cmdID == CMD.REPAIR  then
-        local repairID = cmdParams[1]
-        if Spring.ValidUnitID(repairID) then
-          target = repairID
-          type   = "repair"
-	      inRange = Spring.GetUnitSeparation(unitID, repairID, true) <= buildRange
-        end
-
-      elseif cmdID == CMD.CAPTURE then
-        if (not cmdParams[2])or(cmdParams[5]) then
-          local captureID = cmdParams[1]
-          if Spring.ValidUnitID(captureID) then
-            target = captureID
-            type   = "capture"
-	        inRange = Spring.GetUnitSeparation(unitID, captureID, true) <= buildRange
-          end
-        end
-
-      elseif cmdID == CMD.RESURRECT then
-        local rezzID = cmdParams[1] - Game.maxUnits
-        if Spring.ValidFeatureID(rezzID) then
-          target    = rezzID
-          isFeature = true
-          type      = "resurrect"
-	      inRange	= IsFeatureInRange(unitID, rezzID, buildRange)
-        end
-
-      end
-    end
-  end
-  
-  if inRange then
-    return type, target, isFeature
+  -- Read the first command directly, without allocating a queue and params.
+  local cmd, _, _, target, p2, _, _, p5 = Spring.GetUnitCurrentCommand(unitID)
+  if not target then return end
+  local action, isFeature
+  if cmd == CMD.RECLAIM or cmd == CMD.CAPTURE then
+    if p2 and not p5 then return end -- area command without a single target
+    action = cmd == CMD.RECLAIM and "reclaim" or "capture"
+    isFeature = cmd == CMD.RECLAIM and target >= Game.maxUnits
+  elseif cmd == CMD.REPAIR then
+    action = "repair"
+  elseif cmd == CMD.RESURRECT then
+    action, isFeature = "resurrect", true
   else
     return
+  end
+
+  local defID = Spring.GetUnitDefID(unitID)
+  if not defID then return end
+  local range = CachedBuildDistance[defID]
+  if not range then
+    local def = UnitDefs[defID]
+    range = def and def.buildDistance or 0
+    CachedBuildDistance[defID] = range
+  end
+
+  if isFeature then
+    target = target - Game.maxUnits
+    if Spring.ValidFeatureID(target) and IsFeatureInRange(unitID, target, range) then
+      return action, target, true
+    end
+  elseif Spring.ValidUnitID(target) and Spring.GetUnitSeparation(unitID, target, true) <= range then
+    return action, target, false
   end
 end

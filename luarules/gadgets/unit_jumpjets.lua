@@ -56,7 +56,6 @@ local spSetUnitRulesParam  = Spring.SetUnitRulesParam
 local spGetUnitRulesParam  = Spring.GetUnitRulesParam
 local spSetUnitNoMinimap   = Spring.SetUnitNoMinimap
 local spGetUnitIsStunned   = Spring.GetUnitIsStunned
-local spGetUnitCommands    = Spring.GetUnitCommands
 local spGiveOrderToUnit    = Spring.GiveOrderToUnit
 local spSetUnitVelocity    = Spring.SetUnitVelocity
 local spSetUnitNoSelect    = Spring.SetUnitNoSelect
@@ -125,12 +124,6 @@ local jumpCmdDesc = {
 local function GetDist3(a, b)
 	local x, y, z = (a[1] - b[1]), (a[2] - b[2]), (a[3] - b[3])
 	return (x*x + y*y + z*z)^0.5
-end
-
-
-local function GetDist2Sqr(a, b)
-	local x, z = (a[1] - b[1]), (a[3] - b[3])
-	return (x*x + z*z)
 end
 
 
@@ -412,7 +405,7 @@ local function Jump(unitID, goal, cmdTag, origCmdParams)
 		end
 		
 		--mcSetPosition(unitID, start[1] + vector[1],start[2] + vector[2]-6,start[3] + vector[3])
-		-- local oldQueue = spGetUnitCommands(unitID, -1)
+		-- local oldQueue = Spring.GetUnitCommands(unitID, -1)
 		-- ReloadQueue(unitID, oldQueue, cmdTag)
 		
 		if GG.wasMorphedTo[unitID] then
@@ -491,7 +484,7 @@ end
 -- Makes wrecks continue inertially instead of falling straight down
 function gadget:UnitDamaged(unitID)
 	local jump_dir = jumping[unitID]
-	if (Spring.GetUnitHealth(unitID) < 0) and jump_dir then
+	if jump_dir and Spring.GetUnitHealth(unitID) < 0 then
 		mcDisable(unitID)
 		Spring.AddUnitImpulse(unitID,jump_dir[1],jump_dir[2],jump_dir[3])
 	end
@@ -544,7 +537,7 @@ function gadget:AllowCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOpt
 	return true -- allowed
 end
 
-function gadget:CommandFallback(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions) -- Only calls for custom commands
+function gadget:CommandFallback(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions, cmdTag) -- Only calls for custom commands
 	if (not jumpDefs[unitDefID]) then
 		return false
 	end
@@ -569,17 +562,14 @@ function gadget:CommandFallback(unitID, unitDefID, teamID, cmdID, cmdParams, cmd
 		lastJumpPosition[unitID] = nil
 	end
 	
-	local t = spGetGameSeconds()
-	local x, y, z = spGetUnitPosition(unitID)
-	local distSqr = GetDist2Sqr({x, y, z}, cmdParams)
+	local x, _, z = spGetUnitPosition(unitID)
+	local dx, dz = x - cmdParams[1], z - cmdParams[3]
 	local jumpDef = jumpDefs[unitDefID]
 	local range   = jumpDef.range
-	local reload  = jumpDef.reload or 0
-	local count   = reload*0.01
 
-	if (distSqr < (range*range)) then
-
-		local cmdTag = spGetUnitCommands(unitID,1)[1].tag
+	if dx*dx + dz*dz < range*range then
+		local t = spGetGameSeconds()
+		local reload = jumpDef.reload or 0
 		if (lastJump[unitID] and (t - lastJump[unitID]) >= reload) then
 			local coords = table.concat(cmdParams)
 			local currFrame = spGetGameFrame()

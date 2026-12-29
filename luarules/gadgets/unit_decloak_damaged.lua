@@ -121,9 +121,9 @@ GG.PokeDecloakUnit = PokeDecloakUnit
 
 function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, 
                             weaponID, attackerID, attackerDefID, attackerTeam)
-	if cloakUnitDefID[unitDefID] then
+	if damage > 500 and cloakUnitDefID[unitDefID] then
 		local _,maxhp = spGetUnitHealth(unitID)
-		if (damage > 500 and damage > (maxhp*.75)) then
+		if damage > maxhp*.75 then
 			if not (attackerTeam and weaponID and attackerID ~= unitID and spAreTeamsAllied(unitTeam, attackerTeam)) then
 				PokeDecloakUnit(unitID)
 			end
@@ -166,8 +166,8 @@ function gadget:GameFrame(n)
 		local i = 1
 		while i <= waterUnitCount do
 			local unitID = waterUnits[i]
-			if Spring.ValidUnitID(unitID) then
-				local pos = select(5, Spring.GetUnitPosition(unitID, true))
+			local _, _, _, _, pos = Spring.GetUnitPosition(unitID, true)
+			if pos then
 				if pos < 0 then
 					if (not CheckWaterBlockCloak(unitID, pos)) and waterUnitCloakBlocked[unitID] then
 						spSetUnitRulesParam(unitID, "cannotcloak", 0, alliedTrueTable)

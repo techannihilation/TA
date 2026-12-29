@@ -26,7 +26,7 @@ function M.Create(api)
 		end
 		state.pendingConverterDrain = state.pendingConverterDrain + (meta.converterDrain or 0)
 	end
-	local function Refresh(ai, team, frame)
+	local function Refresh(ai, team, frame, unfinished)
 		if ai.demand and ai.demand.frame == frame then return ai.demand end
 		local state = {frame=frame,metal=resource(team,'metal',ai.reservedMetal),energy=resource(team,'energy',ai.reservedEnergy),
 			counts={},pending={},committedMetal=0,committedEnergy=0,incomingEnergy=0,incomingEmergencyEnergy=0,pendingConverterDrain=0,
@@ -34,13 +34,14 @@ function M.Create(api)
 			fullFrames={metal=0,energy=0},storageCap={metal=0,energy=0},defenseGround=0,defenseAir=0,hintTech=0}
 		local activeFactories, factories, converterCapacity = 0, 0, 0
 		local unfinishedByDef={}
-		for id in pairs(ai.registeredUnits or {}) do
-			local meta = metadata[S.GetUnitDefID(id)]
+		for id,defID in pairs(ai.registeredUnits) do
+			local meta = metadata[defID]
 			if meta then
 				state.counts[meta.role] = (state.counts[meta.role] or 0) + 1
-				local _,_,_,_,progress = S.GetUnitHealth(id)
+				-- A morph can invalidate demand mid-cycle. Re-read health on that path.
+				local progress
+				if unfinished then progress=unfinished[id] else progress=select(5,S.GetUnitHealth(id)) end
 				if progress and progress < 1 then
-					local defID=S.GetUnitDefID(id)
 					unfinishedByDef[defID]=(unfinishedByDef[defID] or 0)+1
 					account(state,meta,1-progress)
 					state.unfinished[#state.unfinished+1] = id
@@ -79,12 +80,11 @@ function M.Create(api)
 		state.pendingConverterDrain=state.pendingConverterDrain+state.unusedConverterCapacity
 		ai.builderTasks = ai.builderTasks or {}
 		for id,task in pairs(ai.builderTasks) do
-			local queue=S.GetUnitCommands(id,1)
-			local current=queue and queue[1]
-			local upgrading=task.upgrading and current and current.id==CMD.RECLAIM
-			if not S.ValidUnitID(id) or not current or (task.defID and current.id~=-task.defID and not upgrading) then
+			local current=S.GetUnitCurrentCommand(id)
+			local upgrading=task.upgrading and current and current==CMD.RECLAIM
+			if not S.ValidUnitID(id) or not current or (task.defID and current~=-task.defID and not upgrading) then
 				ai.builderTasks[id]=nil
-			elseif task.defID and (current.id == -task.defID or upgrading) and not task.unitID then
+			elseif task.defID and (current == -task.defID or upgrading) and not task.unitID then
 				local meta=metadata[task.defID]
 				if meta then account(state,meta,1) end
 			end
@@ -147,14 +147,13 @@ function M.Create(api)
 		local bx,_,bz=S.GetUnitPosition(builder)
 		if not def or not bx then return end
 		local commander=builder==ai.commanderID
-		local ranked=Economy.Rank(def.buildOptions or {},metadata,state)
 		local task=ai.builderTasks[builder]
-		local commands=S.GetUnitCommands(builder,1)
-		local current=commands and commands[1]
+		local current=S.GetUnitCurrentCommand(builder)
 		-- Builders can leave guard/assist duties immediately when demand changes.
 		-- Active construction/reclaim and deliberate travel retain their orders.
-		if current and current.id~=CMD.GUARD and current.id~=CMD.PATROL and current.id~=CMD.FIGHT
-			and not (task and task.role=='assist' and current.id==CMD.REPAIR) then return end
+		if current and current~=CMD.GUARD and current~=CMD.PATROL and current~=CMD.FIGHT
+			and not (task and task.role=='assist' and current==CMD.REPAIR) then return end
+		local ranked=Economy.Rank(def.buildOptions or {},metadata,state)
 		for index=1,math.min(#ranked,12) do
 			local choice=ranked[index]
 			local meta=metadata[choice.defID]
@@ -178,7 +177,6 @@ function M.Create(api)
 							S.GiveOrderToUnit(builder,CMD.RECLAIM,{id},0)
 							S.GiveOrderToUnit(builder,-choice.defID,{mx,my,mz,0},{'shift'})
 							if api.layout then api.layout.Reserve(ai,builder,choice.defID,mx,mz,0) end
-							ai.mexUpgrades[id]=builder
 							ai.mexUpgrades[id]=builder
 							ai.builderTasks[builder]={defID=choice.defID,role='mex',reason='upgrade metal extraction',x=mx,z=mz,frame=frame,upgrading=true}
 							account(state,meta,1)
@@ -261,7 +259,7 @@ function M.Create(api)
 				for _, uid in ipairs(nearbyUnits) do
 					if uid ~= builder and S.ValidUnitID(uid) then
 						local uTeam = S.GetUnitTeam(uid)
-						if uTeam and S.AreTeamsAllied(team, uTeam) then
+						if uTeam and (team == uTeam or S.AreTeamsAllied(team, uTeam)) then
 							local hp, maxhp = S.GetUnitHealth(uid)
 							if hp and maxhp and maxhp > 0 and hp < maxhp * 0.88 then
 								local ux, _, uz = S.GetUnitPosition(uid)

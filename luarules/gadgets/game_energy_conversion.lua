@@ -41,7 +41,7 @@ local currentFrameStamp = 0
 ----------------------------------------------------------------
 local teamList = {}
 local teamCapacities = {}
-local teamUsages = {}
+local lastUsage = {}
 local teamMMList = {}
 local teamEfficiencies = {}
 local eSteps = {}
@@ -96,6 +96,7 @@ local function prototype(t)
 end
 
 local function AdjustTeamCapacity(teamID, adjustment, e)
+    lastUsage[teamID] = nil
     local newCapacity = teamCapacities[teamID][e] + adjustment
     teamCapacities[teamID][e] = newCapacity
 	
@@ -106,19 +107,25 @@ local function AdjustTeamCapacity(teamID, adjustment, e)
     spSetTeamRulesParam(teamID, mmCapacityParamName, totalCapacity)
 end
 
-local function updateUnitCoversion(unitID, amount, e)
+local function updateUnitConversion(unitID, defs, amount, e)
+	if defs.amount == amount then return end
+	defs.amount = amount
 	spSetUnitResourcing(unitID, "umm", amount * e)
 	spSetUnitResourcing(unitID, "uue", amount)
 end
 
 local function UpdateMetalMakers(teamID, energyUse)
+	-- Recoil keeps both unconditional rates until changed. Membership and
+	-- capacity changes invalidate the allocation even at constant demand.
+	if lastUsage[teamID] == energyUse then return end
+	lastUsage[teamID] = energyUse
 	for j = 1, #eSteps do
 		for unitID, defs in pairs(teamMMList[teamID][eSteps[j]]) do
 			if (defs.built) then
 				if (not defs.emped and energyUse > 0) then
-					amount = max(0,min(energyUse, defs.capacity))
+					local amount = min(energyUse, defs.capacity)
 					energyUse = (energyUse - defs.capacity)
-					updateUnitCoversion(unitID, amount, eSteps[j])
+					updateUnitConversion(unitID, defs, amount, eSteps[j])
 					
 					if (defs.status == 0) then
 						Spring.CallCOBScript(unitID,"MMStatus",0,1)
@@ -128,7 +135,7 @@ local function UpdateMetalMakers(teamID, energyUse)
 				else
 					if (teamActiveMM[teamID] == 0) then break end
 					if (defs.status == 1) then
-						updateUnitCoversion(unitID, 0, 0)
+						updateUnitConversion(unitID, defs, 0, 0)
 						Spring.CallCOBScript(unitID,"MMStatus",0,0)
 						defs.status = 0
 						teamActiveMM[teamID] = (teamActiveMM[teamID] - 1)
@@ -277,7 +284,6 @@ function gadget:Initialize()
 			teamCapacities[tID][eSteps[j]] = 0
 			teamMMList[tID][eSteps[j]] = {}
         end
-        teamUsages[tID] = 0
         spSetTeamRulesParam(tID, mmLevelParamName, spGetTeamRulesParam(tID, mmLevelParamName) or 0.75)
         spSetTeamRulesParam(tID, mmCapacityParamName, 0)
         spSetTeamRulesParam(tID, mmUseParamName, 0)
@@ -325,7 +331,7 @@ function gadget:GameFrame(n)
 				
 				local eCur, eStor = spGetTeamResources(tID, 'energy')
 				local convertAmount = eCur - eStor * spGetTeamRulesParam(tID, mmLevelParamName)
-				local eConvert, mConvert, eConverted, mConverted, teamUsages = 0, 0, 0, 0, 0
+				local eConverted, mConverted = 0, 0
 
 				for j = 1, #eSteps do
 					if(teamCapacities[tID][eSteps[j]] > 1) then
@@ -333,14 +339,14 @@ function gadget:GameFrame(n)
 							local convertStep = min(teamCapacities[tID][eSteps[j]] * resourceFraction, convertAmount)
 							eConverted = convertStep + eConverted
 							mConverted = convertStep * eSteps[j] + mConverted
-							teamUsages = teamUsages + convertStep
+
 							convertAmount = convertAmount - convertStep
 						else break end
 					end
 				end
 
 				teamEfficiencies[tID]:push({m=mConverted, e=eConverted})
-				local tUsage = (resourceUpdatesPerGameSec * teamUsages)
+				local tUsage = (resourceUpdatesPerGameSec * eConverted)
 				UpdateMetalMakers(tID,tUsage)
 				spSetTeamRulesParam(tID, mmUseParamName, tUsage)
 				spSetTeamRulesParam(tID, mmAvgEffiParamName, teamEfficiencies[tID]:avg())
@@ -358,6 +364,7 @@ end
 function gadget:UnitCreated(uID, uDefID, uTeam, builderID)
 	local cDefs = convertCapacities[uDefID]
 	if cDefs then
+		lastUsage[uTeam] = nil
 		if not Spring.FindUnitCmdDesc(uID, CMD_ARMORED) then
 			Spring.InsertUnitCmdDesc(uID, metalMakerStateCmdDesc)
 		end
@@ -414,6 +421,7 @@ function gadget:UnitDestroyed(id, defID, team)
     if not entry then return end
     if entry.status == 1 then teamActiveMM[team] = teamActiveMM[team] - 1 end
     if entry.built and not entry.emped then AdjustTeamCapacity(team, -def.c, def.e) end
+    lastUsage[team] = nil
     teamMMList[team][def.e][id] = nil
 end
 
@@ -430,14 +438,15 @@ function gadget:UnitGiven(id, defID, newTeam, oldTeam)
         teamActiveMM[oldTeam] = teamActiveMM[oldTeam] - 1
         teamActiveMM[newTeam] = teamActiveMM[newTeam] + 1
     end
+    lastUsage[newTeam], lastUsage[oldTeam] = nil, nil
     teamMMList[newTeam][def.e][id] = entry
     teamMMList[oldTeam][def.e][id] = nil
 end
 
 function gadget:AllowCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions, cmdTag, synced)
-    -- track which cons are set to passive
+    if cmdID ~= CMD_ARMORED then return true end
     local cDefs = convertCapacities[unitDefID]
-    if cDefs and cmdID == CMD_ARMORED and teamMMList[teamID][cDefs.e][unitID] then
+    if cDefs and teamMMList[teamID][cDefs.e][unitID] then
         if teamMMList[teamID][cDefs.e][unitID].damaged == true then --Check if already damaged (stops reseting of start damage frame)
             return false
 	end

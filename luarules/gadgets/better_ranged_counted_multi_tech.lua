@@ -309,6 +309,8 @@ if (gadgetHandler:IsSyncedCode()) then
 	local RecheckUnits={}
 
 	local UnitsWithScripts={}
+	local hasTechBuildOption={}
+	local dynamicCommands=false
 	local ignoredunits={
  		--[UnitDefNames["tlldischarge"].id] = true,
  		--[UnitDefNames["armkrmi"].id] = true,
@@ -572,6 +574,7 @@ if (gadgetHandler:IsSyncedCode()) then
 
 
 	local function DpdcAdd(Providers,Requirings,TechName,Range)
+		dynamicCommands=true
 
 		-- Technology
 		if type(TechName)~="string" or string.len(TechName)<1 then
@@ -682,30 +685,38 @@ if (gadgetHandler:IsSyncedCode()) then
 	end
 
 
+	local function GrantingToolTip(u,ucd,cmd)
+		if not GrantDesc[cmd] then
+			if not OriDesc[cmd] then
+				OriDesc[cmd]=Spring.GetUnitCmdDescs(u,ucd,ucd)[1].tooltip
+			end
+			GrantDesc[cmd]=ConcatProvList(ProviderTable[-cmd],", ")..OriDesc[cmd]
+		end
+		return GrantDesc[cmd]
+	end
+
+	-- Static technology commands are build orders. Explicit refreshes and
+	-- runtime dependencies must still inspect the actual command list.
+	local function HasTechBuildOption(ud)
+		if hasTechBuildOption[ud] == nil then
+			hasTechBuildOption[ud] = false
+			for _,id in ipairs(UnitDefs[ud].buildOptions or {}) do
+				if ProviderTable[id] or AccessionTable[-id] then
+					hasTechBuildOption[ud] = true
+					break
+				end
+			end
+		end
+		return hasTechBuildOption[ud]
+	end
+
 	local function EditButtons(u,ud,team)
-
-		ud=ud or Spring.GetUnitDefID(u)
-		team=team or Spring.GetUnitTeam(u)
-
-
-		if ignoredunits[ud] then
+		if ud and not dynamicCommands and not UnitsWithScripts[u] and not HasTechBuildOption(ud) then
 			return
 		end
-
-		-- Sub-functions
-		local function GrantingToolTip(u,ucd,cmd)
-			if not GrantDesc[cmd] then
-				if not OriDesc[cmd] then
-					OriDesc[cmd]=Spring.GetUnitCmdDescs(u)[ucd].tooltip
-				end
-				GrantDesc[cmd]=ConcatProvList(ProviderTable[-cmd],", ")..OriDesc[cmd]
-			end
-			return GrantDesc[cmd]
-		end
-
-		-- Inits
-		local Grants=nil
-		local Requires=nil
+		ud=ud or Spring.GetUnitDefID(u)
+		if not ud or ignoredunits[ud] then return end
+		team=team or Spring.GetUnitTeam(u)
 
 		-- What is granted
 		for _,ud in ipairs(ProviderIDs) do
@@ -721,7 +732,7 @@ if (gadgetHandler:IsSyncedCode()) then
 			if UnitCmdDesc then
 				local ReqDesc=nil
 				if not OriDesc[cid] then
-					OriDesc[cid]=Spring.GetUnitCmdDescs(u)[UnitCmdDesc].tooltip
+					OriDesc[cid]=Spring.GetUnitCmdDescs(u,UnitCmdDesc,UnitCmdDesc)[1].tooltip
 				end
 				local AllowedHereAndNow=true
 				local MaybeAllowedElsewhere=true
@@ -749,7 +760,7 @@ if (gadgetHandler:IsSyncedCode()) then
 
 		-- Not anymore editing buttons, but calling COB scripts when tech is lost and regained
 		if UnitsWithScripts[u] then
-			local newstate=CheckCmd(-Spring.GetUnitDefID(u),team,u)
+			local newstate=CheckCmd(-ud,team,u)
 			if newstate~=UnitsWithScripts[u].state then
 				UnitsWithScripts[u].state=newstate
 				if newstate then
@@ -783,6 +794,7 @@ if (gadgetHandler:IsSyncedCode()) then
 
 
 	local function SlvCmd(cmd,str_reqs)
+		dynamicCommands=true
 		if AccessionTable[cmd] then
 			Spring.Echo("Slave Command Error: command "..cmd.." already tech-slaved")
 			return false
@@ -846,9 +858,11 @@ if (gadgetHandler:IsSyncedCode()) then
 
 
 	function gadget:UnitCreated(u,ud,team)
-		local idl,idg=Spring.GetCOBScriptID(u,"TechLost"),Spring.GetCOBScriptID(u,"TechGranted")
-		if AccessionTable[-ud] and (idl or idg) then
-			UnitsWithScripts[u]={state=nil,TechLostCOBFuncID=idl,TechGrantedCOBFuncID=idg}
+		if AccessionTable[-ud] then
+			local idl,idg=Spring.GetCOBScriptID(u,"TechLost"),Spring.GetCOBScriptID(u,"TechGranted")
+			if idl or idg then
+				UnitsWithScripts[u]={state=nil,TechLostCOBFuncID=idl,TechGrantedCOBFuncID=idg}
+			end
 		end
 		if ProviderTable[ud] then
 			Spring.SetUnitTooltip(u,ConcatProvList(ProviderTable[ud])..Spring.GetUnitTooltip(u))

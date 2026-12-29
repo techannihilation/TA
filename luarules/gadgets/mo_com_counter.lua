@@ -17,24 +17,22 @@ end
 local enabled = (tostring(Spring.GetModOptions().mo_enemycomcount) == "1") or false
 if not enabled then return false end
 if not (gadgetHandler:IsSyncedCode()) then return false end --synced only
-local teamComs = {} -- format is enemyComs[teamID] = total # of coms in enemy teams
+local teamComs = {} -- commanders owned by each team
 local comDefs = VFS.Include("luarules/configs/comDefIDs.lua")
 
-local function UpdateCount()
-	for teamID, _ in pairs(teamComs) do
-		local enemyComCount = 0
-		local _, _, _, _, _, allyTeamID = Spring.GetTeamInfo(teamID, false)
-		for otherTeamID, _ in pairs(teamComs) do
-			local _, _, _, _, _, otherAllyTeamID = Spring.GetTeamInfo(otherTeamID, false)
+local visibility = {private = true, allied = false}
+local allyByTeam = {}
 
-			if otherAllyTeamID ~= allyTeamID then
-				enemyComCount = enemyComCount + teamComs[otherTeamID]
-			end
-		end
-		Spring.SetTeamRulesParam(teamID, "enemyComCount", enemyComCount, {
-			private = true,
-			allied = false
-		})
+local function UpdateCount()
+	local total, byAlly = 0, {}
+	for teamID, count in pairs(teamComs) do
+		local ally = Spring.GetTeamAllyTeamID(teamID)
+		allyByTeam[teamID] = ally
+		byAlly[ally] = (byAlly[ally] or 0) + count
+		total = total + count
+	end
+	for teamID in pairs(teamComs) do
+		Spring.SetTeamRulesParam(teamID, "enemyComCount", total - byAlly[allyByTeam[teamID]], visibility)
 	end
 end
 

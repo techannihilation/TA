@@ -32,58 +32,31 @@ local tideDefs = {
   [ UnitDefNames['rumad_tide1'].id ] = true,
 }
 
+-- Unit definitions and map tidal strength are constant throughout the game.
+for unitDefID in pairs(tideDefs) do
+  local mult = UnitDefs[unitDefID].customParams.energymultiplier or 2
+  tideDefs[unitDefID] = Game.tidal * (mult - 1)
+end
+
 local tidals = {}
-
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
-
--- Speed-ups
-local uDefs = UnitDefs
-
-local GetTide              = Game.tidal
-local GetUnitDefID         = Spring.GetUnitDefID
-local AddUnitResource      = Spring.AddUnitResource
-local SpGetAllUnits        = Spring.GetAllUnits
-
-local ipairs = ipairs
-local pairs = pairs
-local GAMESPEED = 30
-
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
-
+local GetUnitDefID = Spring.GetUnitDefID
+local GetUnitIsStunned = Spring.GetUnitIsStunned
+local AddUnitResource = Spring.AddUnitResource
 
 function gadget:GameFrame(n)
-  if (((n+20) % GAMESPEED) < 0.1) then
-  local strength = GetTide
-    for unitID, scriptIDs in pairs(tidals) do
-      local uDefID = GetUnitDefID(unitID) ; if not uDefID then break end
-      local uDef = uDefs[uDefID]
-      local mult = 2 -- DEFAULT
-      if uDef.customParams then
-         mult = uDef.customParams.energymultiplier or mult
-      end
-      if not Spring.GetUnitIsStunned(unitID) then
-        AddUnitResource(unitID, "e", strength * (mult - 1))
-      end
+  if (n+20) % 30 ~= 0 then return end
+  for unitID, bonus in pairs(tidals) do
+    if not GetUnitIsStunned(unitID) then
+      AddUnitResource(unitID, "e", bonus)
     end
   end
 end
 
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
-
-local function SetupUnit(unitID)
-  local scriptIDs = {}
-    tidals[unitID] = scriptIDs
-end
-
-
 function gadget:Initialize()
-  for _, unitID in ipairs(SpGetAllUnits()) do
+  for _, unitID in ipairs(Spring.GetAllUnits()) do
     local unitDefID = GetUnitDefID(unitID)
     if (tideDefs[unitDefID]) then
-      SetupUnit(unitID)
+      tidals[unitID] = tideDefs[unitDefID]
     end
   end
 end
@@ -91,14 +64,14 @@ end
 
 function gadget:UnitFinished(unitID, unitDefID, unitTeam)
   if (tideDefs[unitDefID]) then
-    SetupUnit(unitID)
+    tidals[unitID] = tideDefs[unitDefID]
   end
 end
 
 
 function gadget:UnitTaken(unitID, unitDefID, unitTeam)
   if (tideDefs[unitDefID]) then
-    SetupUnit(unitID)
+    tidals[unitID] = tideDefs[unitDefID]
   end
 end
 

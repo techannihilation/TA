@@ -284,16 +284,13 @@ end
 --
 --  c.f. Array{Insert,Remove}
 --
-local function r_ipairs(tbl)
-  local function r_iter(tbl, key)
-    if key <= 1 then
-      return nil
-    end
-
-    -- next idx, next val
+local function r_iter(tbl, key)
+  if key > 1 then
     return key - 1, tbl[key - 1]
   end
+end
 
+local function r_ipairs(tbl)
   return r_iter, tbl, (1 + #tbl)
 end
 
@@ -727,24 +724,27 @@ end
 
 --------------------------------------------------------------------------------
 
+-- A wrapper dispatches through the live list. Only re-register it if the
+-- handler, the global, or the presence of listeners has changed.
+local registered, wrappers = {}, {}
+local frameListeners
+
 function gadgetHandler:UpdateCallIn(name)
-  local listName = name .. 'List'
-  local forceUpdate = (name == 'GotChatMsg' or name == 'RecvFromSynced') -- redundant?
+  if name == 'GameFrame' then frameListeners = nil end
+  local enabled = name == 'GotChatMsg' or name == 'RecvFromSynced' or #self[name .. 'List'] > 0
+  local method = enabled and self[name] or false
+  if registered[name] == method and _G[name] == wrappers[name] then return end
 
-  _G[name] = nil
-
-  if forceUpdate or #self[listName] > 0 then
-    local selffunc = self[name]
-
-    if selffunc ~= nil then
-      _G[name] = function(...)
-        return selffunc(self, ...)
-      end
-    else
-      Spring.Log(LOG_SECTION, LOG.ERROR, "UpdateCallIn: " .. name .. " is not implemented")
+  local wrapper
+  if method then
+    wrapper = function(...)
+      return method(self, ...)
     end
+  elseif enabled then
+    Spring.Log(LOG_SECTION, LOG.ERROR, "UpdateCallIn: " .. name .. " is not implemented")
   end
-
+  registered[name], wrappers[name] = method, wrapper
+  _G[name] = wrapper
   Script.UpdateCallIn(name)
 end
 
@@ -880,6 +880,7 @@ function gadgetHandler:RaiseGadget(gadget)
       table.insert(t, n, w)
     end
   end
+  frameListeners = nil
   Raise(self.gadgets, true, gadget)
   for _, listname in ipairs(callInLists) do
     Raise(self[listname .. 'List'], gadget[listname], gadget)
@@ -914,6 +915,7 @@ function gadgetHandler:LowerGadget(gadget)
       table.remove(t, i)
     end
   end
+  frameListeners = nil
   Lower(self.gadgets, true, gadget)
   for _, listname in ipairs(callInLists) do
     Lower(self[listname .. 'List'], gadget[listname], gadget)
@@ -1056,16 +1058,18 @@ function gadgetHandler:Shutdown()
   return
 end
 
--- Keep layer order even if a callback removes itself. Reuse the buffer every frame.
-local frameListeners = {}
+-- Keep the current frame stable when a listener adds, removes or moves a
+-- gadget. Only rebuild the snapshot on the frame after a list change.
 function gadgetHandler:GameFrame(frameNum)
-  local list = self.GameFrameList
-  local count = #list
-  for i = 1, count do frameListeners[i] = list[i] end
-  for i = 1, count do
-    local g = frameListeners[i]
-    frameListeners[i] = nil
-    g:GameFrame(frameNum)
+  local listeners = frameListeners
+  if not listeners then
+    local list = self.GameFrameList
+    listeners = {}
+    for i = 1, #list do listeners[i] = list[i] end
+    frameListeners = listeners
+  end
+  for i = 1, #listeners do
+    listeners[i]:GameFrame(frameNum)
   end
 end
 

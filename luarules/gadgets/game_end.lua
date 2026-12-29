@@ -69,24 +69,15 @@ function gadget:Initialize()
     if count < 2 then gadgetHandler:RemoveGadget() end
 end
 
-local function IsCandidateWinner(allyTeamID)
-    return not allyTeamInfos[allyTeamID].dead
-end
-
 local function CheckSingleAllyVictoryEnd()
-	local winnerCount = 0
-	local candidateWinners = {}
-	-- find the last remaining allyteam
-	for allyTeamID in pairs(allyTeamInfos) do
-		if IsCandidateWinner(allyTeamID) then
-			winnerCount = winnerCount + 1
-			candidateWinners[#candidateWinners+1] = allyTeamID
-		end
-	end
-	if #candidateWinners > 1 then
-		return false
-	end
-	return candidateWinners
+    local winner
+    for ally, info in pairs(allyTeamInfos) do
+        if not info.dead then
+            if winner then return false end
+            winner = ally
+        end
+    end
+    return {winner} -- an empty list is a draw
 end
 
 local function AreAllyTeamsDoubleAllied(firstAllyTeamID,  secondAllyTeamID)
@@ -102,37 +93,23 @@ local function AreAllyTeamsDoubleAllied(firstAllyTeamID,  secondAllyTeamID)
 end
 
 local function CheckSharedAllyVictoryEnd()
-	-- we have to cross check all the alliances
-	local candidateWinners = {}
-	local winnerCountSquared = 0
-	local aliveCount = 0
-	for allyTeamA in pairs(allyTeamInfos) do
-		if IsCandidateWinner(allyTeamA) then
-			aliveCount = aliveCount + 1
-			for allyTeamB in pairs(allyTeamInfos) do
-				if IsCandidateWinner(allyTeamB) and AreAllyTeamsDoubleAllied(allyTeamA, allyTeamB) then
-					-- store both check directions
-					-- since we're gonna check if we're allied against ourself, only secondAllyTeamID needs to be stored
-					candidateWinners[allyTeamB] =  true
-					winnerCountSquared = winnerCountSquared + 1
-				end
-			end
-		end
-	end
+    -- Each pair of surviving allyteams needs one bidirectional check.
+    for a, first in pairs(allyTeamInfos) do
+        if not first.dead then
+            for b, second in pairs(allyTeamInfos) do
+                if b > a and not second.dead and not AreAllyTeamsDoubleAllied(a, b) then
+                    return false
+                end
+            end
+        end
+    end
 
-	if aliveCount*aliveCount ~= winnerCountSquared then
-		return false
-	end
-	
-	-- all the allyteams alive are bidirectionally allied against eachother, they are all winners
-	local winnersCorrectFormat = {}
-	for winner in pairs(candidateWinners) do
-		winnersCorrectFormat[#winnersCorrectFormat+1] = winner
-	end
-	return winnersCorrectFormat
-
+    local winners = {}
+    for ally, info in pairs(allyTeamInfos) do
+        if not info.dead then winners[#winners + 1] = ally end
+    end
+    return winners
 end
-
 
 -- A dropped controller remains a player. Only explicit resignations make all
 -- players spectators. The FFA gadget owns its longer reconnect deadlines.

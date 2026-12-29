@@ -50,86 +50,70 @@ local storageDefs = {
   [ UnitDefNames['rumad_eestor'].id ] = true,
  }
 
-local storageunits = {}
-
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
-
--- Speed-ups
-
-local uDefs = UnitDefs
-local GetUnitDefID         = Spring.GetUnitDefID
-local SpGetAllUnits        = Spring.GetAllUnits
-
-local ipairs = ipairs
-local pairs = pairs
-
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
-
+local leakDefs = {}
+local storageTeams = {}
+local disabled = {}
 
 function gadget:GameFrame(n)
-  if (((n+18) % 30) < 0.1) then
-    for unitID, _ in pairs(storageunits) do
-
-	   if Spring.GetUnitIsStunned(unitID) then
-       local teamID = storageunits[unitID].teamID
-       if teamID == nil then return end
-	     local penality = storageunits[unitID].storagecap
-	     --Spring.Echo(unitID .. " is stunned  " ..storageunits[unitID].storagecap,penality,storageunits[unitID].height)
-	     local x,y,z = Spring.GetUnitPosition(unitID)
-	     local height = storageunits[unitID].height
-	     Spring.SpawnCEG("ENERGY_STORAGE_LEAK",x,y+height,z,0,0,0)
-	     Spring.UseTeamResource(teamID, "energy", penality)
-	   end
+  if (n+18) % 30 ~= 0 or not next(disabled) then return end
+  -- Keep the original drain order when the team cannot pay every penalty.
+  for unitID, teamID in pairs(storageTeams) do
+    local def = disabled[unitID]
+    if def then
+      local x, y, z = Spring.GetUnitPosition(unitID)
+      Spring.SpawnCEG("ENERGY_STORAGE_LEAK", x, y + def.height, z, 0, 0, 0)
+      Spring.UseTeamResource(teamID, "energy", def.penalty)
     end
   end
 end
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
 
 local function SetupUnit(unitID, unitDefID, unitTeam)
-  local ud = UnitDefs[unitDefID]
-  if (ud == nil)or(ud.height == nil) then return nil end
-   storageunits[unitID] = {
-   height = (ud.height * 0.40),
-   storagecap = (ud.energyStorage  * 0.05), -- would work out 150e for t1 and 750e for t2
-   teamID = unitTeam
-   }
+  if not storageDefs[unitDefID] then return end
+  -- Reading height loads the model. Only do it once for storage types in use.
+  if not leakDefs[unitDefID] then
+    local def = UnitDefs[unitDefID]
+    local height = def.height
+    if not height then return end
+    leakDefs[unitDefID] = {height = height * 0.40, penalty = def.energyStorage * 0.05}
+  end
+  storageTeams[unitID] = unitTeam
+  disabled[unitID] = Spring.GetUnitIsStunned(unitID) and leakDefs[unitDefID] or nil
 end
 
---[[
-function gadget:Initialize() --for tesing only
-  for _, unitID in ipairs(SpGetAllUnits()) do
-    local unitDefID = GetUnitDefID(unitID)
-    if (storageDefs[unitDefID]) then
-      local unitTeam = Spring.GetUnitTeam(unitID)
-      SetupUnit(unitID, unitDefID, unitTeam)
+function gadget:Initialize()
+  if Spring.GetGameFrame() <= 0 then return end
+  for _, unitID in ipairs(Spring.GetAllUnits()) do
+    local unitDefID = Spring.GetUnitDefID(unitID)
+    if storageDefs[unitDefID] and not Spring.GetUnitIsBeingBuilt(unitID) then
+      SetupUnit(unitID, unitDefID, Spring.GetUnitTeam(unitID))
     end
   end
 end
---]]
 
 function gadget:UnitFinished(unitID, unitDefID, unitTeam)
-    if (storageDefs[unitDefID]) then
-    SetupUnit(unitID, unitDefID, unitTeam)
-  end
+  SetupUnit(unitID, unitDefID, unitTeam)
 end
 
 function gadget:UnitGiven(unitID, unitDefID, newTeam, oldTeam)
-	if (storageDefs[unitDefID]) then
-    storageunits[unitID] = nil
-		SetupUnit(unitID, unitDefID, newTeam)
-	end
+  SetupUnit(unitID, unitDefID, newTeam)
 end
 
-
-function gadget:UnitDestroyed(unitID, unitDefID, unitTeam)
-	if (storageDefs[unitDefID]) then
-	 storageunits[unitID]= nil
-	end
+-- The first result of GetUnitIsStunned also includes unfinished units.
+function gadget:UnitStunned(unitID, unitDefID, unitTeam, stunned)
+  if storageTeams[unitID] then
+    disabled[unitID] = (stunned or Spring.GetUnitIsBeingBuilt(unitID)) and leakDefs[unitDefID] or nil
+  end
 end
 
+function gadget:UnitReverseBuilt(unitID, unitDefID)
+  if storageTeams[unitID] then
+    disabled[unitID] = leakDefs[unitDefID]
+  end
+end
 
--------------------------------------------------------------------------------------
--------------------------------------------------------------------------------------
+function gadget:UnitDestroyed(unitID)
+  if storageTeams[unitID] then
+    storageTeams[unitID] = nil
+    disabled[unitID] = nil
+  end
+end
