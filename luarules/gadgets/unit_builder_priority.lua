@@ -51,11 +51,6 @@ local costID = {} -- costID[unitID] (contains all non-finished units)
 
 local ruleName = "builderPriority"
 
--- Translate between array-style and hash-style resource tables.
-local resources = { "metal", "energy" } -- ipairs-able
-resources["metal"] = 1 -- reverse-able
-resources["energy"] = 2
-
 local CMD_PRIORITY = Spring.Utilities.CMD.BUILDER_PRIORITY
 
 local cmdPassiveDesc = {
@@ -77,7 +72,6 @@ local spGetUnitRulesParam = Spring.GetUnitRulesParam
 local spSetUnitBuildSpeed = Spring.SetUnitBuildSpeed
 local spGetUnitIsBuilding = Spring.GetUnitIsBuilding
 local spValidUnitID = Spring.ValidUnitID
-local spGetTeamInfo = Spring.GetTeamInfo
 local spGetUnitTeam = Spring.GetUnitTeam
 local simSpeed = Game.gameSpeed
 
@@ -214,13 +208,29 @@ function gadget:AllowCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOpt
     return false
 end
 
-local function UpdatePassiveBuilders(teamID, interval)
+-- Scratch costs are consumed and cleared in the same team update.
+local passiveMetalExpense, passiveEnergyExpense = {}, {}
+
+local function ResourceInterval(storage, income)
+	if income <= 0 then return 6 end
+	return math.min(6, floor(storage*simSpeed/income) + 1)
+end
+
+local function UpdatePassiveBuilders(teamID)
+	local passiveTeamCons = passiveCons[teamID]
+	local hasPassive = next(passiveTeamCons) ~= nil
+	-- Keep the same update schedule even before the first low-priority order.
+	local metal, metalStorage, _, metalIncome, _, metalShare, metalSent, metalReceived = spGetTeamResources(teamID, "metal")
+	local interval = ResourceInterval(metalStorage, metalIncome)
+	if not hasPassive and interval == 6 then return interval end
+	local energy, energyStorage, _, energyIncome, _, energyShare, energySent, energyReceived = spGetTeamResources(teamID, "energy")
+	interval = max(1, interval, ResourceInterval(energyStorage, energyIncome))
+	if not hasPassive then return interval end
+
 	-- calculate how much expense each passive con would require
 	-- and how much total expense the non-passive cons require
 	local nonPassiveConsTotalExpenseEnergy = 0
 	local nonPassiveConsTotalExpenseMetal = 0
-	local passiveConsExpense = {}
-	local passiveTeamCons = passiveCons[teamID]
 	local suspendBuilderPriority = Spring.GetTeamRulesParam(teamID, "suspendbuilderpriority")
 
 	for builderID in pairs(canBuild[teamID]) do
@@ -234,7 +244,8 @@ local function UpdatePassiveBuilders(teamID, interval)
 			mcost = mcost <= 1 and 0 or mcost * rate
 			ecost = ecost * rate
 			if passiveTeamCons[builderID] then
-				passiveConsExpense[builderID] = { mcost, ecost }
+				passiveMetalExpense[builderID] = mcost
+				passiveEnergyExpense[builderID] = ecost
 				if not buildTargets[builtUnit] then
 					buildTargets[builtUnit] = true
 					buildTargetOwners[builderID] = builtUnit
@@ -246,29 +257,23 @@ local function UpdatePassiveBuilders(teamID, interval)
 		end
 	end
 
-	-- calculate how much expense passive cons will be allowed
-	local teamStallingEnergy, teamStallingMetal
-	local cur, stor, inc, share, sent, rec, _
-
-	cur, stor, _, inc, _, share, sent, rec = spGetTeamResources(teamID, "metal")
-	-- consider capacity only up to the share slider
-	stor = stor * share
-	-- amount of res available to assign to passive builders (in next interval)
-	-- leave a tiny bit left over to avoid engines own "stall mode"
-	teamStallingMetal = cur - max(inc*stallMarginInc, stor*stallMarginSto) - 1 + (interval)*(nonPassiveConsTotalExpenseMetal+inc+rec-sent)/simSpeed
-
-	cur, stor, _, inc, _, share, sent, rec = spGetTeamResources(teamID, "energy")
-	stor = stor * share
-	teamStallingEnergy = cur - max(inc*stallMarginInc, stor*stallMarginSto) - 1 + (interval)*(nonPassiveConsTotalExpenseEnergy+inc+rec-sent)/simSpeed
+	-- Consider capacity only up to the share slider and leave enough to avoid an engine stall.
+	local teamStallingMetal = metal - max(metalIncome*stallMarginInc, metalStorage*metalShare*stallMarginSto) - 1
+		+ interval*(nonPassiveConsTotalExpenseMetal+metalIncome+metalReceived-metalSent)/simSpeed
+	local teamStallingEnergy = energy - max(energyIncome*stallMarginInc, energyStorage*energyShare*stallMarginSto) - 1
+		+ interval*(nonPassiveConsTotalExpenseEnergy+energyIncome+energyReceived-energySent)/simSpeed
+	local intervalSeconds = interval / simSpeed
 
 	-- work through passive cons allocating as much expense as we have left
 	for builderID in pairs(passiveTeamCons) do
 		-- find out if we have used up all the expense available to passive builders yet
 		local wouldStall = false
-		local conExpense = passiveConsExpense[builderID]
-		if conExpense then
-			local passivePullMetal = conExpense[1] * (interval / simSpeed)
-			local passivePullEnergy = conExpense[2] * (interval / simSpeed)
+		local metalExpense = passiveMetalExpense[builderID]
+		if metalExpense then
+			local passivePullMetal = metalExpense * intervalSeconds
+			local passivePullEnergy = passiveEnergyExpense[builderID] * intervalSeconds
+			passiveMetalExpense[builderID] = nil
+			passiveEnergyExpense[builderID] = nil
 			local newPullMetal = teamStallingMetal - passivePullMetal
 			local newPullEnergy = teamStallingEnergy - passivePullEnergy
 			if passivePullMetal > 0 or passivePullEnergy > 0 then
@@ -295,25 +300,7 @@ local function UpdatePassiveBuilders(teamID, interval)
 			SetBuildSpeed(builderID, 0.001) --(*)
 		end
 	end
-end
-
-
-local function GetUpdateInterval(teamID)
-	local maxInterval = 1
-	for _, resName in ipairs(resources) do
-		local _, stor, _, inc = spGetTeamResources(teamID, resName)
-		local resMaxInterval
-		if inc > 0 then
-			resMaxInterval = floor(stor*simSpeed/inc)+1 -- how many frames would it take to fill our current storage based on current income?
-		else
-			resMaxInterval = 6
-		end
-		if resMaxInterval > maxInterval then
-			maxInterval = resMaxInterval
-		end
-	end
-	if maxInterval > 6 then maxInterval = 6 end
-	return maxInterval
+	return interval
 end
 
 function gadget:GameFrame(n)
@@ -325,16 +312,16 @@ function gadget:GameFrame(n)
 			end
         end
     end
-	buildTargetOwners = {}
-    buildTargets = {}
+	if next(buildTargets) then
+		buildTargetOwners = {}
+		buildTargets = {}
+	end
 
 	for i=1, #teamList do
 		local teamID = teamList[i]
 		if not deadTeamList[teamID] then
 			if n >= updateFrame[teamID] then
-				local interval = GetUpdateInterval(teamID)
-				UpdatePassiveBuilders(teamID, interval)
-				updateFrame[teamID] = n + interval
+				updateFrame[teamID] = n + UpdatePassiveBuilders(teamID)
 			end
 		end
     end

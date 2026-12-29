@@ -19,7 +19,7 @@ CMD.CMD_UNIT_SET_TARGET_NO_GROUND = CMD_UNIT_SET_TARGET_NO_GROUND
 CMD[CMD_UNIT_SET_TARGET_NO_GROUND] = 'UNIT_SET_TARGET_NO_GROUND'
 CMD.UNIT_SET_TARGET = CMD_UNIT_SET_TARGET
 CMD[CMD_UNIT_SET_TARGET] = 'UNIT_SET_TARGET'
-CMD.UNIT_CANCEL_TARGET = CMD_UNIT_SET_TARGET
+CMD.UNIT_CANCEL_TARGET = CMD_UNIT_CANCEL_TARGET
 CMD[CMD_UNIT_CANCEL_TARGET] = 'UNIT_CANCEL_TARGET'
 CMD.UNIT_SET_TARGET_RECTANGLE = CMD_UNIT_SET_TARGET_RECTANGLE
 CMD[CMD_UNIT_SET_TARGET_RECTANGLE] = 'UNIT_SET_TARGET_RECTANGLE'
@@ -60,7 +60,6 @@ if gadgetHandler:IsSyncedCode() then
 	local spGetUnitsInRectangle = Spring.GetUnitsInRectangle
 	local spGetUnitsInCylinder = Spring.GetUnitsInCylinder
 	local spSetUnitRulesParam = Spring.SetUnitRulesParam
-	local spGetUnitCommands = Spring.GetUnitCommands
 	local spGetUnitCommandCount = Spring.GetUnitCommandCount
 	local spGetUnitCurrentCommand = Spring.GetUnitCurrentCommand
 	local spGiveOrderArrayToUnitArray = Spring.GiveOrderArrayToUnitArray
@@ -78,21 +77,13 @@ if gadgetHandler:IsSyncedCode() then
 	local CMD_DGUN = CMD.DGUN
 
 	local validUnits = {}
-	local unitWeapons = {}
+	local weaponCounts = {}
 	local unitAlwaysSeen = {}
 	for unitDefID, unitDef in pairs(UnitDefs) do
 		if (unitDef.canAttack and unitDef.maxWeaponRange and unitDef.maxWeaponRange > 0) then
 			validUnits[unitDefID] = true
 		end
-		local weapons = unitDef.weapons
-		--Spring.Debug.TableEcho(weapons)
-		if #weapons > 0 then
-			-- filter this down to only the params that actually get used, weapons is an array full of stuff!
-			unitWeapons[unitDefID] = weapons
-			for i=1, #weapons do
-				unitWeapons[unitDefID][i] = true
-			end
-		end
+		weaponCounts[unitDefID] = #unitDef.weapons
 		unitAlwaysSeen[unitDefID] = unitDef.isBuilding or unitDef.speed == 0
 	end
 
@@ -145,15 +136,12 @@ local unitCancelTargetCmdDesc = {
 		return ownTeam and enemyTeam and spAreTeamsAllied(ownTeam, enemyTeam)
 	end
 
-	local function TargetCanBeReached(unitID, teamID, weaponList, target)
-		if not weaponList then
-			return
-		end
-		for weaponID in pairs(weaponList) do
+	local function TargetCanBeReached(unitID, teamID, weaponCount, target, isUnit)
+		for weaponID = 1, weaponCount do
 			--GetUnitWeaponTryTarget tests both target type validity and target to be reachable for the moment
-			if tonumber(target) and CallAsTeam(teamID, spGetUnitWeaponTryTarget, unitID, weaponID, target) then
+			if isUnit and CallAsTeam(teamID, spGetUnitWeaponTryTarget, unitID, weaponID, target) then
 				return weaponID
-			elseif not tonumber(target) and CallAsTeam(teamID, spGetUnitWeaponTestTarget, unitID, weaponID, target[1], target[2], target[3]) and CallAsTeam(teamID, spGetUnitWeaponTestRange, unitID, weaponID, target[1], target[2], target[3]) then
+			elseif not isUnit and CallAsTeam(teamID, spGetUnitWeaponTestTarget, unitID, weaponID, target[1], target[2], target[3]) and CallAsTeam(teamID, spGetUnitWeaponTestRange, unitID, weaponID, target[1], target[2], target[3]) then
 				if CallAsTeam(teamID, spGetUnitWeaponHaveFreeLineOfFire, unitID, weaponID, nil, nil, nil, target[1], target[2], target[3]) then
 					return weaponID
 				end
@@ -162,12 +150,14 @@ local unitCancelTargetCmdDesc = {
 	end
 
 	local function checkTarget(unitID, target)
-		return (tonumber(target) and spValidUnitID(target) and not AreUnitsAllied(unitID, target)) or (not tonumber(target) and target)
+		return type(target) == "table" or (spValidUnitID(target) and not AreUnitsAllied(unitID, target))
 	end
 
 	local function setTarget(unitID, targetData)
 		local unitData = unitTargets[unitID]
-		if not TargetCanBeReached(unitID, unitData.teamID, unitData.weapons, targetData.target) then
+		local target = targetData.target
+		local isUnit = type(target) == "number"
+		if not TargetCanBeReached(unitID, unitData.teamID, unitData.weaponCount, target, isUnit) then
 			local currentCmdID = spGetUnitCurrentCommand(unitID)
 			if currentCmdID and currentCmdID == CMD.ATTACK then
 				return false
@@ -176,26 +166,25 @@ local unitCancelTargetCmdDesc = {
 				return false
 			end
 		end
-		if tonumber(targetData.target) then
-			if not spSetUnitTarget(unitID, targetData.target, false, targetData.userTarget) then
+		-- Reassert the target every frame, but publish the rules params only when they change.
+		local id, x, y, z = -1, -1, -1, -1
+		if isUnit then
+			id = target
+			if not spSetUnitTarget(unitID, id, false, targetData.userTarget) then
 				return false
 			end
-
-			spSetUnitRulesParam(unitID, "targetID", targetData.target)
-			spSetUnitRulesParam(unitID, "targetCoordX", -1)
-			spSetUnitRulesParam(unitID, "targetCoordY", -1)
-			spSetUnitRulesParam(unitID, "targetCoordZ", -1)
-
-		elseif not tonumber(targetData.target) then
-
-			if not spSetUnitTarget(unitID, targetData.target[1], targetData.target[2], targetData.target[3], false, targetData.userTarget) then
+		else
+			x, y, z = target[1], target[2], target[3]
+			if not spSetUnitTarget(unitID, x, y, z, false, targetData.userTarget) then
 				return false
 			end
-
-			spSetUnitRulesParam(unitID, "targetID", -1)
-			spSetUnitRulesParam(unitID, "targetCoordX", targetData.target[1])
-			spSetUnitRulesParam(unitID, "targetCoordY", targetData.target[2])
-			spSetUnitRulesParam(unitID, "targetCoordZ", targetData.target[3])
+		end
+		if unitData.targetID ~= id or unitData.x ~= x or unitData.y ~= y or unitData.z ~= z then
+			spSetUnitRulesParam(unitID, "targetID", id)
+			spSetUnitRulesParam(unitID, "targetCoordX", x)
+			spSetUnitRulesParam(unitID, "targetCoordY", y)
+			spSetUnitRulesParam(unitID, "targetCoordZ", z)
+			unitData.targetID, unitData.x, unitData.y, unitData.z = id, x, y, z
 		end
 		return true
 	end
@@ -219,7 +208,7 @@ local unitCancelTargetCmdDesc = {
 	end
 
 	local function distance(posA, posB)
-		diag(posA[1] - posB[1], posA[2] - posB[2], posA[3] - posB[3])
+		return diag(posA[1] - posB[1], posA[2] - posB[2], posA[3] - posB[3])
 	end
 
 	--------------------------------------------------------------------------------
@@ -243,7 +232,7 @@ local unitCancelTargetCmdDesc = {
 					targets = {},
 					teamID = spGetUnitTeam(unitID),
 					allyTeam = spGetUnitAllyTeam(unitID),
-					weapons = unitWeapons[unitDefID],
+					weaponCount = weaponCounts[unitDefID],
 				}
 			end
 			if not append then
@@ -286,7 +275,8 @@ local unitCancelTargetCmdDesc = {
 		unitTargets[unitID] = nil
 	end
 
-	function removeTarget(unitID, index)
+	local function removeTarget(unitID, index)
+		if not unitTargets[unitID].targets[index] then return end
 		tremove(unitTargets[unitID].targets, index)
 		if #unitTargets[unitID].targets == 0 then
 			removeUnit(unitID)
@@ -347,7 +337,7 @@ local unitCancelTargetCmdDesc = {
 	local function processCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions)
 		if cmdID == CMD_UNIT_SET_TARGET_NO_GROUND or cmdID == CMD_UNIT_SET_TARGET or cmdID == CMD_UNIT_SET_TARGET_RECTANGLE then
 			if validUnits[unitDefID] then
-				local weaponList = unitWeapons[unitDefID]
+				local weaponCount = weaponCounts[unitDefID]
 				local append = cmdOptions.shift or false
 				local userTarget = not cmdOptions.internal
 				local ignoreStop = cmdOptions.ctrl
@@ -419,12 +409,13 @@ local unitCancelTargetCmdDesc = {
 						local target = cmdParams
 						--coordinate
 						local validTarget = false
-						if target[2] > spGetGroundHeight(target[1], target[3]) then
-							target[2] = spGetGroundHeight(target[1], target[3])
+						local groundHeight = spGetGroundHeight(target[1], target[3])
+						if target[2] > groundHeight then
+							target[2] = groundHeight
 						end -- clip to ground level
 						--only accept valid targets
-						if weaponList then
-							for weaponID in ipairs(weaponList) do
+						if weaponCount > 0 then
+							for weaponID = 1, weaponCount do
 								validTarget = spGetUnitWeaponTestTarget(unitID, weaponID, target[1], target[2], target[3])
 								if validTarget then
 									break
@@ -451,8 +442,8 @@ local unitCancelTargetCmdDesc = {
 						if spValidUnitID(target) and not spAreTeamsAllied(teamID, spGetUnitTeam(target)) then
 							local validTarget = false
 							--only accept valid targets
-							if weaponList then
-								for weaponID in ipairs(weaponList) do
+							if weaponCount > 0 then
+								for weaponID = 1, weaponCount do
 									--unit test target only tests the validity of the target type, not range or other variable things
 									validTarget = spGetUnitWeaponTestTarget(unitID, weaponID, target)
 									if validTarget then
@@ -485,26 +476,13 @@ local unitCancelTargetCmdDesc = {
 				elseif #cmdParams == 1 and cmdOptions.alt then
 					--it's a position in the queue
 					removeTarget(unitID, cmdParams[1])
-				elseif #cmdParams == 1 and not cmdOptions.alt then
-					--target is unitID
-					for index, val in ipairs(unitTargets[unitID].targets) do
-						if tonumber(val) then
-							--element is a unitID
-							if val == cmdParams[1] then
-								removeTarget(unitID, index)
-								break
-							end
-						end
-					end
-				elseif #cmdParams == 3 then
-					--target is a location
-					for index, val in ipairs(unitTargets[unitID].targets) do
-						if not tonumber(val) and val then
-							--element is not a unitID
-							if distance(val, cmdParams) < deleteMaxDistance then
-								removeTarget(unitID, index)
-								break
-							end
+				elseif #cmdParams == 1 or #cmdParams == 3 then
+					for index, record in ipairs(unitTargets[unitID].targets) do
+						local target = record.target
+						if (#cmdParams == 1 and target == cmdParams[1]) or
+						   (#cmdParams == 3 and type(target) == "table" and distance(target, cmdParams) < deleteMaxDistance) then
+							removeTarget(unitID, index)
+							break
 						end
 					end
 				end
@@ -525,11 +503,7 @@ local unitCancelTargetCmdDesc = {
 		pausedTargets[unitID] = nil
 	end
 
-	function gadget:UnitCmdDone(unitID, unitDefID, teamID, cmdID, cmdTag, cmdParams, cmdOptions)
-		if type(cmdOptions) ~= 'table' then
-			-- does UnitCmdDone always returns number instead of table?
-			cmdOptions = {}
-		end
+	function gadget:UnitCmdDone(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions, cmdTag)
 		processCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions)
 		if cmdID == CMD_STOP then
 			if unitTargets[unitID] and not unitTargets[unitID].ignoreStop then
@@ -538,8 +512,8 @@ local unitCancelTargetCmdDesc = {
 				SendToUnsynced("targetList", unitID, 0)
 				pausedTargets[unitID] = nil
 			end
-		else
-			local activeCommandIsDgun = spGetUnitCommandCount(unitID) ~= 0 and spGetUnitCommands(unitID, 1)[1].id == CMD_DGUN
+		elseif pausedTargets[unitID] or unitTargets[unitID] then
+			local activeCommandIsDgun = spGetUnitCurrentCommand(unitID) == CMD_DGUN
 			if pausedTargets[unitID] and not activeCommandIsDgun then
 				if waitingForInsertRemoval[unitID] then
 					waitingForInsertRemoval[unitID] = nil
@@ -553,7 +527,7 @@ local unitCancelTargetCmdDesc = {
 	end
 
 	function gadget:AllowCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions, cmdTag, playerID, fromSynced, fromLua)
-		if spGetUnitCommandCount(unitID) == 0 or not cmdOptions.meta then
+		if not cmdOptions.meta or spGetUnitCommandCount(unitID) == 0 then
 			if processCommand(unitID, unitDefID, teamID, cmdID, cmdParams, cmdOptions) then
 				return false --command was used & fully processed, so block command
 			elseif cmdID == CMD_STOP then
@@ -704,7 +678,7 @@ else	-- UNSYNCED
 		if not targetList[unitID] then
 			return
 		end
-		targetList[unitID].targetIndex = index
+		targetList[unitID].currentIndex = index
 	end
 
 	function handleUnitTargetDrawEvent(_, _, params)
@@ -766,7 +740,7 @@ else	-- UNSYNCED
 		local _, _, _, x1, y1, z1 = spGetUnitPosition(unitID, true)
 		glVertex(x1, y1, z1)
 		--TODO: show cursor animation at target point
-		drawTargetCommand(unitData.targets[unitData.targetIndex], myTeam, myAllyTeam)
+		drawTargetCommand(unitData.targets[unitData.currentIndex], myTeam, myAllyTeam)
 	end
 
 	local function drawTargetQueue(unitID, unitData, myTeam, myAllyTeam)
@@ -792,7 +766,7 @@ else	-- UNSYNCED
 					end
 					glColor(queueColour)
 					glBeginEnd(GL_LINE_STRIP, drawTargetQueue, unitID, unitData, myTeam, myAllyTeam)
-					if unitData.targetIndex then
+					if unitData.currentIndex then
 						glColor(commandColour)
 						glBeginEnd(GL_LINES, drawCurrentTarget, unitID, unitData, myTeam, myAllyTeam)
 					end

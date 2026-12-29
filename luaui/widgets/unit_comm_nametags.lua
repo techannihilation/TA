@@ -37,7 +37,7 @@ local GetAllUnits         = Spring.GetAllUnits
 local GetUnitHeading      = Spring.GetUnitHeading
 local GetGameFrame        = Spring.GetGameFrame
 
-local comGate = tonumber(Spring.GetModOptions().mo_comgate) or 0 --if comgate is on, Don't draw name tag unless commander is shown again, --frame 140
+local comGate = Spring.GetModOptions().mo_comgate
 
 
 local iconsize   = 10
@@ -154,7 +154,7 @@ end
 
 function widget:DrawWorld()
 
-  if comGate == 1 and GetGameFrame() < 140 then
+  if comGate and GetGameFrame() < 140 then
 	return  --Dont draw name tag if comgate is active
     end
     

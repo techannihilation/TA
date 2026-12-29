@@ -22,11 +22,9 @@ local SpGetUnitsInSphere = Spring.GetUnitsInSphere
 local SpGetUnitPosition = Spring.GetUnitPosition
 local SpGetUnitTeam = Spring.GetUnitTeam
 local SpGetUnitAllyTeam = Spring.GetUnitAllyTeam
-local SpValidUnitID = Spring.ValidUnitID
-local SpEcho = Spring.Echo
+local SpGetUnitDefID = Spring.GetUnitDefID
 local sqrt = math.sqrt
 local pairs = pairs
-local ipairs = ipairs
 
 local scouts = {
 
@@ -122,75 +120,61 @@ local scouts = {
 }
 
 function gadget:Explosion(weaponID, px, py, pz, ownerID)
-	if ownerID==nil then return end
-	if (weaponInfo[weaponID]) then
-		local w = {
-			radius = weaponInfo[weaponID].radius,
-			damage = weaponInfo[weaponID].damage,
-			expiry = frameNum + weaponInfo[weaponID].duration,
-			rangeFall = weaponInfo[weaponID].rangeFall,
-			timeLoss = weaponInfo[weaponID].timeLoss,
-			id = weaponID,
-			pos = {x = px, y = py, z = pz},
-			owner=ownerID,
-			teamID=SpGetUnitTeam(ownerID),
-			allyID=SpGetUnitAllyTeam(ownerID),
-			allyScale=weaponInfo[weaponID].allyScale or 1.0,
-			teamScale=weaponInfo[weaponID].teamScale or 1.0,
-			scoutDmg=weaponInfo[weaponID].scoutDmg or 1.0
+	if ownerID == nil then return end
+	local def = weaponInfo[weaponID]
+	if def then
+		explosionList[#explosionList+1] = {
+			def = def, id = weaponID, damage = def.damage,
+			expiry = frameNum + def.duration,
+			x = px, y = py, z = pz,
+			owner = ownerID,
+			allyID = def.allyScale and SpGetUnitAllyTeam(ownerID),
 		}
-		explosionList[#explosionList+1] = w
 	end
 	return false
 end
 
-local totalDamage = 0
-
 function gadget:GameFrame(f)
-	frameNum=f
-	if (f%DAMAGE_PERIOD == 0) then
-		for i,w in pairs(explosionList) do
-			local ulist = SpGetUnitsInSphere(w.pos.x, w.pos.y, w.pos.z, w.radius)
-			if (ulist) then
-				for _,u in ipairs(ulist) do
-					local ux, uy, uz = SpGetUnitPosition(u)
+	frameNum = f
+	if f % DAMAGE_PERIOD ~= 0 then return end
+	for i, w in pairs(explosionList) do
+		local def = w.def
+		local units = SpGetUnitsInSphere(w.x, w.y, w.z, def.radius)
+		for j = 1, #units do
+			local u = units[j]
+			if u ~= w.owner then
+				-- Scouts take a fixed amount. Juno does no other damage.
+				if scouts[SpGetUnitDefID(u)] then
+					SpAddUnitDamage(u, def.scoutDmg or 1, 0, w.owner, w.id, 0, 0, 0)
+				elseif w.damage ~= 0 then
 					local damage = w.damage
-					local allyScale = w.allyScale
-					local teamScale = w.teamScale
-					local scoutDmg = w.scoutDmg
-
-					if w.rangeFall ~= 0 then
-						damage = damage - damage*w.rangeFall*sqrt((ux-w.pos.x)^2 + (uy-w.pos.y)^2 + (uz-w.pos.z)^2)/w.radius
+					if def.rangeFall ~= 0 then
+						local ux, uy, uz = SpGetUnitPosition(u)
+						local dx, dy, dz = ux - w.x, uy - w.y, uz - w.z
+						damage = damage - damage * def.rangeFall * sqrt(dx*dx + dy*dy + dz*dz) / def.radius
 					end
-					-- Scale team and allyteam damage
-					if (SpGetUnitTeam(u) == SpGetUnitTeam(w.owner)) then
-				   		damage = damage * teamScale
-					elseif (SpGetUnitAllyTeam(u) == w.allyID) then
-				   		damage = damage * allyScale
-					end
-					-- Avoid damage to self altogether
-					if (u ~= nil and w.owner ~= nil and u ~= w.owner) then
-						if scouts[Spring.GetUnitDefID(u)] then
-							SpAddUnitDamage(u, scoutDmg, 0, w.owner, w.id, 0, 0, 0)
-						else
-							if damage > 0 then
-							SpAddUnitDamage(u, damage, 0, w.owner, w.id, 0, 0, 0)
-							end
+					if def.teamScale or def.allyScale then
+						-- Ownership may change during the field's lifetime.
+						if SpGetUnitTeam(u) == SpGetUnitTeam(w.owner) then
+							damage = damage * (def.teamScale or 1)
+						elseif def.allyScale and SpGetUnitAllyTeam(u) == w.allyID then
+							damage = damage * def.allyScale
 						end
+					end
+					if damage > 0 then
+						SpAddUnitDamage(u, damage, 0, w.owner, w.id, 0, 0, 0)
 					end
 				end
 			end
-			w.damage = w.damage - w.timeLoss
-			if f >= w.expiry then
-				explosionList[i] = nil
-			end
 		end
+		w.damage = w.damage - def.timeLoss
+		if f >= w.expiry then explosionList[i] = nil end
 	end
 end
 
 function gadget:Initialize()
 	for w,_ in pairs(weaponInfo) do
-		Script.SetWatchWeapon(w, true)
+		Script.SetWatchExplosion(w, true)
 	end
 end
 

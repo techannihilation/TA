@@ -128,6 +128,8 @@ local SpEditUnitCmdDesc = Spring.EditUnitCmdDesc
 local SpFindUnitCmdDesc = Spring.FindUnitCmdDesc
 local SpInsertUnitCmdDesc = Spring.InsertUnitCmdDesc
 local SpGetUnitCommands = Spring.GetUnitCommands
+local SpGetUnitCurrentCommand = Spring.GetUnitCurrentCommand
+local SpGetUnitCommandCount = Spring.GetUnitCommandCount
 local SpGiveOrderToUnit = Spring.GiveOrderToUnit
 local SpSetUnitResourcing = Spring.SetUnitResourcing
 local SpAddUnitResource = Spring.AddUnitResource
@@ -162,7 +164,6 @@ local CMD_STOP = CMD.STOP
 local CMD_SELFD = CMD.SELFD
 local CMD_WANT_CLOAK = 37382
 
-local MAXunits = tonumber(Spring.GetModOptions().maxunits) or 500 --
 
 local morphPenalty = 1.0
 local MAX_MORPH = 0 --// will increase dynamically
@@ -491,18 +492,19 @@ local function UpdateMorphReqs(teamID)
   local teamUnits = SpGetTeamUnits(teamID)
   for n=1,#teamUnits do
     local unitID   = teamUnits[n]
-    local unitXP   = SpGetUnitExperience(unitID)
-    local unitRank = GetUnitRank(unitID)
     local unitDefID = SpGetUnitDefID(unitID)
-    local morphDefs = morphDefs[unitDefID] or {}
-
-    for _,morphDef in pairs(morphDefs) do
-      local cmdDescID = SpFindUnitCmdDesc(unitID, morphDef.cmd)
-      if (cmdDescID) then
-        local teamOwnsReqUnit = UnitReqCheck(teamID,morphDef.require)
-        morphCmdDesc.disabled = (morphDef.tech > teamTech)or(morphDef.rank > unitRank)or(morphDef.xp > unitXP)or(not teamOwnsReqUnit)
-        morphCmdDesc.tooltip  = GetMorphToolTip(unitID, unitDefID, teamID, morphDef, teamTech, unitXP, unitRank, teamOwnsReqUnit)
-        SpEditUnitCmdDesc(unitID, cmdDescID, morphCmdDesc)
+    local morphDefSet = morphDefs[unitDefID]
+    if morphDefSet then
+      local unitXP   = SpGetUnitExperience(unitID)
+      local unitRank = GetUnitRank(unitID)
+      for _,morphDef in pairs(morphDefSet) do
+        local cmdDescID = SpFindUnitCmdDesc(unitID, morphDef.cmd)
+        if (cmdDescID) then
+          local teamOwnsReqUnit = UnitReqCheck(teamID,morphDef.require)
+          morphCmdDesc.disabled = (morphDef.tech > teamTech)or(morphDef.rank > unitRank)or(morphDef.xp > unitXP)or(not teamOwnsReqUnit)
+          morphCmdDesc.tooltip  = GetMorphToolTip(unitID, unitDefID, teamID, morphDef, teamTech, unitXP, unitRank, teamOwnsReqUnit)
+          SpEditUnitCmdDesc(unitID, cmdDescID, morphCmdDesc)
+        end
       end
     end
   end
@@ -579,12 +581,14 @@ local function ReAssignAssists(newUnit,oldUnit)
     local alliedUnits = SpGetTeamUnits(teamID)
     for i=1,#alliedUnits do
       local unitID = alliedUnits[i]
-      local cmds = SpGetUnitCommands(unitID,20)
-      for j=1,#cmds do
-        local cmd = cmds[j]
-        if (cmd.id == CMD_GUARD)and(cmd.params[1] == oldUnit) then
-          SpGiveOrderToUnit(unitID,CMD_INSERT,{cmd.tag,CMD_GUARD,0,newUnit},{})
-          SpGiveOrderToUnit(unitID,CMD_REMOVE,{cmd.tag},{})
+      if SpGetUnitCommandCount(unitID) > 0 then
+        local cmds = SpGetUnitCommands(unitID,20)
+        for j=1,#cmds do
+          local cmd = cmds[j]
+          if (cmd.id == CMD_GUARD)and(cmd.params[1] == oldUnit) then
+            SpGiveOrderToUnit(unitID,CMD_INSERT,{cmd.tag,CMD_GUARD,0,newUnit},{})
+            SpGiveOrderToUnit(unitID,CMD_REMOVE,{cmd.tag},{})
+          end
         end
       end
     end
@@ -600,9 +604,10 @@ local function StartMorph(unitID, unitDefID, teamID, morphDef, cmdp)
   if not Spring.ValidUnitID(unitID) then return end
   if not isFinished(unitID) or (Spring.GetUnitRulesParam(unitID, "jumpReload") == 0) then return true end
 
-  local teamsize = #Spring.GetTeamUnits(teamID)
-  if teamsize > (MAXunits * 0.95) then
+  local teamsize = Spring.GetTeamUnitCount(teamID)
+  if teamsize >= Spring.GetTeamMaxUnits(teamID) then
     SendToUnsynced("unit_morph_stalled", teamID, teamsize)
+    return
   end
 
   Spring.SetUnitRulesParam(unitID, "Morphing", 1)
@@ -631,13 +636,13 @@ local function StartMorph(unitID, unitDefID, teamID, morphDef, cmdp)
   SendToUnsynced("unit_morph_start", unitID, unitDefID, morphDef.cmd)
 end
 
-local function StopMorph(unitID, morphData)
+local function StopMorph(unitID, morphData, creationFailed)
   morphUnits[unitID] = nil
   SendToUnsynced("mph_stp", unitID)
   Spring.SetUnitRulesParam(unitID,"Morphing",0)
 
   SpSetUnitHealth(unitID, { paralyze = -1})
-  local scale = morphData.progress * stopPenalty
+  local scale = creationFailed and 1 or morphData.progress * stopPenalty
   local unitDefID = SpGetUnitDefID(unitID)
 
   SpSetUnitResourcing(unitID,"e", UnitDefs[unitDefID].energyMake)
@@ -665,6 +670,7 @@ local function FinishMorph(unitID, morphData)
   local unitTeam = morphData.teamID
   local px, py, pz = SpGetUnitBasePosition(unitID)
   local h = SpGetUnitHeading(unitID)
+  local blocking = {Spring.GetUnitBlocking(unitID)}
   SpSetUnitBlocking(unitID, false)
   morphUnits[unitID] = nil
 
@@ -695,17 +701,19 @@ local function FinishMorph(unitID, morphData)
       z = z+8
     end
     newUnit = SpCreateUnit(defName, x, y, z, face, unitTeam, isBeingBuilt)
-  if not newUnit then
-    StopMorph(unitID, morphData)
-    return
-  end
+    if not newUnit then
+      SpSetUnitBlocking(unitID, unpack(blocking))
+      StopMorph(unitID, morphData, true)
+      return
+    end
     SpSetUnitPosition(newUnit, x, y, z)
   else
     newUnit = SpCreateUnit(defName, px, py, pz, HeadingToFacing(h), unitTeam, isBeingBuilt)
-  if not newUnit then
-    StopMorph(unitID, morphData)
-    return
-  end
+    if not newUnit then
+      SpSetUnitBlocking(unitID, unpack(blocking))
+      StopMorph(unitID, morphData, true)
+      return
+    end
     SpSetUnitRotation(newUnit, 0, -h * pi / 32768, 0)
     SpSetUnitPosition(newUnit, px, py, pz)
   end
@@ -798,9 +806,18 @@ end
 local PROGRESS_SYNC_FREQUENCY = 5
 
 local function UpdateMorph(unitID, morphData, canfinish)
-  local cmdQueue = SpGetUnitCommands(unitID, 1)
-  if cmdQueue and cmdQueue[1] and cmdQueue[1].id == CMD.WAIT then return true end
+  if SpGetUnitCurrentCommand(unitID) == CMD.WAIT then return true end
   if SpGetUnitTransporter(unitID) then return true end
+
+  -- Another build may have taken the replacement slot during the morph.
+  if Spring.GetTeamUnitCount(morphData.teamID) >= Spring.GetTeamMaxUnits(morphData.teamID) then
+    if not morphData.atLimit then
+      SendToUnsynced("unit_morph_stalled", morphData.teamID, Spring.GetTeamUnitCount(morphData.teamID))
+      morphData.atLimit = true
+    end
+    return true
+  end
+  morphData.atLimit = nil
 
   if (morphData.progress < 1.0) and SpUseUnitResource(unitID, morphData.def.resTable) then
     morphData.progress = morphData.progress + morphData.increment
@@ -812,7 +829,7 @@ local function UpdateMorph(unitID, morphData, canfinish)
     end
   end
 
-  if (morphData.progress >= 1.0) and morphData.teamID < (MAXunits) and canfinish then
+  if (morphData.progress >= 1.0) and canfinish then
     FinishMorph(unitID, morphData)
     return false
   end
@@ -936,16 +953,17 @@ end
 function gadget:UnitFinished(unitID, unitDefID, teamID)
   local bfrTechLevel = teamTechLevel[teamID] or 0
   AddFactory(unitID, unitDefID, teamID)
+  local updateButtons = bfrTechLevel ~= teamTechLevel[teamID]
 
   if (reqDefIDs[unitDefID]) then
     local teamReq = teamReqUnits[teamID]
     teamReq[unitDefID] = (teamReq[unitDefID] or 0) + 1
     if (teamReq[unitDefID]==1) then
-      UpdateMorphReqs(teamID)
+      updateButtons = true
     end
   end
 
-  if (bfrTechLevel~=teamTechLevel[teamID]) then
+  if updateButtons then
     UpdateMorphReqs(teamID)
   end
 end
@@ -962,7 +980,9 @@ end
 
 function gadget:UnitDestroyed(unitID, unitDefID, teamID)
     -- 1) clean up any pending XP-morph entry
-    RemoveFromXpMorphUnits(unitID)
+    if morphDefs[unitDefID] then
+        RemoveFromXpMorphUnits(unitID)
+    end
 
     -- 2) stop any in-flight morph
     if morphUnits[unitID] then
@@ -1451,10 +1471,9 @@ local function ProgMph(cmd, unitID, prog)
   end
 end
 
-local function StalledMph(cmd, teamID, teamsize)
-  local readTeam, spec, specFullView = nil,GetSpectatingState()
-  if not spec then
-    Spring.Echo("\255\255\255\001Warning Unit Limit Approching - Morph May Stall Reduce Unit Count")
+local function StalledMph(_, teamID)
+  if teamID == Spring.GetMyTeamID() and not GetSpectatingState() then
+    Spring.Echo("Morph requires a free unit slot.")
   end
 end
 

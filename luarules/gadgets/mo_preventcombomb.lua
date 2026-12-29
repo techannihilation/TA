@@ -39,7 +39,9 @@ local spAreTeamsAllied   = Spring.AreTeamsAllied
 --  Configuration (mod-options & constants)
 --------------------------------------------------------------------------------
 
-local MODOPT = (spGetModOptions() or {}).mo_preventcombomb or "off"
+local options = spGetModOptions()
+local MODOPT = options.mo_preventcombomb or "off"
+local preventDraw = options.mo_preventdraw and (options.deathmode == "com" or options.deathmode == "own_com")
 
 -- Mode flags
 local IS_MODE_1V1 = MODOPT == "1v1"
@@ -113,7 +115,7 @@ end
 --------------------------------------------------------------------------------
 
 function gadget:Initialize()
-    if MODOPT == "off" then
+    if MODOPT == "off" and not preventDraw then
         spEcho("[mo_preventcombomb] Disabled via mod-option.")
         gadgetHandler:RemoveGadget()
         return
@@ -121,7 +123,7 @@ function gadget:Initialize()
 end
 
 function gadget:UnitPreDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weaponID,
-                               attackerID, attackerDefID, attackerTeam, projectileID)
+                               projectileID, attackerID, attackerDefID, attackerTeam)
     if not IsCommander(unitDefID) then
         -- Non-commander unit: early-out unless it is *attacker* commander doing DGun abuse (ignored here)
         return damage, 1
@@ -141,8 +143,12 @@ function gadget:UnitPreDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, w
     end
 
     ------------------------------------------------------------
-    -- DGun protection & punishment (always active in hp & 1v1)
+    -- The last commander is immune to enemy commander explosions in no-draw mode.
     ------------------------------------------------------------
+    local lastDefender = preventDraw and GG.IsLastCommander and GG.IsLastCommander(unitID)
+    if lastDefender and blastWeapons[weaponID] and attackerID ~= unitID then
+        return 0, 0
+    end
     if dgunWeapons[weaponID] then
         -- ignore repeat DGun damage within grace window
         if dgunImmune[unitID] and frame <= dgunImmune[unitID] then
@@ -151,9 +157,13 @@ function gadget:UnitPreDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, w
 
         -- Identify shooter even if attackerID is nil (ground-fire case)
         local shooterID = attackerID
-        if (not shooterID or shooterID <= 0) and projectileID and projectileID > 0 then
+        if (not shooterID or shooterID < 0) and projectileID and projectileID >= 0 then
             shooterID = spGetProjectileOwnerID(projectileID)
         end
+
+        local lastDuel = lastDefender and shooterID and GG.IsLastCommander(shooterID)
+            and not spAreTeamsAllied(unitTeam, Spring.GetUnitTeam(shooterID))
+        if MODOPT == "off" and not lastDuel then return damage, 1 end
 
         -- Punish shooter if valid and is a commander and not self
         if shooterID and shooterID ~= unitID then
@@ -163,6 +173,8 @@ function gadget:UnitPreDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, w
                 spDestroyUnit(shooterID, true, false)
             end
         end
+
+        if lastDuel then return 0, 0 end
 
         -- Make victim live
         local hp = select(1, spGetUnitHealth(unitID))

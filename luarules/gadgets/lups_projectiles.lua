@@ -69,12 +69,28 @@ local function AddProjectile(_, proID, proOwnerID, weaponID)
       for key, value in pairs(fx.options) do options[key] = value end
       local id = lups.AddParticles(fx.class, options)
       if id ~= -1 then
-        ids = ids or {}
-        ids[#ids+1] = id
+        -- A single ribbon is the common case. Allocate a list only for multiple effects.
+        if not ids then
+          ids = id
+        elseif type(ids) == "number" then
+          ids = {ids, id}
+        else
+          ids[#ids+1] = id
+        end
       end
     end
   end
   projectiles[proID] = ids
+end
+
+local function removeEffect(lups, id)
+  local fx = lups.GetParticles(id)
+  if not fx then return end
+  if fx.persistAfterDeath then
+    fx.isvalid = nil
+  else
+    lups.RemoveParticles(id)
+  end
 end
 
 local function RemoveProjectile(_, proID)
@@ -82,15 +98,10 @@ local function RemoveProjectile(_, proID)
   projectiles[proID] = nil
   local lups = GG.Lups
   if not ids or not lups then return end
-  for i = 1, #ids do
-    local fx = lups.GetParticles(ids[i])
-    if fx then
-      if fx.persistAfterDeath then
-        fx.isvalid = nil
-      else
-        lups.RemoveParticles(ids[i])
-      end
-    end
+  if type(ids) == "number" then
+    removeEffect(lups, ids)
+  else
+    for i = 1, #ids do removeEffect(lups, ids[i]) end
   end
 end
 

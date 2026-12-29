@@ -64,7 +64,7 @@ local spGetUnitHealth         = Spring.GetUnitHealth
 local spGetUnitExperience     = Spring.GetUnitExperience
 local spGetUnitNearestEnemy   = Spring.GetUnitNearestEnemy
 local spGetUnitsInCylinder    = Spring.GetUnitsInCylinder
-local spGetUnitCommands       = Spring.GetUnitCommands
+local spGetUnitCurrentCommand = Spring.GetUnitCurrentCommand
 local spGetUnitCommandCount   = Spring.GetUnitCommandCount
 local spGetFullBuildQueue     = Spring.GetFullBuildQueue
 local spGiveOrderToUnit       = Spring.GiveOrderToUnit
@@ -124,7 +124,7 @@ end
 
 local function IsUnitReady(unitID)
 	local hp, _, _, _, progress = spGetUnitHealth(unitID)
-	return hp and hp > 0 and (not progress or progress >= 1)
+	return hp and hp > 0 and (not progress or progress >= 1), progress
 end
 
 -- Faction keys
@@ -617,8 +617,6 @@ local function CatalogUnits()
 
 end
 
--- Initialize once in gadget:Initialize, before registering any teams.
-
 --------------------------------------------------------------------------------
 -- Experience-Based Morph System Integration
 --------------------------------------------------------------------------------
@@ -712,7 +710,7 @@ end
 local function RecordEnemyBuildingInLOS(ai, enemyUnitID, unitDefID)
 	local udef = UnitDefs[unitDefID]
 	if not udef or not udef.isBuilding then return end
-	local ex, ey, ez = spGetUnitPosition(enemyUnitID)
+	local ex, ey, ez = CallAsTeam(ai.teamID, spGetUnitPosition, enemyUnitID)
 	if not ex then return end
 
 	local category = "general"
@@ -766,7 +764,7 @@ local function PurgeIntelIfMissing(ai, allyTeamID)
 	end
 	for enemyID, data in pairs(ai.intel.knownBuildings) do
 		if spIsPosInLos(data.x, data.y, data.z, allyTeamID) then
-			local unitsAtPos = spGetUnitsInCylinder(data.x, data.z, 90)
+			local unitsAtPos = CallAsTeam(ai.teamID, spGetUnitsInCylinder, data.x, data.z, 90)
 			local found = false
 			for _, uid in ipairs(unitsAtPos) do
 				if uid == enemyID then
@@ -922,7 +920,7 @@ local function GetClosestFreeMexSpot(ai, ux, uz, maxDist, centerPos, defID)
 			local dz = refZ - spot.z
 			local dist = dx * dx + dz * dz
 			if dist < bestDist then
-				local units = spGetUnitsInCylinder(spot.x, spot.z, 64)
+				local units = CallAsTeam(ai.teamID, spGetUnitsInCylinder, spot.x, spot.z, 64)
 				if #units == 0 and (not defID or BaseLayout.Allowed(ai,defID,spot.x,spot.z,0)) then
 					bestDist = dist
 					bestSpot = spot
@@ -1330,14 +1328,14 @@ local function ManageArtillery(ai, teamID, currentFrame)
 	if #ai.artilleryUnits == 0 then return end
 	for _, artID in ipairs(ai.artilleryUnits) do
 		if not ai.retreatingUnits[artID] and IsUnitReady(artID) then
-			local udefID = spGetUnitDefID(artID)
+			local udefID = ai.registeredUnits[artID]
 			local meta = UnitMetadata[udefID]
 			local maxRange = (meta and meta.maxRange and meta.maxRange > 0) and meta.maxRange or 750
 
 			local enemy = spGetUnitNearestEnemy(artID, maxRange + 150, true)
 			if enemy and Spring.ValidUnitID(enemy) then
 				local ax, ay, az = spGetUnitPosition(artID)
-				local ex, ey, ez = spGetUnitPosition(enemy)
+				local ex, ey, ez = CallAsTeam(ai.teamID, spGetUnitPosition, enemy)
 				if ax and ex then
 					local dx, dz = ax - ex, az - ez
 					local dist = math.sqrt(dx * dx + dz * dz)
@@ -1482,7 +1480,7 @@ local function ManageUnitMorphs(ai, teamID, currentFrame)
 	local supportCount = (ai.builderCount or 0) + #(ai.nanotowers or {})
 
 	for _, unitID in ipairs(candidates) do
-		local uDefID = spGetUnitDefID(unitID)
+		local uDefID = ai.registeredUnits[unitID]
 		local morphOptions = UnitMorphTable[uDefID]
 		if morphOptions and #morphOptions > 0 then
 			local xp = spGetUnitExperience(unitID) or 0
@@ -1541,11 +1539,9 @@ end
 -- Unit Creation & Team Registration Core Handlers
 --------------------------------------------------------------------------------
 local function HandleUnitCreated(unitID, unitDefID, unitTeam, builderID)
-	local currentFrame = Spring.GetGameFrame()
 	local ai = aiTeams[unitTeam]
-	if not ai then return end
-	ai.registeredUnits = ai.registeredUnits or {}
-	if ai.registeredUnits[unitID] then return end
+	if not ai or ai.registeredUnits[unitID] then return end
+	local currentFrame = Spring.GetGameFrame()
 
 	local udef = UnitDefs[unitDefID]
 	local uname = udef and string.lower(udef.name) or ""
@@ -1591,7 +1587,7 @@ local function HandleUnitCreated(unitID, unitDefID, unitTeam, builderID)
 	end
 
 	if not meta then return end
-	ai.registeredUnits[unitID] = true
+	ai.registeredUnits[unitID] = unitDefID
 	local task = ai.builderTasks and builderID and ai.builderTasks[builderID]
 	if task and task.defID == unitDefID then task.unitID = unitID end
 
@@ -1776,6 +1772,13 @@ local function RegisterAITeam(teamID, aiTypeStr)
 	local lowerAI = string.lower(aiTypeStr or "")
 	if string.find(lowerAI, "null") then return end
 
+	-- Build the shared catalogs once, even when the first AI joins late.
+	if aiTeamCount == 0 then
+		CatalogUnits()
+		InitMorphTable()
+		InitMetalMap()
+	end
+
 	local diff = DIFFICULTY.NORMAL
 	if string.find(lowerAI, "easy") then
 		diff = DIFFICULTY.EASY
@@ -1796,6 +1799,7 @@ local function RegisterAITeam(teamID, aiTypeStr)
 		aiTeamList[aiTeamCount] = teamID
 		aiTeams[teamID] = {
 			teamID = teamID,
+			registeredUnits = {}, -- Own unitID -> defID, cleared on destruction or transfer.
 			difficulty = diff,
 			faction = initFaction,
 			commanderID = nil,
@@ -1877,31 +1881,15 @@ local function RegisterAITeam(teamID, aiTypeStr)
 	end
 end
 
+local supportedAIs = {
+    ["TechAI"] = true, ["TechAI: Easy"] = true, ["TechAI: Normal"] = true,
+    ["TechAI: Hard"] = true, ["BARb AI"] = true,
+}
+
 local function GetAITypeForTeam(teamID)
-	if teamID == Spring.GetGaiaTeamID() then
-		return nil
-	end
-	local luaAI = Spring.GetTeamLuaAI(teamID)
-	if luaAI and luaAI ~= "" then
-		if string.find(string.lower(luaAI), "null") then
-			return nil
-		end
-		return luaAI
-	end
-	-- In synced Lua, GetAIInfo exposes the AI name but hides the short name and version.
-	local aiID, name = Spring.GetAIInfo(teamID)
-	if aiID then
-		local lower = string.lower(name or "")
-		if string.find(lower, "null") then return nil end
-		if string.find(lower, "tech") or string.find(lower, "barb") or string.find(lower, "hard")
-			or string.find(lower, "easy") or string.find(lower, "normal") or string.find(lower, "bot") then
-			return name
-		end
-		return "TechAI: Hard"
-	end
-	local _, _, _, isAI = spGetTeamInfo(teamID, false)
-	if isAI then return "TechAI: Hard" end
-	return nil
+    if teamID == Spring.GetGaiaTeamID() then return end
+    local name = Spring.GetTeamLuaAI(teamID)
+    if supportedAIs[name] then return name end
 end
 
 local function ScanAndRegisterAITeams()
@@ -1928,10 +1916,8 @@ local function ManageBuilder(ai, builderID, bDefID, teamID, allyTeamID, currentF
 	local q = spGetUnitCommandCount(builderID)
 	-- Factories pass their combat rally command to constructors too. Treat this
 	-- inherited FIGHT order as replaceable, otherwise builders march to the front.
-	if q and q > 0 then
-		local commands = spGetUnitCommands(builderID, 1)
-		if commands and commands[1] and commands[1].id == CMD_FIGHT then q = 0 end
-	end
+	local current = q and q > 0 and spGetUnitCurrentCommand(builderID)
+	if current == CMD_FIGHT then q = 0 end
 	if q and q > 1 and builderID ~= ai.commanderID then return end
 
 	local mcur, mstor, _, minc = spGetTeamResources(teamID, "metal")
@@ -2007,7 +1993,7 @@ local function ManageBuilder(ai, builderID, bDefID, teamID, allyTeamID, currentF
 	if meta.role == "rezzer" and not isCommander then
 		if q == 0 then
 			-- A. Resurrect nearby wrecks (both friendly and enemy) to bolster AI army
-			local nearbyFeatures = spGetFeaturesInCylinder(bx, bz, 1200)
+			local nearbyFeatures = CallAsTeam(ai.teamID, spGetFeaturesInCylinder, bx, bz, 1200)
 			if nearbyFeatures and #nearbyFeatures > 0 then
 				local bestWreck = nil
 				local bestMetal = 15
@@ -2056,21 +2042,13 @@ local function ManageBuilder(ai, builderID, bDefID, teamID, allyTeamID, currentF
 	end
 
 	if q and q > 0 then
-		local command = spGetUnitCommands(builderID, 1)
-		local id = command and command[1] and command[1].id
 		local task = ai.builderTasks and ai.builderTasks[builderID]
-		if id and id ~= CMD_GUARD and id ~= CMD_PATROL
-			and not (id == CMD_REPAIR and task and task.role == 'assist') then return end
+		if current and current ~= CMD_GUARD and current ~= CMD_PATROL
+			and not (current == CMD_REPAIR and task and task.role == 'assist') then return end
 	end
 
-
-	local orderOpt = (q and q > 0) and { "shift" } or {}
-	if q and q > 0 then
-		local topCmd = spGetUnitCommands(builderID, 1)
-		if topCmd and #topCmd > 0 and (topCmd[1].id == CMD_GUARD or topCmd[1].id == CMD_PATROL) then
-			orderOpt = {}
-		end
-	end
+	local append = q and q > 0 and current ~= CMD_GUARD and current ~= CMD_PATROL
+	local orderOpt = append and { "shift" } or {}
 
 	-- 3. Commander Opening Sequence (BARb Style Shift-Queuing)
 	if #GetMetalSpots()==0 then
@@ -2249,10 +2227,10 @@ local function UpdateIncomingThreatProfile(ai, teamID, allyTeamID, currentFrame)
 	local bx = ai.spawnPos and ai.spawnPos.x or MAP_SIZE_X/2
 	local bz = ai.spawnPos and ai.spawnPos.z or MAP_SIZE_Z/2
 	ai.intel.contacts = ai.intel.contacts or {}
-	for _, id in ipairs(spGetUnitsInCylinder(bx,bz,2600) or {}) do
+	for _, id in ipairs(CallAsTeam(ai.teamID, spGetUnitsInCylinder, bx,bz,2600) or {}) do
 		local team=Spring.GetUnitTeam(id)
-		local los=spGetUnitLosState(id,allyTeamID)
-		if team and not spAreTeamsAllied(teamID,team) and los and los.los then
+		local los=team and not spAreTeamsAllied(teamID,team) and spGetUnitLosState(id,allyTeamID)
+		if los and los.los then
 			local x,_,z=spGetUnitPosition(id)
 			if x then ai.intel.contacts[id]={defID=spGetUnitDefID(id),x=x,z=z,frame=currentFrame} end
 		end
@@ -2325,10 +2303,13 @@ local ProductionPlanner = VFS.Include('LuaRules/Configs/techai_production.lua')
 local function GetProductionSnapshot(ai)
 	local pending, depths, counts, unitCounts, strength = {}, {}, {}, {}, {}
 	local highestBuilderTech=0
-	for id in pairs(ai.registeredUnits or {}) do
-		local defID=spGetUnitDefID(id)
+	-- Share just the unfinished progress with the immediately following demand scan.
+	local unfinished = {}
+	for id,defID in pairs(ai.registeredUnits) do
 		local meta=UnitMetadata[defID]
-		if meta and IsUnitReady(id) then
+		local ready, progress = IsUnitReady(id)
+		if progress and progress < 1 then unfinished[id] = progress end
+		if meta and ready then
 			counts[meta.role]=(counts[meta.role] or 0)+1
 			strength[meta.role]=(strength[meta.role] or 0)+math.min(12,math.max(1,math.sqrt((meta.metalCost or 100)/200)))
 			unitCounts[defID]=(unitCounts[defID] or 0)+1
@@ -2353,6 +2334,7 @@ local function GetProductionSnapshot(ai)
 		depths[factoryID]=depth
 	end
 	ai.production={pending=pending,depths=depths,counts=counts,unitCounts=unitCounts,strength=strength,highestBuilderTech=highestBuilderTech,frame=Spring.GetGameFrame()}
+	return unfinished
 end
 
 local function ManageFactory(ai,factoryID,fDefID,teamID)
@@ -2404,7 +2386,7 @@ end
 local function ManageMilitaryForces(ai, teamID, allyTeamID, currentFrame)
 	local readyCombat = {}
 	for _, uID in ipairs(ai.combatUnits) do
-		local meta = UnitMetadata[spGetUnitDefID(uID)]
+		local meta = UnitMetadata[ai.registeredUnits[uID]]
 		if meta and meta.role ~= 'raider' and meta.role ~= 'artillery' and not ai.retreatingUnits[uID] and IsUnitReady(uID)
 			and (not ai.activeMorphTarget or ai.activeMorphTarget.unitID ~= uID)
 			and not (ai.microUntil and (ai.microUntil[uID] or 0) > currentFrame) then
@@ -2418,7 +2400,7 @@ local function ManageMilitaryForces(ai, teamID, allyTeamID, currentFrame)
 		if mx then
 			local threat = spGetUnitNearestEnemy(ai.activeMorphTarget.unitID, 900, true)
 			if threat then
-				local tx, ty, tz = spGetUnitPosition(threat)
+				local tx, ty, tz = CallAsTeam(ai.teamID, spGetUnitPosition, threat)
 				if tx then
 					for _, unitID in ipairs(readyCombat) do
 						local q = spGetUnitCommandCount(unitID)
@@ -2440,9 +2422,10 @@ local function ManageMilitaryForces(ai, teamID, allyTeamID, currentFrame)
 		if cx then comX, comZ = cx, cz end
 	end
 
+	local firstAttacker = 1
 	local baseThreat = spGetUnitNearestEnemy(ai.commanderID or readyCombat[1] or 0, 1600, true)
 	if baseThreat then
-		local tx, ty, tz = spGetUnitPosition(baseThreat)
+		local tx, ty, tz = CallAsTeam(ai.teamID, spGetUnitPosition, baseThreat)
 		if tx and (tx - comX)^2 + (tz - comZ)^2 < 1600^2 then
 			-- A lone raider must not pull the entire attacking army home.
 			local distances = {}
@@ -2463,17 +2446,18 @@ local function ManageMilitaryForces(ai, teamID, allyTeamID, currentFrame)
 					GiveTacticalOrder(ai, unitID, CMD_FIGHT, { tx, ty, tz }, currentFrame)
 				end
 			end
-			for index = defenders, 1, -1 do table.remove(readyCombat, index) end
+			firstAttacker = defenders + 1
 		end
 	end
 
 	-- 3. Staged Push / Coordinated Wave Assault against Scouted Intel Targets
 	-- Player tactics (Senethril & Hakora): early strike waves launch with smaller groups of cheap units
+	local attackCount = #readyCombat - firstAttacker + 1
 	local minSquad = ai.difficulty.squadSize
 	if currentFrame < 5400 then
 		minSquad = math.max(3, math.floor(ai.difficulty.squadSize * 0.45))
 	end
-	if #readyCombat >= minSquad and (currentFrame - ai.lastAssaultFrame > (currentFrame < 5400 and 300 or 450)) then
+	if attackCount >= minSquad and (currentFrame - ai.lastAssaultFrame > (currentFrame < 5400 and 300 or 450)) then
 		ai.lastAssaultFrame = currentFrame
 
 		local targetX, targetY, targetZ = nil, nil, nil
@@ -2526,7 +2510,8 @@ local function ManageMilitaryForces(ai, teamID, allyTeamID, currentFrame)
 		end
 
 		if targetX then
-			for _, unitID in ipairs(readyCombat) do
+			for index = firstAttacker, #readyCombat do
+				local unitID = readyCombat[index]
 				GiveTacticalOrder(ai, unitID, CMD_FIGHT, { targetX + math.random(-120, 120), targetY, targetZ + math.random(-120, 120) }, currentFrame)
 			end
 			-- aDarkBlueDiamond standoff battery trail behind assault wave
@@ -2536,7 +2521,7 @@ local function ManageMilitaryForces(ai, teamID, allyTeamID, currentFrame)
 						local ax, _, az = spGetUnitPosition(artID)
 						if ax then
 							local tdist = math.sqrt((targetX - ax)^2 + (targetZ - az)^2)
-							local udefID = spGetUnitDefID(artID)
+							local udefID = ai.registeredUnits[artID]
 							local ameta = UnitMetadata[udefID]
 							local mRange = (ameta and ameta.maxRange and ameta.maxRange > 0) and ameta.maxRange or 750
 							if tdist > mRange * 0.70 then
@@ -2551,9 +2536,10 @@ local function ManageMilitaryForces(ai, teamID, allyTeamID, currentFrame)
 				end
 			end
 		end
-	elseif #readyCombat < minSquad and ai.rallyPoint then
+	elseif attackCount < minSquad and ai.rallyPoint then
 		local ry = spGetGroundHeight(ai.rallyPoint.x, ai.rallyPoint.z)
-		for _, unitID in ipairs(readyCombat) do
+		for index = firstAttacker, #readyCombat do
+			local unitID = readyCombat[index]
 			local q = spGetUnitCommandCount(unitID)
 			if q and q == 0 then
 				GiveTacticalOrder(ai, unitID, CMD_FIGHT, { ai.rallyPoint.x + math.random(-100, 100), ry, ai.rallyPoint.z + math.random(-100, 100) }, currentFrame)
@@ -2639,14 +2625,11 @@ end
 -- Main Engine Callins
 --------------------------------------------------------------------------------
 function gadget:Initialize()
-	CatalogUnits()
-	InitMorphTable()
-	InitMetalMap()
 	ScanAndRegisterAITeams()
 end
 
 function gadget:GameStart()
-	InitMetalMap()
+	if aiTeamCount > 0 then InitMetalMap() end
 	ScanAndRegisterAITeams()
 end
 
@@ -2722,7 +2705,7 @@ function gadget:GameFrame(n)
 			if not isDead then
 				if not ai.faction then
 					if ai.commanderID then
-						local cdef = spGetUnitDefID(ai.commanderID)
+						local cdef = ai.registeredUnits[ai.commanderID]
 						local meta = UnitMetadata[cdef]
 						if meta and meta.faction and FactionUnitCatalog[meta.faction] then
 							ai.faction = meta.faction
@@ -2738,19 +2721,19 @@ function gadget:GameFrame(n)
 
 				PurgeIntelIfMissing(ai, allyTeamID)
 				UpdateIncomingThreatProfile(ai, teamID, allyTeamID, n)
-				GetProductionSnapshot(ai)
-				BuilderPlanner.Refresh(ai, teamID, n)
+				local unfinished = GetProductionSnapshot(ai)
+				BuilderPlanner.Refresh(ai, teamID, n, unfinished)
 				ManageUnitMorphs(ai, teamID, n)
 
 				for _, bID in ipairs(ai.builders) do
-					local bDef = spGetUnitDefID(bID)
+					local bDef = ai.registeredUnits[bID]
 					if bDef and IsUnitReady(bID) then
 						ManageBuilder(ai, bID, bDef, teamID, allyTeamID, n)
 					end
 				end
 
 				for _, fID in ipairs(ai.factories) do
-					local fDef = spGetUnitDefID(fID)
+					local fDef = ai.registeredUnits[fID]
 					if fDef and IsUnitReady(fID) then
 						ManageFactory(ai, fID, fDef, teamID)
 					end
@@ -2781,7 +2764,7 @@ end
 function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerDefID, attackerTeam)
 	local ai = aiTeams[unitTeam]
 	if ai then
-		if ai.registeredUnits then ai.registeredUnits[unitID] = nil end
+		ai.registeredUnits[unitID] = nil
 		if ai.builderTasks then ai.builderTasks[unitID] = nil end
 		if ai.tacticalOrders then ai.tacticalOrders[unitID] = nil end
 		if ai.factoryRallySet then ai.factoryRallySet[unitID] = nil end
@@ -2869,7 +2852,12 @@ function gadget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerD
 	end
 
 	for _, teamAI in pairs(aiTeams) do
-		teamAI.intel.knownBuildings[unitID] = nil
+		-- Unobserved losses stay in memory until a scout revisits the site.
+		local known = teamAI.intel.knownBuildings[unitID]
+		if known then
+			local los = spGetUnitLosState(unitID, spGetTeamAllyTeamID(teamAI.teamID))
+			if los and los.los then teamAI.intel.knownBuildings[unitID] = nil end
+		end
 	end
 end
 
@@ -2897,7 +2885,6 @@ function gadget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weap
 end
 
 function gadget:UnitGiven(unitID, unitDefID, newTeam, oldTeam)
-	gadget:UnitDestroyed(unitID, unitDefID, oldTeam)
 	gadget:UnitCreated(unitID, unitDefID, newTeam)
 end
 
@@ -2932,7 +2919,7 @@ function gadget:UnitEnteredRadar(unitID, unitTeam, allyTeam, unitDefID)
 	for _, ai in pairs(aiTeams) do
 		local myAllyTeamID = spGetTeamAllyTeamID(ai.teamID)
 		if myAllyTeamID == allyTeam and not spAreTeamsAllied(ai.teamID, unitTeam) then
-			local rx, _, rz = spGetUnitPosition(unitID)
+			local rx, _, rz = CallAsTeam(ai.teamID, spGetUnitPosition, unitID)
 			if rx then
 				local blipKey = math.floor(rx / 64) .. "_" .. math.floor(rz / 64)
 				local curFrame = Spring.GetGameFrame()

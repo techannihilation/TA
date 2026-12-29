@@ -103,6 +103,27 @@ else
     shotIndex[unitID] = nil
   end
 
+  -- UnitDefs.weapons builds a Lua table on each read. Resolve active slots once.
+  local flameSlots = {}
+  local function flameSettings(unitDefID, weapon)
+    local slots = flameSlots[unitDefID]
+    if not slots then
+      slots = {}
+      flameSlots[unitDefID] = slots
+    end
+    local settings = slots[weapon]
+    if not settings then
+      local wd = WeaponDefs[UnitDefs[unitDefID].weapons[weapon].weaponDef]
+      settings = {
+        radius = wd.range + 150,
+        life = wd.range * wd.duration / 5,
+        speed = wd.projectilespeed * 30 / 50,
+      }
+      slots[weapon] = settings
+    end
+    return settings
+  end
+
   local function FlameShot(_, unitID, unitDefID, weapon)
     local lups = GG.Lups
     if not lups or not lups.DistortionsEnabled() or Spring.IsUnitIcon(unitID) then return end
@@ -111,22 +132,22 @@ else
     if not posx then return end
     local count, gain = detail(unitID, posx,posy,posz)
     if not count then return end
-    local wd = WeaponDefs[UnitDefs[unitDefID].weapons[weapon].weaponDef]
-    if not Spring.IsSphereInView(posx,posy,posz, wd.range + 150) then return end
+    local settings = flameSettings(unitDefID, weapon)
+    if not Spring.IsSphereInView(posx,posy,posz, settings.radius) then return end
     local speedx,speedy,speedz = Spring.GetUnitVelocity(unitID)
     if not speedx then return end
     lups.AddParticles("JitterParticles2", {
       priority = 4,
       count = count,
       strength = gain,
-      life = wd.range * wd.duration / 5,
+      life = settings.life,
       delaySpread = 25,
       force = {0,1.5,0},
       sourceVelocity = {speedx,speedy,speedz},
       pos = {posx,posy,posz},
       emitVector = {dirx,diry,dirz},
       emitRotSpread = 10,
-      speed = wd.projectilespeed * 30 / 50,
+      speed = settings.speed,
       speedExp = 1.5,
       size = 15,
       sizeGrowth = 5,

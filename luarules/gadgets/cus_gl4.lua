@@ -1577,7 +1577,7 @@ function gadget:UnitCloaked(unitID)
 	UpdateUnit(unitID, 0)
 end
 
-function gadget:UnitDeCloaked(unitID)
+function gadget:UnitDecloaked(unitID)
 	UpdateUnit(unitID, Spring.GetUnitDrawFlag(unitID))
 end
 

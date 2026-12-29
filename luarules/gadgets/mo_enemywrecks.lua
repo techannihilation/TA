@@ -17,9 +17,7 @@ if (not gadgetHandler:IsSyncedCode()) then
   return
 end
 
-local enabled = tonumber(Spring.GetModOptions().mo_enemywrecks) or 0
-
-if (enabled == 0) then 
+if not Spring.GetModOptions().mo_enemywrecks then
   return false
 end
 

@@ -284,10 +284,11 @@ function ModOptions_Post(UnitDefs, WeaponDefs)
 		end
 
 		if (modOptions.mo_storageowner == "com") then
+			local startingAmount = VFS.Include("common/starting_resources.lua")
 			for name, ud in pairs(UnitDefs) do
 				if (name == "armcom" or name == "corcom" or name == "tllcom" or name == "talon_com" or name == "gok_com" or name == "rumad_com") then
-					ud.energyStorage = modOptions.startenergy or 1000
-					ud.metalStorage = modOptions.startmetal or 1000
+					ud.energystorage = startingAmount(modOptions.startenergy)
+					ud.metalstorage = startingAmount(modOptions.startmetal)
 				end
 			end
 		end

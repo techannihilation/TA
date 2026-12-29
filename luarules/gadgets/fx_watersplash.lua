@@ -12,57 +12,42 @@ function gadget:GetInfo()
   }
 end
 
-LUAUI_DIRNAME= 'LuaUI/'
-local random  = math.random
+if not gadgetHandler:IsSyncedCode() then return end
+
 local abs = math.abs
-local SpGetGroundHeight = Spring.GetGroundHeight
+local GetGroundHeight = Spring.GetGroundHeight
 local GetGroundBlocked = Spring.GetGroundBlocked
-local SpSpawnCEG = Spring.SpawnCEG
+local SpawnCEG = Spring.SpawnCEG
+local splashes = {}
 
-local nonexplosiveWeapons, BlackList = VFS.Include"LuaRules/Configs/fx_watersplash_config.lua"
-   
-if not gadgetHandler:IsSyncedCode() then
-	-------------------
-	-- UNSYNCED PART --
-	-------------------
-	
-else
-	-----------------
-	-- SYNCED PART --
-	-----------------
-	
-  	local splashCEG1					= "Watersplash_Extrasmall"
-	local splashCEG2					= "Watersplash_Small"
-	local splashCEG3					= "Watersplash_Large"
-	local splashCEG4					= "Watersplash_Extralarge"
+local function splashEffect(radius)
+    if radius < 8 then return end
+    if radius < 16 then return "Watersplash_Extrasmall" end
+    if radius < 48 then return "Watersplash_Small" end
+    if radius < 64 then return "Watersplash_Large" end
+    if radius < 300 then return "Watersplash_Extralarge" end
+end
 
-	
-	function gadget:Explosion(weaponID, px, py, pz, ownerID)
-		local isWater = SpGetGroundHeight(px,pz) < 0
-		local aoe = WeaponDefs[weaponID]["damageAreaOfEffect"] / 2
-		local wType = WeaponDefs[weaponID].type
-		local wdName = WeaponDefs[weaponID].name
-		if not (nonexplosiveWeapons[wType]) and not (BlackList[wdName]) and isWater and (abs(py) <= aoe) and (not GetGroundBlocked(px, pz)) then
-		        if aoe >= 8 and aoe < 16 then
-				SpSpawnCEG(splashCEG1, px, 0, pz)
-			elseif aoe >= 16 and aoe < 48 then
-				SpSpawnCEG(splashCEG2, px, 0, pz)
-			elseif aoe >= 48 and aoe < 64 then
-				SpSpawnCEG(splashCEG3, px, 0, pz)
-			elseif aoe >= 64 and aoe < 300 then
-				SpSpawnCEG(splashCEG4, px, 0, pz)
-			end
-		end
-		return false
-	end
-	
-	function gadget:Initialize()
-	
-		for id,Def in pairs(WeaponDefs) do
-			local weaponID
-			if Def.damageAreaOfEffect ~= nil and Def.damageAreaOfEffect > 8 and not nonexplosiveWeapons[Def.type] then
-				Script.SetWatchWeapon(Def.id, true)
-			end
-		end
-	end
+function gadget:Initialize()
+    local excludedTypes, excludedNames = VFS.Include("LuaRules/Configs/fx_watersplash_config.lua")
+    for id, def in pairs(WeaponDefs) do
+        local area = def.damageAreaOfEffect
+        if area and area > 8 and not excludedTypes[def.type] then
+            -- Explosion subscriptions are shared with other gadgets.
+            Script.SetWatchExplosion(id, true)
+            local radius = area / 2
+            local effect = splashEffect(radius)
+            if effect and not excludedNames[def.name] then
+                splashes[id] = {radius = radius, effect = effect}
+            end
+        end
+    end
+end
+
+function gadget:Explosion(weaponID, x, y, z)
+    local splash = splashes[weaponID]
+    if splash and abs(y) <= splash.radius and GetGroundHeight(x,z) < 0 and not GetGroundBlocked(x,z) then
+        SpawnCEG(splash.effect, x, 0, z)
+    end
+    return false
 end

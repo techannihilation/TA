@@ -86,10 +86,7 @@ include("luarules/gadgets/lib_startpoint_guesser.lua") --start point guessing ro
 ----------------------------------------------------------------
 
 -- ffaStartPoints is "global"
-local useFFAStartPoints = false
-if (tonumber(Spring.GetModOptions().mo_noowner) or 0) == 1 then
-    useFFAStartPoints = true
-end
+local useFFAStartPoints = Spring.GetModOptions().mo_noowner
 
 
 function GetFFAStartPoints()
@@ -154,18 +151,10 @@ end
 -- NoCloseSpawns (modoption)
 ----------------------------------------------------------------
 
-local NoCloseSpawns
+local options = Spring.GetModOptions()
 local closeSpawnDist = 350
-local mapx = Game.mapX
-local mapz = Game.mapY -- misnomer in API
-local smallmap = (mapx^2 + mapz^2 < 6^2) --TODO: improve this
-
-if (tonumber(Spring.GetModOptions().mo_no_close_spawns) or 1) and (Game.startPosType ~= 2) and smallmap then --don't load if modoptions says not too or if start pos placement is not 'choose in game' or if map is small
-	NoCloseSpawns = true
-else
-	NoCloseSpawns = false
-end
-
+local NoCloseSpawns = options.mo_no_close_spawns and
+    (Game.mapSizeX ^ 2 + Game.mapSizeZ ^ 2 >= (6 * 512) ^ 2)
 
 ----------------------------------------------------------------
 -- Initialize
@@ -238,7 +227,9 @@ function gadget:Initialize()
 
 	-- mark all players as 'not yet placed'
 	local initState
-	if Game.startPosType ~= 2 or ffaStartPoints then
+	useFFAStartPoints = GG.ffaStartPoints ~= nil and #GG.ffaStartPoints == nAllyTeams
+	Spring.SetGameRulesParam("ffaPlacement", useFFAStartPoints and 1 or 0)
+	if Game.startPosType ~= 2 or useFFAStartPoints then
 		initState = -1 -- if players won't be allowed to place startpoints
 	else
 		initState = 0 -- players will be allowed to place startpoints
@@ -328,7 +319,7 @@ function gadget:AllowStartPosition(playerID, teamID, readyState, x, y, z, rx, ry
 		local sameTeam = (teamID == otherTeamID)
 		local _,_,_,_,_,otherAllyTeamID = Spring.GetTeamInfo(otherTeamID)
 		local sameAllyTeam = (allyTeamID == otherAllyTeamID)
-		if (sx>0) and tooClose and sameAllyTeam and not sameTeam then
+		if NoCloseSpawns and (sx>0) and tooClose and sameAllyTeam and not sameTeam then
 			Spring.SendMessageToPlayer(playerID,"You cannot place your start position too close to another player")
 			return false
 		end
@@ -436,17 +427,12 @@ function SpawnTeamStartUnit(teamID, allyTeamID)
 	local x,_,z = Spring.GetTeamStartPosition(teamID)
 	local xmin, zmin, xmax, zmax = spGetAllyTeamStartBox(allyTeamID)
 
-	-- if its choose-in-game mode, see if we need to autoplace anyone
-	if Game.startPosType==2 then
-		if ((not startPointTable[teamID]) or (startPointTable[teamID][1] < 0)) then
-			-- guess points for the ones classified in startPointTable as not genuine (newbies will not have a genuine startpoint)
-			x,z=GuessStartSpot(teamID, allyID, xmin, zmin, xmax, zmax, startPointTable)
-		else
-			--fallback
-			if x<=0 or z<=0 then
-				x = (xmin + xmax) / 2
-				z = (zmin + zmax) / 2
-			end
+	if Game.startPosType == 2 then
+		local chosen = startPointTable[teamID]
+		if options.mo_startpoint_assist and (not chosen or chosen[1] < 0) then
+			x, z = GuessStartSpot(teamID, allyTeamID, xmin, zmin, xmax, zmax, startPointTable)
+		elseif not x or not z or x <= 0 or z <= 0 then
+			x, z = (xmin + xmax) / 2, (zmin + zmax) / 2
 		end
 	end
 
@@ -504,7 +490,10 @@ else
 local myPlayerID = Spring.GetMyPlayerID()
 local _,_,spec,myTeamID = Spring.GetPlayerInfo(myPlayerID)
 local amNewbie
-local ffaMode = (tonumber(Spring.GetModOptions().mo_noowner) or 0) == 1
+local ffaEnabled = Spring.GetModOptions().mo_noowner
+local function ffaMode()
+    return ffaEnabled and Spring.GetGameRulesParam("ffaPlacement") == 1
+end
 local UNREADY_LIMIT = 3
 local unreadyLeft = UNREADY_LIMIT
 local readied, pending = false, false
@@ -574,7 +563,7 @@ function gadget:GameSetup(state,ready,playerStates)
     end
 
 	-- if we can't choose startpositions, no need for ready button etc
-	if Game.startPosType ~= 2 or ffaMode then
+	if Game.startPosType ~= 2 or ffaMode() then
 		return true,true
 	end
 
@@ -609,7 +598,7 @@ function gadget:GameSetup(state,ready,playerStates)
 end
 
 local function showReady()
-    return Game.startPosType == 2 and not spec and not ffaMode and not amNewbie
+    return Game.startPosType == 2 and not spec and not ffaMode() and not amNewbie
         and not remaining and (not readied or unreadyLeft > 0) and Spring.GetGameFrame() == 0
 end
 
