@@ -456,9 +456,10 @@ void main(void)
 			buildParams = vec4(floor(build), fract(build) * 2.0, bounds.yz);
 			#ifdef CUS_BUILD_MSAA
 				float t = buildParams.y;
-				// Exact for ARM. Keep the highest possible tile of the other fronts.
+				// Clip only above the highest possible point of each irregular front.
 				float top = t * bounds.y;
 				int mode = int(buildParams.x);
+				if (mode == 1) top = (1.36 * t - 0.18 + 0.15) * bounds.y;
 				if (mode == 2) top = (floor(t * 12.9) + 1.0) * (bounds.y / 11.0);
 				if (mode == 3) top += t * 24.0;
 				if (mode == 4) top += t * 14.0;

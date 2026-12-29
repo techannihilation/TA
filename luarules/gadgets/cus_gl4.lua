@@ -1009,7 +1009,7 @@ local function StartConstruction(id, progress)
 	buildValues[slot], buildUniform[1] = value, value
 	setBuildUniform(id, def.bounds, 13)
 	setBuildUniform(id, buildUniform, 7)
-	if mode == 4 or mode == 6 then constructionFX.Add(id) end
+	if mode == 1 or mode == 4 or mode == 6 then constructionFX.Add(id) end
 end
 
 -- Only the opaque world pass can show a halo. Ignore shadow-only and
@@ -1326,7 +1326,7 @@ local function initGL4()
 	Spring.Echo("[CUS GL4] Compiling Shaders")
 	-- Keep the expensive clipping path out of normal unit programs. Compile
 	-- both up front so the first construction never stalls the render loop.
-	local define = {"#define CUS_CONSTRUCTION", "#define BUILD_GRID_SIZE " .. Game.squareSize .. ".0"}
+	local define = {"#define CUS_CONSTRUCTION"}
 	local buildTemplate = setBuildUniform and appendShaderDefinitionsToTemplate(unitsNormalMapTemplate, {
 		shaderDefinitions = define, deferredDefinitions = define,
 		shadowDefinitions = define, reflectionDefinitions = define,

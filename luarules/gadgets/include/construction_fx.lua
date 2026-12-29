@@ -1,4 +1,4 @@
--- Only TALON and RUMAD builds tracked by CUS need free-standing particles.
+-- ARM, TALON and RUMAD share a single particle draw.
 -- The engine streams position and CUS streams progress in the model SSBO.
 -- One point per unit, no per-frame Lua position/visibility queries.
 local fx = {}
@@ -42,6 +42,8 @@ local function initialize()
 	shader = gl.CreateShader({
 		vertex = [[
 			#version 430 compatibility
+		]] .. gl.GetEngineUniformBufferDef(1) .. [[
+
 			layout(location=0) in uvec4 instData;
 			// Same model buffer as cus_gl4.vert.glsl.
 			struct Model {
@@ -52,7 +54,7 @@ local function initialize()
 				vec4 userDefined[4];
 			};
 			layout(std140, binding=1) readonly buffer Models { Model models[]; };
-			out vec3 build;
+			out vec4 build;
 			out float particleScale;
 			uniform vec2 halfView;
 			void main() {
@@ -60,10 +62,12 @@ local function initialize()
 				vec3 pos = models[id].drawPos.xyz;
 				vec3 dims = models[id].userDefined[3].yzw;
 				pos.y += dims.x;
-				build = vec3(models[id].userDefined[1].w, dims.yz);
+				// Offset the lightning per unit and freeze it when simulation time stops.
+				float phase = fract(float(models[id].flags.x >> 16) * 0.618034) * 37.0;
+				build = vec4(models[id].userDefined[1].w, dims.yz, timeInfo.z + phase);
 				gl_Position = vec4(pos, 1.0); // world space until particle expansion
 				vec4 center = gl_ModelViewProjectionMatrix * vec4(pos + vec3(0, dims.y*0.5, 0), 1);
-				// Keep the full particle count. Scale their widths with the projected model.
+				// Scale widths with the projected model.
 				float diameter = 2.0 * dims.z * halfView.y * abs(gl_ProjectionMatrix[1][1]);
 				particleScale = (center.w > 0.0 && (models[id].flags.x & 1u) != 0u)
 					? min(1.0, diameter / (360.0 * center.w)) : 0.0;
