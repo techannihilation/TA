@@ -184,8 +184,6 @@ local callInLists = {
   'FontsChanged',
   'GameProgress', -- needed for automation even with the top bar disabled
   'RecvLuaMsg',
-  'GamePreload',
-  'GameStart',
   'Shutdown',
   'Update',
   'TextCommand',
@@ -719,6 +717,23 @@ end
 
 --------------------------------------------------------------------------------
 
+-- Cache the iteration order of callbacks that can modify their own list.
+-- Removing a widget also cancels its pending turn in the current dispatch.
+local snapshots = {}
+local function InvalidateListeners(list, removed)
+  local listeners = snapshots[list]
+  if not listeners then return end
+  listeners.dirty = true
+  if removed then
+    for i = 1, #listeners do
+      if listeners[i] == removed then
+        listeners[i] = false
+        break
+      end
+    end
+  end
+end
+
 local function ArrayInsert(t, f, w)
   if (f) then
     local layer = w.whInfo.layer
@@ -732,6 +747,7 @@ local function ArrayInsert(t, f, w)
       end
     end
     table.insert(t, index, w)
+    InvalidateListeners(t)
   end
 end
 
@@ -740,7 +756,8 @@ local function ArrayRemove(t, w)
   for k,v in ipairs(t) do
     if (v == w) then
       table.remove(t, k)
-      -- break
+      InvalidateListeners(t, w)
+      return
     end
   end
 end
@@ -798,25 +815,33 @@ end
 
 --------------------------------------------------------------------------------
 
-function widgetHandler:UpdateCallIn(name)
-  local listName = name .. 'List'
-  if ((name == 'Update')     or
-      (name == 'DrawScreen')) then
-    return
-  end
+-- The wrapper calls the handler, which reads the current listener list.
+-- A change to that list alone does not require another engine registration.
+local registered, wrappers = {}, {}
 
-  if ((#self[listName] > 0) or
-      (not flexCallInMap[name]) or
-      ((name == 'GotChatMsg')     and actionHandler.HaveChatAction()) or
-      ((name == 'RecvFromSynced'))) then
-    -- always assign these call-ins
-    local selffunc = self[name]
-    _G[name] = function(...)
-      return selffunc(self, ...)
+function widgetHandler:UpdateCallIn(name)
+  local list = self[name .. 'List']
+  -- Profilers can also edit a list directly before calling UpdateCallIn.
+  local listeners = snapshots[list]
+  if listeners and #listeners ~= #list then listeners.dirty = true end
+  -- main.lua owns Update and DrawScreen. ConfigureLayout routes TextCommand.
+  if name == 'Update' or name == 'DrawScreen' or name == 'TextCommand' then return end
+
+  local enabled = #list > 0 or not flexCallInMap[name] or name == 'RecvFromSynced'
+    or (name == 'GotChatMsg' and actionHandler.HaveChatAction())
+  local method = enabled and self[name] or false
+  if registered[name] == method and _G[name] == wrappers[name] then return end
+
+  local wrapper
+  if method then
+    wrapper = function(...)
+      return method(self, ...)
     end
-  else
-    _G[name] = nil
+  elseif enabled then
+    Spring.Log(section, LOG.ERROR, 'UpdateCallIn: ' .. name .. ' is not implemented')
   end
+  registered[name], wrappers[name] = method, wrapper
+  _G[name] = wrapper
   Script.UpdateCallIn(name)
 end
 
@@ -945,6 +970,20 @@ local function FindWidgetIndex(t, w)
 end
 
 
+local function DispatchListeners(list, name, ...)
+  local listeners = snapshots[list]
+  if not listeners or listeners.dirty then
+    listeners = {}
+    for i = 1, #list do listeners[i] = list[i] end
+    snapshots[list] = listeners
+  end
+  for i = 1, #listeners do
+    local w = listeners[i]
+    if w then w[name](w, ...) end
+  end
+end
+
+
 local function FindLowestIndex(t, i, layer)
   for x = (i - 1), 1, -1 do
     if (t[x].whInfo.layer < layer) then
@@ -967,6 +1006,7 @@ function widgetHandler:RaiseWidget(widget)
     if (n and (n < i)) then
       table.remove(t, i)
       table.insert(t, n, w)
+      InvalidateListeners(t)
     end
   end
   Raise(self.widgets, true, widget)
@@ -999,6 +1039,7 @@ function widgetHandler:LowerWidget(widget)
     if (n and (n > i)) then
       table.remove(t, i)
       table.insert(t, n, w)
+      InvalidateListeners(t)
     end
   end
   Lower(self.widgets, true, widget)
@@ -1119,10 +1160,7 @@ function widgetHandler:Update()
   local deltaTime = Spring.GetLastUpdateSeconds()
   -- update the hour timer
   hourTimer = (hourTimer + deltaTime) % 3600.0
-  for _,w in ipairs(self.UpdateList) do
-    w:Update(deltaTime)
-  end
-  return
+  DispatchListeners(self.UpdateList, 'Update', deltaTime)
 end
 
 
@@ -1752,27 +1790,15 @@ end
 --
 
 function widgetHandler:GamePreload()
-  for _,w in ipairs(self.GamePreloadList) do
-    w:GamePreload()
-  end
-  return
+  DispatchListeners(self.GamePreloadList, 'GamePreload')
 end
 
 function widgetHandler:GameStart()
-  for _,w in ipairs(self.GameStartList) do
-    w:GameStart()
-  end
-  return
+  DispatchListeners(self.GameStartList, 'GameStart')
 end
 
 function widgetHandler:GameOver(winningAllyTeams)
-  -- Range widgets unregister themselves on game over. Keep the remaining
-  -- callbacks in their original order even when the live list shrinks.
-  local handlers = {unpack(self.GameOverList)}
-  for _,w in ipairs(handlers) do
-    w:GameOver(winningAllyTeams)
-  end
-  return
+  DispatchListeners(self.GameOverList, 'GameOver', winningAllyTeams)
 end
 
 
@@ -1801,10 +1827,7 @@ end
 
 
 function widgetHandler:PlayerChanged(playerID)
-  for _,w in ipairs(self.PlayerChangedList) do
-    w:PlayerChanged(playerID)
-  end
-  return
+  DispatchListeners(self.PlayerChangedList, 'PlayerChanged', playerID)
 end
 
 
@@ -1856,17 +1879,11 @@ function widgetHandler:GameFrame(frameNum)
       setCatchUp(nil)
     end
   end
-  for _,w in ipairs(self.GameFrameList) do
-    w:GameFrame(frameNum)
-  end
-  return
+  DispatchListeners(self.GameFrameList, 'GameFrame', frameNum)
 end
 
 function widgetHandler:GameFramePost(frameNum)
-  for _,w in ipairs(self.GameFramePostList) do
-    w:GameFramePost(frameNum)
-  end
-  return
+  DispatchListeners(self.GameFramePostList, 'GameFramePost', frameNum)
 end
 
 function widgetHandler:GameProgress(frame)

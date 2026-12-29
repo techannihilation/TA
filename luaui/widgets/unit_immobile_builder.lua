@@ -31,13 +31,9 @@ local setup = {maneuver}
 local halfX, halfZ = Game.mapSizeX / 2, Game.mapSizeZ / 2
 local immobile = {}
 for defID, ud in pairs(UnitDefs) do
-	if ud.isBuilder and not ud.canMove and not ud.isFactory then
+	if ud.isBuilder and not ud.canMove and not ud.isFactory and ud.canFight then
 		immobile[defID] = true
 	end
-end
-
-local function available(id)
-	return Spring.GetUnitNoSelect(id) == false and Spring.GetUnitIsDead(id) == false
 end
 
 local function activate(ids, setManeuver)
@@ -60,83 +56,70 @@ local function activate(ids, setManeuver)
 end
 
 local myTeamID
--- A true entry needs setup, false means idle only, nil means not pending.
-local pending, pendingIDs = {}, {}
-local recovering = false
+local maxPerFrame = 16
+-- FIFO shared by initial setup, team changes and normal idle events.
+-- true means setup, false means idle only, nil means not pending.
+local pending, queue = {}, {}
+local first, last = 1, 0
+
+local function enqueue(id, setupNeeded)
+	if pending[id] == nil then
+		last = last + 1
+		queue[last] = id
+	end
+	pending[id] = setupNeeded or pending[id] or false
+end
 
 function widget:PlayerChanged()
-	if Spring.GetSpectatingState() then
-		WG.immobileBuilderDefs = nil
-		myTeamID = nil
-		if Spring.GetGameFrame() > 0 then widgetHandler:RemoveWidget(self) end
-		return
-	end
-	myTeamID = Spring.GetMyTeamID()
-	WG.immobileBuilderDefs = immobile
-end
+	local team
+	if not Spring.GetSpectatingState() then team = Spring.GetMyTeamID() end
+	if team == myTeamID then return end
+	myTeamID = team
+	pending, queue = {}, {}
+	first, last = 1, 0
+	if not team then return end
 
-function widget:Initialize()
-	self:PlayerChanged()
-	if not myTeamID then return end
-	local ids = {}
-	for _, id in ipairs(Spring.GetTeamUnits(myTeamID)) do
-		if immobile[Spring.GetUnitDefID(id)] and available(id) then
-			if WG.catchingUp then
-				pendingIDs[#pendingIDs + 1] = id
-				pending[id] = false
-			else
-				ids[#ids + 1] = id
-			end
+	for defID, ids in pairs(Spring.GetTeamUnitsSorted(team)) do
+		if immobile[defID] then
+			-- Recoil can return sparse unit indices within a definition.
+			for _, id in pairs(ids) do enqueue(id, not WG.catchingUp) end
 		end
 	end
-	activate(ids, true)
 end
 
-function widget:Shutdown()
-	WG.immobileBuilderDefs = nil
+widget.Initialize = widget.PlayerChanged
+widget.GameStart = widget.PlayerChanged
+
+function widget:UnitFinished(id, defID, team)
+	if team == myTeamID and immobile[defID] then enqueue(id, true) end
 end
 
-function widget:UnitCreated(id, defID, team)
-	if team ~= myTeamID or not immobile[defID] then return end
-	if pending[id] == nil then pendingIDs[#pendingIDs + 1] = id end
-	pending[id] = true
-end
-
-widget.UnitGiven = widget.UnitCreated
+widget.UnitGiven = widget.UnitFinished
 
 function widget:UnitIdle(id, defID, team)
-	if team ~= myTeamID or not immobile[defID] or pending[id] ~= nil then return end
-	pendingIDs[#pendingIDs + 1] = id
-	pending[id] = false
+	if team == myTeamID and immobile[defID] then enqueue(id, false) end
 end
 
--- Merge creation and idle events within one simulation frame. A state change
--- can emit UnitIdle just before the engine applies the rest of the queue.
+-- UnitIdle can arrive before the engine applies the rest of a command queue.
+-- Recheck every source of work, including initialization and transfers.
 function widget:GameFramePost()
-	if #pendingIDs == 0 then return end
-	if WG.catchingUp then
-		recovering = true
-		return
-	end
+	if first > last or WG.catchingUp then return end
 
-	-- Historical creation events do not imply an empty queue now. Check
-	-- current ownership, type (IDs can be reused) and orders in small batches.
 	local created, idle = {}, {}
-	local last = #pendingIDs
-	local first = recovering and math.max(1, last - 63) or 1
-	for i = first, last do
-		local id = pendingIDs[i]
-		if myTeamID and Spring.GetUnitTeam(id) == myTeamID and available(id)
-			and (not recovering or (immobile[Spring.GetUnitDefID(id)] and Spring.GetUnitCommandCount(id) == 0)) then
-			if pending[id] then
-				created[#created + 1] = id
-			elseif recovering or Spring.GetUnitCommandCount(id) == 0 then
-				idle[#idle + 1] = id
-			end
+	local stop = math.min(last, first + maxPerFrame - 1)
+	for i = first, stop do
+		local id = queue[i]
+		local setupNeeded = pending[id]
+		queue[i], pending[id] = nil, nil
+		if Spring.GetUnitTeam(id) == myTeamID and immobile[Spring.GetUnitDefID(id)]
+			and Spring.GetUnitIsDead(id) == false and Spring.GetUnitNoSelect(id) == false
+			and not Spring.GetUnitIsBeingBuilt(id) and Spring.GetUnitCommandCount(id) == 0 then
+			local list = setupNeeded and created or idle
+			list[#list + 1] = id
 		end
-		pending[id], pendingIDs[i] = nil, nil
 	end
-	recovering = first > 1
+	first = stop + 1
+	if first > last then first, last = 1, 0 end
 	activate(created, true)
 	activate(idle)
 end

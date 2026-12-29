@@ -57,18 +57,10 @@ end
 
 local myTeamID = spGetMyTeamID()
 
--- builders[unitID] = {
---   buildSpeed,
---   originalBuildSpeed,
---   unitDef,
---   guards = {},
---   previousBuilding = unitID or nil,
---   owned = boolean,
--- }
 local builders = {}
-
--- abandonedTargetIDs[unitID] = true if we deliberately moved builders away from it
-local abandonedTargetIDs = {}
+local activeBuilders, targets = {}, {}
+-- Only one builder may leave each target before it finishes.
+local departedBuilder = {}
 
 -- Resource trend history
 local metalTrendHistory  = {}
@@ -83,10 +75,6 @@ local lastEnergy, lastEnergyStorage, lastEnergyNet = 0, 0, 0
 --------------------------------------------------------------------------------
 -- Utility / classification
 --------------------------------------------------------------------------------
-
-local function IsImmobileBuilder(ud)
-  return ud and ud.isBuilder and not ud.canMove and not ud.isFactory
-end
 
 local function isMobileConstructor(ud)
   return ud and ud.isBuilder and ud.canMove and not ud.isFactory
@@ -119,25 +107,21 @@ local function registerBuilder(unitID, unitDefID, unitTeam)
     return
   end
 
-  local buildSpeed = ud.buildSpeed or 0
   builders[unitID] = {
-    buildSpeed         = buildSpeed,
-    originalBuildSpeed = buildSpeed,
-    unitDef            = ud,
-    guards             = {},
-    previousBuilding   = nil,
-    owned              = true,
+    id = unitID,
+    buildSpeed = ud.buildSpeed or 0,
+    buildDistance = ud.buildDistance or 200,
+    mobile = isMobileConstructor(ud),
   }
 end
 
-local function unregisterBuilder(unitID)
-  builders[unitID] = nil
-  -- Clear any references in previousBuilding
-  for bID, data in pairs(builders) do
-    if data.previousBuilding == unitID then
-      data.previousBuilding = nil
-    end
+local function clearTarget(unitID)
+  targets[unitID] = nil
+  local builder = builders[departedBuilder[unitID]]
+  if builder and builder.previousBuilding == unitID then
+    builder.previousBuilding = nil
   end
+  departedBuilder[unitID] = nil
 end
 
 local function registerUnits()
@@ -185,6 +169,7 @@ local function updateResourceTrends()
 
   metalTrendHistory[historyIndex]  = netM
   energyTrendHistory[historyIndex] = netE
+  return true
 end
 
 local function getTrendPositive(history)
@@ -203,13 +188,7 @@ local function getTrendPositive(history)
   return pos >= neg
 end
 
-local function isMetalTrendPositive()
-  return getTrendPositive(metalTrendHistory)
-end
-
-local function isEnergyTrendPositive()
-  return getTrendPositive(energyTrendHistory)
-end
+local metalTrendOK, energyTrendOK
 
 local function isMetalStalling()
   if lastMetalStorage <= 0 then
@@ -231,28 +210,15 @@ local function isEnergyStalling()
   return false
 end
 
--- Estimate how much resource usage is released if this builder stops its current activity
--- Returns (metalReleasePerSecond, energyReleasePerSecond)
-local function estimateBuilderRelease(builderID, secondsLeft)
-  local metalReleasePerSec  = 0
-  local energyReleasePerSec = 0
-
-  if builderID then
-    local mu, _, eu = spGetUnitResources(builderID)
-    if mu then
-      metalReleasePerSec = metalReleasePerSec + mu
-    end
-    if eu then
-      energyReleasePerSec = energyReleasePerSec + eu
-    end
-  end
-
+-- Read the selection at most once per iteration, only under resource pressure.
+local selectedMetalUse, selectedEnergyUse
+local function sampleSelection()
   -- Exclude entire nano groups from both the resource sample and its divisor.
   local totalMU, totalEU, count = 0, 0, 0
   for defID, units in pairs(spGetSelectedUnitsSorted()) do
     if not nanoDefs[defID] then
       for i = 1, #units do
-        local smu, _, seu = spGetUnitResources(units[i])
+        local _, smu, _, seu = spGetUnitResources(units[i])
         if smu or seu then
           totalMU = totalMU + (smu or 0)
           totalEU = totalEU + (seu or 0)
@@ -261,12 +227,8 @@ local function estimateBuilderRelease(builderID, secondsLeft)
       end
     end
   end
-  if count > 0 then
-    metalReleasePerSec  = metalReleasePerSec  + (totalMU / count)
-    energyReleasePerSec = energyReleasePerSec + (totalEU / count)
-  end
-
-  return metalReleasePerSec, energyReleasePerSec
+  selectedMetalUse = count > 0 and totalMU / count or 0
+  selectedEnergyUse = count > 0 and totalEU / count or 0
 end
 
 --------------------------------------------------------------------------------
@@ -278,7 +240,6 @@ local function computeSecondsLeft(targetID, targetDef, totalBuildSpeed)
     return nil
   end
   local _, _, _, _, buildProgress = spGetUnitHealth(targetID)
-  -- new: require at least 5% built
   if not buildProgress or buildProgress >= 1 or buildProgress < SKIP_PERCENTAGE then
     return nil
   end
@@ -292,7 +253,7 @@ local function computeSecondsLeft(targetID, targetDef, totalBuildSpeed)
 end
 
 
-local function isTimeToMoveOn(secondsLeft, builderID, builderState, targetDef, totalBuildSpeed)
+local function isTimeToMoveOn(secondsLeft, builderState, totalBuildSpeed)
   if not secondsLeft or not totalBuildSpeed or totalBuildSpeed <= 0 then
     return false
   end
@@ -325,20 +286,9 @@ local function isTimeToMoveOn(secondsLeft, builderID, builderState, targetDef, t
   return false
 end
 
-local function isResourceToMoveOn(secondsLeft, targetDef, totalBuildSpeed, builderID)
-  if not secondsLeft then
-    return false
-  end
-
-  local curM, storM, _, incM, expM = spGetTeamResources(myTeamID, "metal")
-  local curE, storE, _, incE, expE = spGetTeamResources(myTeamID, "energy")
-  if not curM or not curE then
-    -- Cannot assess; be conservative
-    return false
-  end
-
-  local netM = (incM or 0) - (expM or 0)
-  local netE = (incE or 0) - (expE or 0)
+local function isResourceToMoveOn(secondsLeft, builderID)
+  local curM, storM, netM = lastMetal, lastMetalStorage, lastMetalNet
+  local curE, storE, netE = lastEnergy, lastEnergyStorage, lastEnergyNet
 
   -- Hard safety: already extremely low and draining, avoid changes
   if storM and storM > 0 and curM < storM * 0.05 and netM < 0 then
@@ -348,17 +298,13 @@ local function isResourceToMoveOn(secondsLeft, targetDef, totalBuildSpeed, build
     return false
   end
 
-  -- Trend-based gate
-  local metalTrendOk  = isMetalTrendPositive()
-  local energyTrendOk = isEnergyTrendPositive()
-  if metalTrendOk and energyTrendOk then
-    return true
-  end
+  if metalTrendOK and energyTrendOK then return true end
 
-  -- Estimate effect of releasing builder load
-  local releaseMps, releaseEps = estimateBuilderRelease(builderID, secondsLeft)
-  local projectedM = curM + (netM + releaseMps) * secondsLeft
-  local projectedE = curE + (netE + releaseEps) * secondsLeft
+  -- GetUnitResources returns metal make/use, then energy make/use.
+  if not selectedMetalUse then sampleSelection() end
+  local _, metalUse, _, energyUse = spGetUnitResources(builderID)
+  local projectedM = curM + (netM + (metalUse or 0) + selectedMetalUse) * secondsLeft
+  local projectedE = curE + (netE + (energyUse or 0) + selectedEnergyUse) * secondsLeft
 
   if projectedM < 0 or projectedE < 0 then
     return false
@@ -498,47 +444,6 @@ local function getResourceProperties(unitDefID, unitDef)
 end
 
 --------------------------------------------------------------------------------
--- Structural safety gate for skipping
---------------------------------------------------------------------------------
-
--- Implements:
--- A) If a registered immobile builder is in range of the target, skip allowed.
--- B) If more than one builder is currently building this target, skip allowed.
--- C) Otherwise (single constructor and no immobile in range), skip forbidden.
-local function canBuilderSkipStructurally(builderID, builderState, targetID, targetBuilderCount, targetHasImmobileSupport)
-  if not builderID or not builderState or not targetID then
-    return false
-  end
-
-  local ud = builderState.unitDef
-  if not ud then
-    return false
-  end
-
-  -- Rules specifically apply to mobile constructors.
-  -- Other builders (immobile, factories) behave as before.
-  if not isMobileConstructor(ud) then
-    return true
-  end
-
-  local countOnTarget = targetBuilderCount[targetID] or 0
-  local hasImmobile   = targetHasImmobileSupport[targetID] or false
-
-  -- A) Immobile builder can assist within range
-  if hasImmobile then
-    return true
-  end
-
-  -- B) More than one builder is currently building the same target
-  if countOnTarget > 1 then
-    return true
-  end
-
-  -- C) Single constructor, no immobile support -> cannot skip
-  return false
-end
-
---------------------------------------------------------------------------------
 -- MM / energy assist redirection
 --------------------------------------------------------------------------------
 
@@ -565,17 +470,12 @@ local function redirectBuilderToAssist(builderID, builderState, currentTargetID,
   end
   if sent then
     builderState.previousBuilding = currentTargetID
-    abandonedTargetIDs[currentTargetID] = true
+    departedBuilder[currentTargetID] = builderID
   end
 end
 
-local function runAssistLogic(builderID, builderState, targetID, targetDefID, targetDef, canSkipStructurally)
+local function runAssistLogic(builderID, builderState, targetID, targetDefID, targetDef)
   if not builderID or not builderState or not targetID or not targetDefID or not targetDef then
-    return
-  end
-
-  -- If skipping is structurally forbidden, we must not redirect away either
-  if not canSkipStructurally then
     return
   end
 
@@ -587,7 +487,7 @@ local function runAssistLogic(builderID, builderState, targetID, targetDefID, ta
   local energyStall = isEnergyStalling()
   local needsEnergy = resProps.isMetalMaker and energyStall
   local needsMaker = resProps.isEnergyProducer and not resProps.isMetalMaker and not energyStall and isMetalStalling()
-  local needsUpgrade = resProps.isMetalMaker and isEnergyTrendPositive() and not isMetalTrendPositive()
+  local needsUpgrade = resProps.isMetalMaker and energyTrendOK and not metalTrendOK
   if not (needsEnergy or needsMaker or needsUpgrade) then return end
 
   local x, _, z = spGetUnitPosition(builderID, true)
@@ -595,7 +495,7 @@ local function runAssistLogic(builderID, builderState, targetID, targetDefID, ta
     return
   end
 
-  local radius = builderState.unitDef.buildDistance or 200
+  local radius = builderState.buildDistance
   local neighbors = spGetUnitsInCylinder(x, z, radius, myTeamID)
   if not neighbors or #neighbors == 0 then
     return
@@ -660,7 +560,7 @@ local function maybeFastForwardBuilder(builderID, builderState, targetID, target
   end
 
   -- Do not try to fast-forward the same building repeatedly
-  if abandonedTargetIDs[targetID] then
+  if departedBuilder[targetID] then
     return
   end
 
@@ -673,10 +573,10 @@ local function maybeFastForwardBuilder(builderID, builderState, targetID, target
     end
   end
 
-  if not isTimeToMoveOn(secondsLeft, builderID, builderState, targetDef, totalBuildSpeed) then
+  if not isTimeToMoveOn(secondsLeft, builderState, totalBuildSpeed) then
     return
   end
-  if not isResourceToMoveOn(secondsLeft, targetDef, totalBuildSpeed, builderID) then
+  if not isResourceToMoveOn(secondsLeft, builderID) then
     return
   end
 
@@ -694,7 +594,7 @@ local function maybeFastForwardBuilder(builderID, builderState, targetID, target
   spGiveOrderToUnit(builderID, CMD_REMOVE, tagsToRemove, {"ctrl"})
 
   builderState.previousBuilding = targetID
-  abandonedTargetIDs[targetID]  = true
+  departedBuilder[targetID] = builderID
 end
 
 --------------------------------------------------------------------------------
@@ -702,109 +602,51 @@ end
 --------------------------------------------------------------------------------
 
 local function builderIteration(frame)
-  updateResourceTrends()
-  if WG.catchingUp then return end
+  if not updateResourceTrends() or WG.catchingUp then return end
 
-  -- First pass: collect builder->target and per-target build speed and counts
-  local builderTargets        = {}
-  local targetBuildSpeeds     = {}
-  local targetBuilderCount    = {}
-  for builderID, data in pairs(builders) do
-    if data.owned then
-      local targetID = spGetUnitIsBuilding(builderID)
-      if targetID then
-        builderTargets[builderID] = targetID
-        targetBuildSpeeds[targetID]  = (targetBuildSpeeds[targetID]  or 0) + (data.buildSpeed or 0)
-        targetBuilderCount[targetID] = (targetBuilderCount[targetID] or 0) + 1
+  -- Preserve builder order, but visit only active builders in the decision pass.
+  local count = 0
+  for id, builder in pairs(builders) do
+    local targetID = spGetUnitIsBuilding(id)
+    if targetID and not departedBuilder[targetID] then
+      count = count + 1
+      activeBuilders[count] = builder
+      local target = targets[targetID]
+      if not target then
+        target = {id = targetID}
+        targets[targetID] = target
       end
+      if target.frame ~= frame then
+        target.frame, target.count, target.speed = frame, 0, 0
+        target.defID, target.secondsLeft = nil, nil
+      end
+      target.count = target.count + 1
+      target.speed = target.speed + builder.buildSpeed
+      builder.target = target
     end
   end
 
-  if not next(builderTargets) then return end
+  if count == 0 then return end
+  metalTrendOK = getTrendPositive(metalTrendHistory)
+  energyTrendOK = getTrendPositive(energyTrendHistory)
+  selectedMetalUse, selectedEnergyUse = nil, nil
 
-  -- Second pass: for all active targets, determine if there is an immobile builder in range
-  local targetHasImmobileSupport = {}
-  do
-    -- Collect immobile builders and their positions/ranges
-    local immobileBuilders = {}
-    for builderID, data in pairs(builders) do
-      if data.owned then
-        local ud = data.unitDef
-        if IsImmobileBuilder(ud) then
-          local x, _, z = spGetUnitPosition(builderID, true)
-          if x and z then
-            local range = ud.buildDistance or 200
-            immobileBuilders[#immobileBuilders + 1] = {
-              x     = x,
-              z     = z,
-              range = range,
-            }
-          end
-        end
+  for i = 1, count do
+    local builder = activeBuilders[i]
+    local target = builder.target
+    activeBuilders[i], builder.target = nil, nil
+    -- Nano turrets are excluded at registration. A mobile constructor
+    -- may leave only if another registered builder is working here.
+    if (target.count > 1 or not builder.mobile) and target.speed > 0 and not departedBuilder[target.id] then
+      if not target.defID then
+        target.defID = spGetUnitDefID(target.id)
+        target.secondsLeft = computeSecondsLeft(target.id, UnitDefs[target.defID], target.speed)
       end
-    end
-
-    if #immobileBuilders > 0 then
-      for targetID, _ in pairs(targetBuilderCount) do
-        local tx, _, tz = spGetUnitPosition(targetID, true)
-        if tx and tz then
-          for i = 1, #immobileBuilders do
-            local im = immobileBuilders[i]
-            local dx = im.x - tx
-            local dz = im.z - tz
-            if dx * dx + dz * dz <= im.range * im.range then
-              targetHasImmobileSupport[targetID] = true
-              break
-            end
-          end
-        end
-      end
-    end
-  end
-
-  -- Cache secondsLeft per target
-  local targetSecondsLeft = {}
-
-  for builderID, data in pairs(builders) do
-    if data.owned then
-      local targetID = builderTargets[builderID]
-      if targetID then
-        -- Clear previousBuilding flag if that unit is done
-        if data.previousBuilding and isUnitFinished(data.previousBuilding) then
-          data.previousBuilding = nil
-        end
-
-        -- Skip if current target is marked abandoned already
-        if not abandonedTargetIDs[targetID] then
-          local targetDefID = spGetUnitDefID(targetID)
-          local targetDef   = targetDefID and UnitDefs[targetDefID]
-          if targetDef then
-            local totalBuildSpeed = targetBuildSpeeds[targetID] or 0
-            if totalBuildSpeed > 0 then
-              local secondsLeft = targetSecondsLeft[targetID]
-              if not secondsLeft then
-                secondsLeft = computeSecondsLeft(targetID, targetDef, totalBuildSpeed)
-                targetSecondsLeft[targetID] = secondsLeft
-              end
-
-              -- Structural gate (A/B/C) for this builder/target
-              local canSkipStructurally = canBuilderSkipStructurally(
-                builderID,
-                data,
-                targetID,
-                targetBuilderCount,
-                targetHasImmobileSupport
-              )
-
-              -- MM / energy assist logic (will only redirect if skipping is allowed structurally)
-              runAssistLogic(builderID, data, targetID, targetDefID, targetDef, canSkipStructurally)
-
-              -- Fast-forward logic (only if we are allowed structurally and time/resource checks pass)
-              if secondsLeft and secondsLeft > 0 and canSkipStructurally then
-                maybeFastForwardBuilder(builderID, data, targetID, targetDefID, targetDef, totalBuildSpeed, secondsLeft)
-              end
-            end
-          end
+      local def = UnitDefs[target.defID]
+      if def then
+        runAssistLogic(builder.id, builder, target.id, target.defID, def)
+        if target.secondsLeft and target.secondsLeft > 0 then
+          maybeFastForwardBuilder(builder.id, builder, target.id, target.defID, def, target.speed, target.secondsLeft)
         end
       end
     end
@@ -855,18 +697,15 @@ function widget:UnitGiven(unitID, unitDefID, newTeam, oldTeam)
   if newTeam == myTeamID then
     registerBuilder(unitID, unitDefID, newTeam)
   elseif oldTeam == myTeamID then
-    unregisterBuilder(unitID)
+    builders[unitID] = nil
   end
 end
 
 function widget:UnitFinished(unitID, unitDefID, unitTeam)
-  -- The building is complete; no longer considered "abandoned"
-  abandonedTargetIDs[unitID] = nil
+  clearTarget(unitID)
 end
 
 function widget:UnitDestroyed(unitID, unitDefID, unitTeam)
-  if builders[unitID] then
-    unregisterBuilder(unitID)
-  end
-  abandonedTargetIDs[unitID] = nil
+  builders[unitID] = nil
+  clearTarget(unitID)
 end

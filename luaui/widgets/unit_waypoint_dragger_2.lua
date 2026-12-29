@@ -1,16 +1,9 @@
-local sprGetActiveCommand    = Spring.GetActiveCommand
 local sprGetGameSeconds      = Spring.GetGameSeconds
 local sprGetSelectedUnits    = Spring.GetSelectedUnits
 local sprGetUnitCommands     = Spring.GetUnitCommands
 local sprGetMouseState       = Spring.GetMouseState
 local sprGetModKeyState      = Spring.GetModKeyState
 local sprGiveOrderToUnit     = Spring.GiveOrderToUnit
-local sprSelectUnitArray     = Spring.SelectUnitArray
-local sprIsAboveMiniMap      = Spring.IsAboveMiniMap
-local sprMinimapMouseToWorld = Spring.MinimapMouseToWorld
-local sprTestBuildOrder      = Spring.TestBuildOrder
-local sprGetBuildFacing      = Spring.GetBuildFacing
-local sprGetMyTeamID         = Spring.GetMyTeamID
 
 local sprWorldToScreenCoords = Spring.WorldToScreenCoords
 local sprTraceScreenRay      = Spring.TraceScreenRay
@@ -88,15 +81,10 @@ local function GetCommandColor(cmdID)
 end
 
 local function GetMouseWorldCoors(mx, my)
-	local cwc = nil
-
-	if (sprIsAboveMiniMap(mx, my)) then
-		cwc = sprMinimapMouseToWorld(mx, my)
-	else
-		_, cwc = sprTraceScreenRay(mx, my, true)
+	local kind, pos = sprTraceScreenRay(mx, my, true, true)
+	if kind == "ground" and pos and pos[3] then
+		return pos
 	end
-
-	return cwc
 end
 
 local function GetSqDist2D(x, y, p, q)
@@ -172,7 +160,7 @@ local function GetWayPointsNearCursor(wpTbl, mx, my)
 	
 	for i = 1, #selUnitsTbl do
 		local unitID = selUnitsTbl[i]
-		local commands = sprGetUnitCommands(unitID,-1)
+		local commands = sprGetUnitCommands(unitID, -1) or {}
 		for cmdNum = 1, #commands do
 			local curCmd      = commands[cmdNum    ]
 			if cmdColorsTbl[curCmd.id] then
@@ -258,40 +246,29 @@ local function MoveWayPoints(wpTbl, mx, my, finalize)
 end
 
 local function UpdateWayPoints(wpTbl)
+	if not next(wpTbl) then return end
 	local _, _, _, shift = sprGetModKeyState()
-	local badWayPtsTbl = {}
-
+	local queues = {}
 	for wpKey, wpData in pairs(wpTbl) do
-		local cmdTag    = wpData[6].tag
-		local cmdUnitID = wpData[7]
-		local cmdValid  = false
-
-		local unitCmds = sprGetUnitCommands(cmdUnitID,-1)
-
-		-- check if the command has not been completed
-		-- since the MousePress() event occurred (tags
-		-- don't wrap around within a unit's cmd queue
-		-- until 1 << 24 of them have been assigned, so
-		-- this should be safe)
-		for unitCmdNum = 1, #unitCmds do
-			if (unitCmds[unitCmdNum].tag == cmdTag) then
-				cmdValid = true; break
+		local unitID, tag = wpData[7], wpData[6].tag
+		local valid = false
+		if shift then
+			-- A drag can include several commands from the same unit.
+			local commands = queues[unitID]
+			if not commands then
+				commands = sprGetUnitCommands(unitID, -1) or {}
+				queues[unitID] = commands
+			end
+			for i = 1, #commands do
+				if commands[i].tag == tag then
+					valid = true
+					break
+				end
 			end
 		end
-
-		-- if shift was released while dragging,
-		-- make sure to erase all waypoints here
-		if ((not cmdValid) or (not shift)) then
-			badWayPtsTbl[wpKey] = true
-		end
-	end
-
-	for wpKey, _ in pairs(badWayPtsTbl) do
-		wpTbl[wpKey] = nil
+		if not valid then wpTbl[wpKey] = nil end
 	end
 end
-
-
 
 function widget:MousePress(mx, my, mb)
 	-- decide whether to steal this press from the engine
@@ -304,18 +281,9 @@ function widget:MousePress(mx, my, mb)
 	--   4. our mouse cursor is within "grabbing" radius of (at least)
 	--      one waypoint of at least one of the units we have selected
 	--
-	local _, actCmdID, _, _      = sprGetActiveCommand()
-	local alt, ctrl, meta, shift = sprGetModKeyState()
-	local numWayPts              = 0
-	if (not shift)                                     then  return false  end
-	if (mb ~= 1)                                       then  return false  end
-	numWayPts = GetWayPointsNearCursor(selWayPtsTbl, mx, my)
-
-	if (numWayPts == 0) then
-		return false
-	end
-
-	return true
+	if mb ~= 1 then return false end
+	local _, _, _, shift = sprGetModKeyState()
+	return shift and GetWayPointsNearCursor(selWayPtsTbl, mx, my) > 0
 end
 
 function widget:MouseMove(mx, my, mdx, mdy, mb)
@@ -338,7 +306,8 @@ function widget:Update(_)
 end
 
 function widget:DrawWorld()
-	local mx, my, _, _, _ = sprGetMouseState()
+	if not next(selWayPtsTbl) then return end
+	local mx, my = sprGetMouseState()
 	local _, _, _, shift = sprGetModKeyState()
 
 	if (not shift) then

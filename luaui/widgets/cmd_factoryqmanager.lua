@@ -174,7 +174,7 @@ function widget:Initialize()
     if Spring.IsReplay() or Spring.GetGameFrame() > 0 then
         widget:PlayerChanged()
     end
-	widget:ViewResize(_,_)
+	self:ViewResize()
 	
 	curModId = string.upper(Game.modShortName or "")
 end
@@ -273,7 +273,7 @@ end
 -- End of Included FactoryClear Lua widget
 
 function getSingleFactory()
-	selUnits = Spring.GetSelectedUnits()
+	local selUnits = Spring.GetSelectedUnits()
   
   --only do something when exactly ONE factory is selected to avoid execution by mistake
   if ( #selUnits ~= 1 ) then
@@ -282,7 +282,7 @@ function getSingleFactory()
   
   local unitDef = udefTab[Spring.GetUnitDefID(selUnits[1])]
   
-  if ( unitDef.isFactory ~= true ) then
+  if not unitDef or not unitDef.isFactory then
 		return nil, nil
 	end
 
@@ -290,27 +290,26 @@ function getSingleFactory()
 end
 
 function saveQueue( unitId, unitDef, groupNo )
-	local unitQ = Spring.GetFactoryCommands(unitId)
-	if ( #unitQ <= 0 ) then
-		--queue is empty -> signal to delete preset
-		savedQueues[curModId][unitDef.id][groupNo] = nil
+	local unitQ = Spring.GetFactoryCommands(unitId, -1)
+	if not unitQ then return end
+	local presets = savedQueues[curModId]
+	if #unitQ == 0 then
+		-- Saving an empty queue deletes only this slot.
+		if presets and presets[unitDef.id] then
+			presets[unitDef.id][groupNo] = nil
+			lastBoxX, lastBoxY = nil, nil
+		end
 		return
 	end
-  			
-	if ( savedQueues[curModId] == nil ) then
-		savedQueues[curModId] = {}
-	end
-	if ( savedQueues[curModId][unitDef.id] == nil ) then
-		savedQueues[curModId][unitDef.id] = {}
-	end
-	
-	local ustate = Spring.GetUnitStates( unitId )
-	savedQueues[curModId][unitDef.id][groupNo] = unitQ
-	savedQueues[curModId][unitDef.id][groupNo][facRepeatIdx] = ustate["repeat"]
-				
-				--printDebug(ustate["repeat"] )
- 				
- 	modifiedGroup = groupNo
+
+	local state = Spring.GetUnitStates(unitId)
+	if not state then return end
+	unitQ[facRepeatIdx] = state["repeat"]
+	presets = presets or {}
+	savedQueues[curModId] = presets
+	presets[unitDef.id] = presets[unitDef.id] or {}
+	presets[unitDef.id][groupNo] = unitQ
+	modifiedGroup = groupNo
 	modifiedGroupTime = Spring.GetGameSeconds()
 	modifiedSaved = true
 	
@@ -320,12 +319,9 @@ function saveQueue( unitId, unitDef, groupNo )
 end
 
 function loadQueue( unitId, unitDef, groupNo )
-	if ( savedQueues[curModId][unitDef.id] == nil ) then
-		--there are no queus for this factory type
-		return
-	end
-							
-	queue = savedQueues[curModId][unitDef.id][groupNo]
+	local presets = savedQueues[curModId]
+	if not unitDef or not presets or not presets[unitDef.id] then return end
+	local queue = presets[unitDef.id][groupNo]
 	if (queue ~= nil and #queue > 0 ) then
 	 	ClearFactoryQueues()
 		modifiedGroup = groupNo
