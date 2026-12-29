@@ -772,6 +772,14 @@ vec3 NormalBlendUnpackedRNM(vec3 n1, vec3 n2) {
 
 
 #ifdef CUS_CONSTRUCTION
+// A fixed field keeps each point on the hull visible once the storm passes it.
+float stormWarp(vec3 p) {
+	return sin(dot(p, vec3(5.1, 3.2, 1.4)) + sin(5.0 * p.z))
+	     + 0.46 * sin(dot(p, vec3(13.2, -7.5, 5.2)) + 1.1 * cos(p.y * 8.0))
+	     + 0.19 * cos(dot(p, vec3(28.0, 12.7, -19.8)))
+	     + 0.08 * sin(dot(p, vec3(58.1, 32.0, 51.0)));
+}
+
 float buildNoise(vec3 v) {
 	v = fract(v * vec3(0.1031, 0.1030, 0.0973));
 	v += dot(v, v.yzx + 33.33);
@@ -794,6 +802,13 @@ vec4 buildField(int mode, vec3 localPos, vec3 buildNormal) {
 	float radius = buildParams.w;
 	float y = localPos.y / height;
 	float d = t * height - localPos.y;
+	if (mode == 1) { // ARM storm, rising from the base
+		float front = 1.36 * t - 0.18 - y;
+		// Maximum displacement is 0.084 * 1.73. Skip noise above the front.
+		if (front < -0.15) discard;
+		float warp = stormWarp(localPos / radius);
+		return vec4(front + 0.084 * warp, warp, 0.0, 0.0);
+	}
 	if (mode == 3) { // TLL forge
 		d += t * 24.0;
 		if (d < 0.0 || d > 224.0) return vec4(d, 0.0, 0.0, -1.0);
@@ -813,12 +828,6 @@ vec4 buildField(int mode, vec3 localPos, vec3 buildNormal) {
 	vec3 n = abs(buildNormal);
 	vec2 side = vec2(n.x > n.z ? localPos.z : localPos.x, localPos.y);
 	vec2 face = n.y > max(n.x, n.z) ? localPos.xz : side;
-	if (mode == 1) { // ARM blueprint
-		// Evaluate derivatives before neighbouring pixels cross the build plane.
-		vec2 uv = face * (2.0 / BUILD_GRID_SIZE);
-		vec2 delta = abs(fract(uv - 0.5) - 0.5) / max(fwidth(uv), vec2(0.0001));
-		return vec4(d, delta, d < 74.0 ? 0.0 : -1.0);
-	}
 	if (mode == 2) { // CORE interlocking armour plates
 		float row = floor(y * 11.0);
 		d = t * 12.9 - row;
@@ -858,14 +867,6 @@ vec4 buildSurface(int mode, out vec3 buildNormal) {
 		buildNormal *= inversesqrt(max(dot(buildNormal, buildNormal), 1e-20));
 	}
 	vec4 surface = buildField(mode, buildPos, buildNormal);
-#ifdef CUS_BUILD_MSAA
-	// The rasterizer clips the flat ARM front. Irregular fronts
-	// use the interpolated position of this sample for the cut below.
-	if (mode == 1) {
-		surface.x = max(0.0, surface.x);
-		return surface;
-	}
-#endif
 	if (surface.x < 0.0) discard;
 	return surface;
 }
@@ -893,14 +894,20 @@ vec3 buildColor(int mode, vec4 surface, vec3 base, vec3 V, vec3 buildNormal) {
 	} else {
 		float rim = 1.0 - abs(dot(buildNormal, V));
 		if (mode == 1) {
-			float grid = 1.0 - smoothstep(0.1, 1.0, min(uv.x, uv.y));
-			float hatch = 0.5 + 0.5 * cos(buildPos.y * 1.35 - t * 50.0);
-			vec3 blueprint = vec3(0.004, 0.042, 0.19) + base * 0.14;
-			blueprint += vec3(0.1, 0.59, 1.0) * (0.65 * grid + 0.17 * hatch + 0.92 * rim * rim);
-			color = mix(blueprint, base, smoothstep(29.0, 74.0, d));
-			color += vec3(0.14, 0.72, 1.4) * exp2(-d * 0.2);
-			color += vec3(0.96, 1.0, 1.0) * (1.0 - smoothstep(0.0, 2.8, d));
-			color += vec3(0.03, 0.38, 1.0) * exp2(-abs(54.0 - d) * 0.6);
+			vec3 p = buildPos / buildParams.w;
+			float warp = uv.x;
+			float vein = abs(sin(5.1 * p.x + 1.78 * warp + 2.7 * p.z + 0.45 * sin(t * 24.0)));
+			float branch = abs(sin(9.7 * p.z - 7.5 * p.y + 3.2 * warp + t * 7.3));
+			float voltage = 0.76 + 0.24 * sin(49.0 * t + warp * 2.0);
+			vec3 ion = vec3(0.23, 0.31, 1.0);
+			vec3 arc = vec3(0.63, 0.89, 1.0);
+			vec3 charged = vec3(0.02, 0.018, 0.104) + base * 0.15;
+			charged += ion * (0.55 * rim * rim + 0.21 * exp2(-3.2 * vein));
+			color = mix(charged, base, smoothstep(0.10, 0.36, d));
+			vec3 veins = ion * exp2(-5.4 * vein) + arc * (exp2(-30.0 * vein) + 0.61 * exp2(-34.0 * branch));
+			color += veins * voltage * exp2(-5.5 * d);
+			color += ion * exp2(-24.0 * d) + arc * exp2(-92.0 * d);
+			return mix(color, base, smoothstep(0.92, 1.0, t));
 		} else if (mode == 2) {
 			vec2 edge = min(uv, 1.0 - uv);
 			float weld = 1.0 - smoothstep(0.018, 0.075, min(edge.x, edge.y * 0.70));

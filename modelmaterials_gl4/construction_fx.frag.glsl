@@ -4,6 +4,22 @@ flat in vec4 light;
 out vec4 fragColor;
 void main() {
 	vec3 radiance;
+	if (light.a < 0.0) {
+		// ARM storm. The geometry shader has already applied the distance and build fades.
+		if (uv.z < 0.0) {
+			vec2 a = abs(uv.xy);
+			float d2 = dot(a, a);
+			float ray = exp2(-3.6 * a.x - 123.0 * a.y) + 0.4 * exp2(-16.0 * a.y - 125.0 * a.x);
+			radiance = light.rgb * (0.23 * exp2(-6.2 * d2) + 0.7 * exp2(-45.0 * d2)
+			                      + 2.2 * exp2(-365.0 * d2) + 0.9 * ray);
+		} else {
+			float beyond = max(0.0, max(-uv.x, uv.x - uv.z));
+			float d2 = uv.y * uv.y + 2.0 * beyond * beyond;
+			radiance = light.rgb * (0.36 * exp2(-6.0 * d2) + 1.16 * exp2(-100.0 * d2));
+		}
+		fragColor = vec4(radiance, 0.0);
+		return;
+	}
 	if (uv.z < 0.0) {
 		float halo = exp2(-dot(uv.xy, uv.xy) * 5.5);
 		float core = 1.0 - smoothstep(0.12, 0.28, max(abs(uv.x), abs(uv.y)));
