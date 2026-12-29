@@ -9,7 +9,7 @@
 function widget:GetInfo()
 	return {
 		name = "Auto Reclaim/Heal/Assist-Comless",
-		desc = "Makes idle unselected builders/rez/com/nanos to reclaim metal if metal bar is not full, repair nearby units and assist in building",
+		desc = "Orders idle, unselected mobile builders to reclaim, repair and assist",
 		author = "Pithikos-modified by nixtux",
 		date = "Nov 21, 2010",
 		license = "GPLv3",
@@ -56,13 +56,12 @@ widget.GameStart = widget.PlayerChanged
 
 function widget:UnitIdle(unitID, unitDefID, unitTeam)
 	if unitTeam ~= myTeamID or idle[unitID] then return end
-	-- ImmobileBuilder owns the offset META fight while it is active.
-	if WG.immobileBuilderDefs and WG.immobileBuilderDefs[unitDefID] then return end
 
 	local eligible = eligibleByDef[unitDefID]
 	if eligible == nil then
 		local ud = UnitDefs[unitDefID]
-		eligible = not (ud.isFactory or ud.canManualFire)
+		-- Stationary builders stay out even when ImmobileBuilder is disabled.
+		eligible = ud.canMove and not (ud.isFactory or ud.canManualFire)
 			and (ud.canReclaim or ud.canRepair or ud.canCapture)
 			and { range = ud.buildDistance, armed = ud.canAttack and #ud.weapons > 0 } or false
 		eligibleByDef[unitDefID] = eligible
@@ -200,17 +199,16 @@ function widget:GameFrame(frame)
 
 	local count = 0
 	local limit = recovering and 64 or batchSize
-	local immobile = WG.immobileBuilderDefs
 	-- Recheck the live idle set and selection as each batch is sent.
-	while remaining > 0 and count < limit do
+	for i = 1, math.min(remaining, limit) do
 		local unitID = pending[remaining]
 		remaining = remaining - 1
 		local defID = idle[unitID]
-		if defID and ((immobile and immobile[defID]) or (recovering and Spring.GetUnitCommandCount(unitID) ~= 0)) then
+		if defID and Spring.GetUnitCommandCount(unitID) ~= 0 then
 			removeIdle(self, unitID)
-		elseif defID then
+		elseif defID and not isUnitSelected(unitID) and getUnitNoSelect(unitID) == false then
 			local x, y, z = getUnitPosition(unitID)
-			if x and hasWork(x, z, reachByUnit[unitID]) and not isUnitSelected(unitID) and getUnitNoSelect(unitID) == false then
+			if x and hasWork(x, z, reachByUnit[unitID]) then
 				count = count + 1
 				local order = orderPool[count]
 				if not order then

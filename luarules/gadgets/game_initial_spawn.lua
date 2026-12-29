@@ -159,6 +159,11 @@ local NoCloseSpawns = options.mo_no_close_spawns and
 ----------------------------------------------------------------
 -- Initialize
 ----------------------------------------------------------------
+-- Recoil delivers the ID once. Keep it available across pregame LuaUI reloads.
+function gadget:GameID(gameID)
+	Spring.SetGameRulesParam("gameID", gameID)
+end
+
 function gadget:Initialize()
 	for _,mapname in ipairs(mapBlackList) do
 		if (Game.mapName:find(mapname)) then

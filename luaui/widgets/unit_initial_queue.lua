@@ -326,15 +326,19 @@ end
 function widget:GetConfigData()
 	if Spring.GetSpectatingState() then return end
 	local data = {dragX = dragX, dragY = dragY}
-	if Spring.GetGameSeconds() <= 0 then
-		data.buildQueue, data.gameID = buildQueue, Game.gameID
+	if #buildQueue > 0 and Spring.GetGameFrame() == 0 then
+		local gameID = Spring.GetGameRulesParam("gameID")
+		if gameID then
+			data.buildQueue, data.gameID = buildQueue, gameID
+		end
 	end
 	return data
 end
 
 function widget:SetConfigData(data)
 	dragX, dragY = data.dragX, data.dragY
-	if data.gameID and data.gameID == Game.gameID and data.buildQueue and Spring.GetGameSeconds() <= 0 then
+	if data.buildQueue and data.gameID and Spring.GetGameFrame() == 0
+		and data.gameID == Spring.GetGameRulesParam("gameID") then
 		buildQueue = data.buildQueue
 	end
 	if sDef then self:ViewResize() end
