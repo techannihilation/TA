@@ -62,7 +62,7 @@ local function initialize()
 				vec3 pos = models[id].drawPos.xyz;
 				vec3 dims = models[id].userDefined[3].yzw;
 				pos.y += dims.x;
-				// Offset the lightning per unit and freeze it when simulation time stops.
+				// Offset ARM sparks per unit and freeze them when simulation time stops.
 				float phase = fract(float(models[id].flags.x >> 16) * 0.618034) * 37.0;
 				build = vec4(models[id].userDefined[1].w, dims.yz, timeInfo.z + phase);
 				gl_Position = vec4(pos, 1.0); // world space until particle expansion
