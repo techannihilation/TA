@@ -56,9 +56,11 @@ local function initialize()
 			layout(std140, binding=1) readonly buffer Models { Model models[]; };
 			out vec4 build;
 			out float particleScale;
+			out vec3 particleTeam;
 			uniform vec2 halfView;
 			void main() {
 				uint id = instData.y;
+				particleTeam = teamColor[instData.z & 0x07FFu].rgb;
 				vec3 pos = models[id].drawPos.xyz;
 				vec3 dims = models[id].userDefined[3].yzw;
 				pos.y += dims.x;

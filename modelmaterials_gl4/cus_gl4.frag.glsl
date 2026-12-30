@@ -846,7 +846,7 @@ vec4 buildField(int mode, vec3 localPos, vec3 buildNormal) {
 		d -= 19.0 * seed;
 		return vec4(d, cell, seed);
 	}
-	// RUMAD amber crystal facets
+	// RUMAD crystal facets
 	d = t * 1.22 - y;
 	if (d < 0.0 || d > 0.53) return vec4(d, 0.0, 0.0, -1.0);
 	vec2 q = face / radius * vec2(6.7, 3.8);
@@ -872,7 +872,10 @@ vec4 buildSurface(int mode, out vec3 buildNormal) {
 }
 
 #if RENDERING_MODE != 2 && !defined(CUS_LIGHTS_ONLY)
-vec3 buildColor(int mode, vec4 surface, vec3 base, vec3 V, vec3 buildNormal) {
+vec3 buildColor(int mode, vec4 surface, vec3 base, vec3 V, vec3 buildNormal, vec3 team) {
+	// Keep dark teams visible without changing the hue of brighter team colors.
+	vec3 tint = team + max(0.0, 0.24 - max(team.r, max(team.g, team.b)));
+	vec3 highlight = mix(tint, vec3(1.0), 0.38);
 	float d = surface.x;
 	vec2 uv = surface.yz;
 	float seed = surface.w;
@@ -880,17 +883,17 @@ vec3 buildColor(int mode, vec4 surface, vec3 base, vec3 V, vec3 buildNormal) {
 	vec3 color;
 	if (mode == 3) {
 		float heat = exp2(-d * 0.060);
-		color = mix(base, vec3(0.21, 0.034, 0.004), min(1.0, heat * 1.8));
-		color += vec3(1.0, 0.26, 0.012) * heat * (1.0 + uv.x * 0.65);
-		color += vec3(1.0, 0.85, 0.32) * exp2(-d * 0.245) * (1.0 + uv.y);
+		color = mix(base, tint * 0.21, min(1.0, heat * 1.8));
+		color += tint * heat * (1.0 + uv.x * 0.65);
+		color += highlight * exp2(-d * 0.245) * (1.0 + uv.y);
 		float coal = buildNoise(floor(buildPos * 0.45));
-		color += vec3(1.0, 0.69, 0.2) * step(0.89, coal) * exp2(-d * 0.038);
+		color += highlight * step(0.89, coal) * exp2(-d * 0.038);
 	} else if (mode == 4) {
 		float heat = exp2(-d * 0.078);
-		vec3 nano = mix(vec3(0.02, 0.86, 0.27), vec3(0.45, 1.0, 0.035), uv.x);
-		color = mix(base, base * 0.39 + vec3(0.008, 0.20, 0.057), heat);
+		vec3 nano = mix(tint * 0.86, highlight, uv.x);
+		color = mix(base, base * 0.39 + tint * 0.20, heat);
 		color += nano * (heat * (0.15 + 0.91 * step(0.61, uv.x)) + exp2(-d * 0.22) * 0.43);
-		color += vec3(0.6, 1.0, 0.39) * step(0.91, uv.x) * exp2(-d * 0.07);
+		color += highlight * step(0.91, uv.x) * exp2(-d * 0.07);
 	} else {
 		float rim = 1.0 - abs(dot(buildNormal, V));
 		if (mode == 1) {
@@ -899,40 +902,38 @@ vec3 buildColor(int mode, vec4 surface, vec3 base, vec3 V, vec3 buildNormal) {
 			float vein = abs(sin(5.1 * p.x + 1.78 * warp + 2.7 * p.z + 0.45 * sin(t * 24.0)));
 			float branch = abs(sin(9.7 * p.z - 7.5 * p.y + 3.2 * warp + t * 7.3));
 			float voltage = 0.76 + 0.24 * sin(49.0 * t + warp * 2.0);
-			vec3 ion = vec3(0.23, 0.31, 1.0);
-			vec3 arc = vec3(0.63, 0.89, 1.0);
-			vec3 charged = vec3(0.02, 0.018, 0.104) + base * 0.15;
-			charged += ion * (0.55 * rim * rim + 0.21 * exp2(-3.2 * vein));
+			vec3 charged = tint * 0.104 + base * 0.15;
+			charged += tint * (0.55 * rim * rim + 0.21 * exp2(-3.2 * vein));
 			color = mix(charged, base, smoothstep(0.10, 0.36, d));
-			vec3 veins = ion * exp2(-5.4 * vein) + arc * (exp2(-30.0 * vein) + 0.61 * exp2(-34.0 * branch));
+			vec3 veins = tint * exp2(-5.4 * vein) + highlight * (exp2(-30.0 * vein) + 0.61 * exp2(-34.0 * branch));
 			color += veins * voltage * exp2(-5.5 * d);
-			color += ion * exp2(-24.0 * d) + arc * exp2(-92.0 * d);
+			color += tint * exp2(-24.0 * d) + highlight * exp2(-92.0 * d);
 			return mix(color, base, smoothstep(0.92, 1.0, t));
 		} else if (mode == 2) {
 			vec2 edge = min(uv, 1.0 - uv);
 			float weld = 1.0 - smoothstep(0.018, 0.075, min(edge.x, edge.y * 0.70));
 			float bars = step(0.51, fract(uv.x * 4.0 + uv.y * 0.95)) * step(0.62, uv.y) * step(uv.y, 0.94);
 			float rivet = 1.0 - smoothstep(0.018, 0.05, length((edge - vec2(0.105, 0.18)) * vec2(1.0, 0.55)));
-			vec3 steel = vec3(0.19, 0.012, 0.008) + 0.17 * base + vec3(0.39, 0.023, 0.003) * (0.30 + 0.7 * seed);
+			vec3 steel = tint * (0.307 + 0.273 * seed) + 0.17 * base;
 			steel *= 1.0 - bars * 0.80;
-			steel += vec3(1.0, 0.19, 0.028) * (weld + rim * 0.27);
-			steel += vec3(1.0, 0.69, 0.16) * (rivet + (1.0 - smoothstep(0.0, 0.125, d)) * 0.92);
+			steel += tint * (weld + rim * 0.27);
+			steel += highlight * (rivet + (1.0 - smoothstep(0.0, 0.125, d)) * 0.92);
 			color = mix(steel, base, smoothstep(1.0, 2.77, d));
-			color += vec3(0.72, 0.054, 0.003) * exp2(-abs(d - 2.28) * 5.0);
+			color += tint * 0.72 * exp2(-abs(d - 2.28) * 5.0);
 		} else if (mode == 5) {
 			float border = max(abs(uv.x), dot(abs(uv), vec2(0.5, 0.866025)));
-			vec3 plates = vec3(0.045, 0.018, 0.13) + base * 0.26 + vec3(0.32, 0.08, 0.54) * seed;
-			plates += vec3(0.6, 0.32, 1.0) * (smoothstep(0.41, 0.498, border) + 0.8 * rim * rim);
+			vec3 plates = tint * (0.13 + 0.54 * seed) + base * 0.26;
+			plates += mix(tint, highlight, 0.5) * (smoothstep(0.41, 0.498, border) + 0.8 * rim * rim);
 			color = mix(plates, base, smoothstep(3.0, 58.0, d));
-			color += vec3(0.84, 0.6, 1.2) * exp2(-d * 0.15);
+			color += highlight * 1.2 * exp2(-d * 0.15);
 		} else {
 			vec2 edge = min(uv, 1.0 - uv);
 			float facet = min(min(edge.x, edge.y), abs(uv.x + uv.y - 1.0) * 0.7);
 			float gleam = pow(0.5 + 0.5 * sin(6.28 * seed + 22.0 * t), 7.0);
-			vec3 crystal = mix(vec3(0.112, 0.036, 0.009), vec3(0.98, 0.285, 0.025), seed * seed) + base * 0.11;
-			crystal += vec3(0.93, 0.315, 0.054) * (gleam * 0.58 + rim * rim * 0.59 + exp2(-facet * 49.0) * 0.61);
+			vec3 crystal = tint * mix(0.112, 0.98, seed * seed) + base * 0.11;
+			crystal += tint * 0.93 * (gleam * 0.58 + rim * rim * 0.59 + exp2(-facet * 49.0) * 0.61);
 			color = mix(crystal, base, smoothstep(0.09, 0.31, d));
-			color += vec3(1.0, 0.53, 0.145) * exp2(-d * 29.0);
+			color += highlight * exp2(-d * 29.0);
 		}
 	}
 	float fade = (mode == 2 || mode == 6) ? 0.935 : 0.955;
@@ -1353,7 +1354,7 @@ void main(void){
 	outColor.rgb *= brightnessFactor; // this is to correct for lack of env mapping, the nastiest hack there has ever been...
 
 	#ifdef CUS_CONSTRUCTION
-		if (surface.w >= 0.0) outColor = buildColor(buildMode, surface, outColor, V, buildNormal);
+		if (surface.w >= 0.0) outColor = buildColor(buildMode, surface, outColor, V, buildNormal, teamCol.rgb);
 	#endif
 
 	// Only hovered fragments need the animated stripe, and only selected

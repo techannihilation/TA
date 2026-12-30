@@ -1231,7 +1231,8 @@ local function ExecuteDrawPass(drawPass)
 			local active = false
 			for uniformBinID, materials in pairs(data) do
 				for _, batch in pairs(materials) do
-					if batch.numobjects > 0 then
+					-- A finish can create a batch before the shadow pass. DrawWorldPreUnit uploads it.
+					if batch.numobjects > 0 and batch.VAO then
 						if not active then
 							-- Only forward build shaders write the construction clip plane.
 							local clipFront = buildMSAA and drawPass == 1 and i > regularShaders
