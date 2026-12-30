@@ -300,7 +300,6 @@ local INITIAL_VAO_SIZE = 32
 
 local objectTypeAttribID = 6 -- this is the attribute index for instancedata in our VBO
 local instancing = VFS.Include("LuaRules/Gadgets/Include/cus_mesh_instances.lua")
-local visibility = VFS.Include("LuaRules/Gadgets/Include/cus_mesh_visibility.lua")
 
 -- Typical call:  if hasbit(x, bit(3)) then ...
 local function HasBit(x, p)
@@ -476,7 +475,7 @@ local function dumpShaderCodeToInfolog(defs, src, filename) -- no IO in unsynced
 	Spring.Echo(src)
 end
 
-local function CompileLuaShader(shader, definitions, plugIns, addName, material, rigid)
+local function CompileLuaShader(shader, definitions, plugIns, addName, material)
 	--Spring.Echo(" CompileLuaShader",shader, definitions, plugIns, addName)
 	if definitions == nil or definitions == {} then
 		Spring.Echo(addName, "nul definitions", definitions)
@@ -544,15 +543,6 @@ local function CompileLuaShader(shader, definitions, plugIns, addName, material,
 		return nil
 	end
 
-	-- Keep the regular vertex path free of storage reads and per-vertex
-	-- branching, especially during camera motion or unit animation.
-	if rigid and visibility.Initialize(shader.definitions, shader.vertex) then
-		local params = deepcopy(shader)
-		params.definitions = params.definitions .. "#define CUS_PACKED_MESH\n"
-		local packed = LuaShader(params, "CUS_" .. addName .. "_packed")
-		if packed:Initialize() then luaShader.packed = packed end
-	end
-
 	-- LuaShader has already queried the linked program's active uniforms.
 	-- The shadow pass, for example, needs only the alpha texture for trees.
 	local slots = {}
@@ -570,10 +560,7 @@ local function compileMaterialShader(template, name, suffix)
 	-- Register each successful program immediately so Shutdown can release
 	-- a partially compiled material if the driver rejects a later pass.
 	local function compile(pass, key, source, defs, plugins, label)
-		-- Restrict visibility reuse to opaque forward programs with neither
-		-- construction clipping nor damage displacement.
-		local rigid = pass == 1 and (key == "unit" or key == "unit_detail")
-		local shader = CompileLuaShader(source, defs, plugins, name .. label, material, rigid)
+		local shader = CompileLuaShader(source, defs, plugins, name .. label, material)
 		shaders[pass][key] = shader
 		return shader
 	end
@@ -791,7 +778,6 @@ local function QueueBin(batch)
 end
 
 local function FlushBin(batch)
-	if batch.meshIndices then visibility.Invalidate(batch) end
 	local first = batch.firstPending
 	batch.firstPending = nil
 	local n, ids = batch.numobjects, batch.objectsArray
@@ -1217,32 +1203,6 @@ local function generateNormals(vertices, indices)
 	return buffer
 end
 
-local function UseMaterial(shader, drawPass, uniformBinID)
-	gl.UseShader(shader.shaderObj)
-	local uniforms = shader.uniforms
-	if uniforms.drawPass then gl.UniformInt(uniforms.drawPass.location, drawPass) end
-	if uniforms.brightnessFactor then
-		gl.Uniform(uniforms.brightnessFactor.location, uniformBins[uniformBinID].brightnessFactor)
-	end
-end
-
-local function SetAtlas(uniforms, textures)
-	if uniforms.atlasNormal then
-		local rgb = textures.atlasNormal
-		gl.Uniform(uniforms.atlasNormal.location, rgb[1], rgb[2], rgb[3])
-	end
-	if uniforms.atlasMaterial then
-		local rgb = textures.atlasMaterial
-		gl.Uniform(uniforms.atlasMaterial.location, rgb[1], rgb[2], rgb[3])
-	end
-end
-
-local function UsePackedMesh(shader, batch, uniformBinID)
-	UseMaterial(shader, 1, uniformBinID)
-	if batch.textures.atlasNormal then SetAtlas(shader.uniforms, batch.textures) end
-	if shader.uniforms.packedBase then gl.UniformInt(shader.uniforms.packedBase.location, batch.meshBase) end
-end
-
 local function ExecuteDrawPass(drawPass)
 	if drawPass == 1 and instancing.pending then
 		instancing.Update(modelsVertexVBO, modelsIndexVBO, objectIDtoDefID, FlushBin, debugmode)
@@ -1279,11 +1239,26 @@ local function ExecuteDrawPass(drawPass)
 								gl.ClipDistance(1, clipFront)
 								buildClip = clipFront
 							end
-							UseMaterial(shader, drawPass, uniformBinID)
+							gl.UseShader(shader.shaderObj)
 							active = true
 							shaderswaps = shaderswaps + 1
+							local uniforms = shader.uniforms
+							if uniforms.drawPass then gl.UniformInt(uniforms.drawPass.location, drawPass) end
+							if uniforms.brightnessFactor then
+								gl.Uniform(uniforms.brightnessFactor.location, uniformBins[uniformBinID].brightnessFactor)
+							end
 						end
-						if batch.textures.atlasNormal then SetAtlas(shader.uniforms, batch.textures) end
+						if batch.textures.atlasNormal then
+							local uniforms = shader.uniforms
+							if uniforms.atlasNormal then
+								local rgb = batch.textures.atlasNormal
+								gl.Uniform(uniforms.atlasNormal.location, rgb[1], rgb[2], rgb[3])
+							end
+							if uniforms.atlasMaterial then
+								local rgb = batch.textures.atlasMaterial
+								gl.Uniform(uniforms.atlasMaterial.location, rgb[1], rgb[2], rgb[3])
+							end
+						end
 						for i = 1, #slots do
 							local slot = slots[i]
 							local texture = batch.textures[slot]
@@ -1293,9 +1268,7 @@ local function ExecuteDrawPass(drawPass)
 							end
 						end
 						if batch.meshIndices then
-							if not visibility.Draw(batch, shader, uniformBinID, UsePackedMesh) then
-								batch.VAO:DrawElements(GL.TRIANGLES, batch.meshCount, batch.meshOffset, batch.numobjects, batch.meshBase)
-							end
+							batch.VAO:DrawElements(GL.TRIANGLES, batch.meshCount, batch.meshOffset, batch.numobjects, batch.meshBase)
 						else
 							batch.VAO:Submit()
 						end
@@ -1552,14 +1525,10 @@ function gadget:Shutdown()
 	pendingBins, uploadIDs = {}, {}
 	destroyedUnitIDs, destroyedUnitDrawFlags, numdestroyedUnits = {}, {}, 0
 	destroyedFeatureIDs, destroyedFeatureDrawFlags, numdestroyedFeatures = {}, {}, 0
-	visibility.Reset()
 	instancing.Reset()
 	-- Release even programs that never received any units.
 	for _, programs in pairs(shaders) do
-		for _, shader in pairs(programs) do
-			if shader.packed then shader.packed:Finalize() end
-			shader:Finalize()
-		end
+		for _, shader in pairs(programs) do shader:Finalize() end
 	end
 	shaders = {}
 	modelsVertexVBO = nil
@@ -1623,12 +1592,7 @@ function gadget:UnitStunned(unitID)
 	RefreshGlow(unitID)
 end
 
-function gadget:DrawGenesis()
-	visibility.Update()
-end
-
 function gadget:ViewResize()
-	visibility.Invalidate()
 	energyGlow.ViewResize()
 end
 
