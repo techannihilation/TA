@@ -132,7 +132,7 @@ local function compactIndices(mesh, count)
 	end
 	mesh:Define(count, GL.UNSIGNED_SHORT)
 	mesh:Upload(dst)
-	return base
+	return base, last - base + 1
 end
 
 local function promote(job, vertices, definitions, flush, debugmode)
@@ -144,7 +144,7 @@ local function promote(job, vertices, definitions, flush, debugmode)
 	local batch = job.materials[job.key]
 	if not batch or batch.numobjects < minimumInstances then return end
 	local mesh = gl.GetVBO(GL.ELEMENT_ARRAY_BUFFER, false)
-	local base = compactIndices(mesh, count)
+	local base, vertexCount = compactIndices(mesh, count)
 	if not base then
 		mesh:Define(count + 4, GL.UNSIGNED_INT)
 		if not scratch:CopyTo(mesh, (count + 4) * 4) then return end
@@ -173,6 +173,7 @@ local function promote(job, vertices, definitions, flush, debugmode)
 		batch.VAO = makeVAO(vertices, mesh, batch.IBO)
 		batch.meshIndices, batch.meshCount = mesh, count
 	end
+	dedicated.vertexCount = vertexCount
 	dedicated.meshOffset, dedicated.meshBase = base and 0 or 4, base or 0
 	job.materials[-job.defID] = dedicated
 	job.materials[job.key] = remaining

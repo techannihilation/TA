@@ -1,16 +1,21 @@
 //shader version is added via widget
 
-layout (location = 0) in vec3 pos;
-layout (location = 1) in vec3 inputNormal;
+#ifdef CUS_PACKED_MESH
+	// A packed draw pulls both attributes and instance data from storage.
+	uvec3 bonesInfo;
+	uvec4 instData;
+#else
+	layout (location = 0) in vec3 pos;
+	layout (location = 1) in vec3 inputNormal;
+	layout (location = 2) in vec3 T;
+	layout (location = 3) in vec3 B;
+	layout (location = 4) in vec4 uv;
+	layout (location = 5) in uvec3 bonesInfo;
+	layout (location = 6) in uvec4 instData;
+#endif
 layout(std430, binding = 6) readonly buffer NormalBuffer { uint normalTable[]; };
 vec3 normal;
-layout (location = 2) in vec3 T;
-layout (location = 3) in vec3 B;
-layout (location = 4) in vec4 uv;
-layout (location = 5) in uvec3 bonesInfo; //boneIDs, boneWeights, boneIDsHigh
 #define pieceIndex ((bonesInfo.x & 0xFFu) | ((bonesInfo.z & 0xFFu) << 8u))
-
-layout (location = 6) in uvec4 instData;
 
 // u32 matOffset
 // u32 uniOffset
@@ -18,6 +23,41 @@ layout (location = 6) in uvec4 instData;
 // u32 bind pose offset
 
 //__QUATERNIONDEFS__
+
+#if defined(CUS_PACKED_MESH) || defined(CUS_COPY_MESH)
+	// Reuse a single copy of Recoil's vertex attributes across the formation.
+	struct MeshVertex {
+		vec4 position, normal, tangent, bitangent, uv;
+		uvec4 bones;
+	};
+	uniform int packedBase;
+	#ifdef CUS_COPY_MESH
+		layout(std430, binding = 4) writeonly buffer Mesh { MeshVertex vertices[]; };
+	#else
+		layout(std430, binding = 4) readonly buffer Mesh { MeshVertex vertices[]; };
+		layout(std430, binding = 5) readonly buffer Instances { uvec4 instances[]; };
+	#endif
+#endif
+
+#ifdef CUS_MARK_VISIBLE
+	flat out int visibilityInstance;
+	layout(std430, binding = 7) buffer Scratch { uint data[]; };
+	uniform int triangleCount;
+	uniform int masksStart;
+#endif
+
+#ifdef CUS_CAPTURE
+	uniform float sampleTime;
+	layout(std430, binding = 5) readonly buffer Snapshot { vec4 poseData[]; };
+	uniform int poseStride;
+	uniform vec2 sampleOffset;
+#else
+	#define sampleTime timeInfo.w
+#endif
+
+Transform SamplePose(uint offset) {
+	return Lerp(transforms[offset], transforms[offset + 1u], sampleTime);
+}
 
 struct SUniformsBuffer {
 	uint composite1; // u8 drawFlag, u8 unused1, u16 id
@@ -279,7 +319,7 @@ void GetModelSpaceVertex(in vec3 displacedPos, out vec4 msPosition, out vec3 msN
 	#ifdef STATICMODEL
 		Transform tx = GetStaticPieceModelTransform(instData.w, bID0);
 	#else
-		Transform tx = GetPieceModelTransform(instData.x, bID0);
+		Transform tx = SamplePose(instData.x + 2u * (bID0 + 1u));
 	#endif
 
 	msPosition = ApplyTransform(tx, piecePos);
@@ -314,7 +354,7 @@ void GetModelSpaceVertex(in vec3 displacedPos, out vec4 msPosition, out vec3 msN
 				continue;
 
 			Transform bposeInvTra = InvertTransformAffine(transforms[instData.w + bID]);
-			Transform boneTx = GetPieceModelTransform(instData.x, bID);
+			Transform boneTx = SamplePose(instData.x + 2u * (bID + 1u));
 			weights[bi] *= float(boneTx.trSc.w > 0.0);
 
 			Transform skin = ApplyTransform(boneTx, ApplyTransform(bposeInvTra, bposeTra));
@@ -369,10 +409,43 @@ mat4 rotationMatrix(vec3 rot) {
 #line 12000
 void main(void)
 {
-	normal = inputNormal;
+	#ifdef CUS_COPY_MESH
+		vertices[gl_VertexID - packedBase] = MeshVertex(vec4(pos, 0), vec4(inputNormal, 0),
+			vec4(T, 0), vec4(B, 0), uv, uvec4(bonesInfo, 0u));
+		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+		return;
+	#endif
+	#ifdef CUS_CAPTURE
+		// Animated units must not hide stationary neighbors in a reusable
+		// depth mask. A missing mask keeps every triangle for that instance.
+		if (poseData[gl_InstanceID * poseStride].x != 0.0) {
+			gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+			return;
+		}
+	#endif
+	#ifdef CUS_MARK_VISIBLE
+		visibilityInstance = gl_InstanceID;
+	#endif
+
+	#ifdef CUS_PACKED_MESH
+		// The upper 16 bits select the original instance, the lower 16 its vertex.
+		uint index = uint(gl_VertexID) & 65535u;
+		int sourceIndex = packedBase + int(index);
+		MeshVertex vertex = vertices[index];
+		vec3 pos = vertex.position.xyz;
+		normal = vertex.normal.xyz;
+		vec3 T = vertex.tangent.xyz;
+		vec3 B = vertex.bitangent.xyz;
+		vec4 uv = vertex.uv;
+		bonesInfo = vertex.bones.xyz;
+		instData = instances[uint(gl_VertexID) >> 16u];
+	#else
+		int sourceIndex = gl_VertexID;
+		normal = inputNormal;
+	#endif
 	bool missing = dot(normal, normal) < 1e-8;
 	if (missing) {
-		normal = gl_VertexID < normalTable.length() ? unpackSnorm4x8(normalTable[gl_VertexID]).xyz : vec3(0.0);
+		normal = sourceIndex < normalTable.length() ? unpackSnorm4x8(normalTable[sourceIndex]).xyz : vec3(0.0);
 		if (dot(normal, normal) < 1e-8) normal = vec3(0.0, 1.0, 0.0);
 	}
 	unitID = int(UNITID);
@@ -442,7 +515,7 @@ void main(void)
 	#endif
 	GetModelSpaceVertex(piecePos.xyz, modelPos, modelVertexNormal, safeT, modelSpaceTangent, safeB, modelSpaceBitangent);
 
-	Transform modelToWorldTX = GetModelWorldTransform(instData.x);
+	Transform modelToWorldTX = SamplePose(instData.x);
 	vec4 worldPos = ApplyTransform(modelToWorldTX, modelPos);
 	#ifdef CUS_CONSTRUCTION
 		#ifdef CUS_BUILD_MSAA
@@ -607,6 +680,16 @@ void main(void)
 		}
 		else{
 			gl_Position = cameraViewProj * worldPos;
+			#ifdef CUS_CAPTURE
+				gl_Position.xy += sampleOffset * gl_Position.w;
+				#ifdef CUS_MARK_VISIBLE
+					// A pan can reveal the rest of a unit clipped at capture time.
+					if (any(greaterThan(abs(gl_Position.xyz), vec3(gl_Position.w)))) {
+						int stride = (triangleCount + 31) / 32 + 1;
+						atomicOr(data[masksStart + (gl_InstanceID + 1) * stride - 1], 1u);
+					}
+				#endif
+			#endif
 			#if defined(CUS_CONSTRUCTION) && RENDERING_MODE == 0
 				// Keep construction just ahead of Recoil's coplanar queue ghost.
 				// The clip-space bias fades with distance down to a few depth steps.
