@@ -10,7 +10,7 @@ function gadget:GetInfo()
 		author    = "TheFatController",
 		date      = "08 Jun 2025",
 		license   = "GNU GPL v2+",
-		layer     = 0,
+		layer     = -1, -- settle all resignations before Game End checks the survivors
 		enabled   = true
 	}
 end
@@ -23,7 +23,8 @@ if not gadgetHandler:IsSyncedCode() then
 	return
 end
 
-if not Spring.GetModOptions().mo_noowner then
+local options = Spring.GetModOptions()
+if not options.mo_noowner then
 	return false
 end
 
@@ -69,32 +70,21 @@ local function getTeamControlState(teamID)
 		return false, false
 	end
 
-	local players     = GetPlayerList(teamID) or {}
-	local noneControl = true
-	local allResigned = #players > 0
-
+	-- Recoil excludes spectators from a team roster, but keeps disconnected
+	-- players in it. A co-op team can still have another controller.
+	local players = GetPlayerList(teamID)
 	for _, pID in ipairs(players) do
-		local _, active, spectating = GetPlayerInfo(pID, false)
-		if active and not spectating then
-			return false, false
-		end
-		if not spectating then
-			allResigned = false
-		end
+		local _, active = GetPlayerInfo(pID, false)
+		if active then return false, false end
 	end
 
 	local aiID, _, hostID = GetAIInfo(teamID)
-	if aiID ~= nil then
-		allResigned = false
-		if hostID then
-			local _, hostActive = GetPlayerInfo(hostID, false)
-			if hostActive then
-				noneControl = false
-			end
-		end
+	if aiID then
+		local _, hostActive = GetPlayerInfo(hostID, false)
+		return not hostActive, false
 	end
 
-	return noneControl, allResigned
+	return true, #players == 0
 end
 
 local function destroyTeamUnits(teamID, atFrame)
@@ -124,36 +114,30 @@ function gadget:TeamDied(teamID)
 end
 
 function gadget:GameFrame(frame)
-	-- finish off teams already marked dead
-	for tID in pairs(teamsQueuedToDie) do
-		destroyTeamUnits(tID, frame)
-		teamsQueuedToDie[tID] = nil
-	end
-
-	-- detect new drops or reconnections
 	for _, teamID in ipairs(GetTeamList()) do
-		if not deadTeam[teamID] then
-			local noneControl, allResigned = getTeamControlState(teamID)
-
-			if noneControl then
-				if allResigned then
-					destroyTeamUnits(teamID, frame)
-				elseif not droppedTeamFrame[teamID] then
-					droppedTeamFrame[teamID] = frame
-				end
-
-			elseif droppedTeamFrame[teamID] then
+		if not deadTeam[teamID] and not teamsQueuedToDie[teamID] then
+			local uncontrolled, resigned = getTeamControlState(teamID)
+			if not uncontrolled then
 				droppedTeamFrame[teamID] = nil
+			else
+				local start = droppedTeamFrame[teamID] or frame
+				local grace = start < EARLY_DROP_END and EARLY_GRACE or LATE_GRACE
+				if resigned or frame - start > grace then
+					-- Unit cleanup can leave transported units alive. Register defeat
+					-- explicitly so the result never depends on their destruction.
+					if options.deathmode ~= "none" then Spring.KillTeam(teamID) end
+					teamsQueuedToDie[teamID] = true
+				else
+					droppedTeamFrame[teamID] = start
+				end
 			end
 		end
 	end
 
-	-- expire grace periods
-	for teamID, startFrame in pairs(droppedTeamFrame) do
-		local grace = (startFrame < EARLY_DROP_END) and EARLY_GRACE or LATE_GRACE
-		if frame - startFrame > grace then
-			destroyTeamUnits(teamID, frame)
-		end
+	-- KillTeam calls TeamDied synchronously. Clean up each team only once.
+	for teamID in pairs(teamsQueuedToDie) do
+		destroyTeamUnits(teamID, frame)
+		teamsQueuedToDie[teamID] = nil
 	end
 end
 
