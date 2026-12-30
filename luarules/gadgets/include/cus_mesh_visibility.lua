@@ -10,6 +10,7 @@ local blockSize = 256
 local maxIndices = 6291456
 local maxTransforms = 262144
 local settleFrames = 6
+local zoomInterval = 0.065 -- seconds between extra sweeps during a smooth zoom out
 local refreshDistance = 0.085 -- fraction of camera height
 local refreshCos = math.cos(math.rad(5))
 local cutCos = math.cos(math.rad(10))
@@ -476,6 +477,10 @@ local function updateView()
 		cache.view, cache.delay = matrix, previous and settleFrames or 0
 	else
 		if cache.delay == 0 then return end
+		-- SmoothCam can pause for a few frames between subpixel steps.
+		-- Let those steps finish before repeating the expensive settled pass.
+		if cache.delay == 1 and cache.zoomTail
+				and Spring.DiffTimers(Spring.GetTimer(), cache.zoomTail) < zoomInterval then return end
 		cache.delay = cache.delay - 1
 		if cache.delay > 0 then return end
 		-- Request accurate masks on coming to rest, even after a tiny pan.
@@ -483,21 +488,42 @@ local function updateView()
 	local x, y, z = Spring.GetCameraPosition()
 	local dx, dy, dz = Spring.GetCameraDirection()
 	local fov = Spring.GetCameraFOV()
+	local zoomOut = view and (y > cache.lastY or fov > cache.lastFov)
+	cache.lastY, cache.lastFov, cache.zoomTail = y, fov, nil
 	if moved and view then
 		local a, b, c = x - view.x, y - view.y, z - view.z
 		local distanceSq = a*a + b*b + c*c
 		local direction = dx*view.dx + dy*view.dy + dz*view.dz
 		local zoom = math.abs(fov - view.fov)
-		if distanceSq < view.limitSq and direction >= refreshCos and zoom < 2 then return end
-		-- A cut drops all old lists. A normal pan may keep the immediately
-		-- preceding view while refreshing one block at a time.
-		local cut = distanceSq > view.limitSq * 4 or direction < cutCos or zoom >= 5
-		for _, block in ipairs(cache) do
-			if cut or block.view ~= view then discard(block) end
+		if distanceSq < view.limitSq and direction >= refreshCos and zoom < 2 then
+			if not zoomOut then return end
+			-- A smooth zoom can stay inside the travel threshold for over a
+			-- second. Keep refreshing the shrinking silhouettes during that tail.
+			local now = Spring.GetTimer()
+			view.zoomStart = view.zoomStart or now
+			-- Ignore drift of roughly a hundredth of a pixel at a 500 px radius.
+			if math.abs(b) < view.height * 0.00002 and zoom < 0.001 then
+				cache.zoomTail = now
+				return
+			end
+			-- Finish the current sweep before starting another. Restarting early
+			-- would keep refreshing the same blocks at the front of the batch.
+			if not view.ready or Spring.DiffTimers(now, view.zoomStart) < zoomInterval then return end
+		else
+			-- A cut drops all old lists. A normal pan may keep the immediately
+			-- preceding view while refreshing one block at a time.
+			local cut = distanceSq > view.limitSq * 4 or direction < cutCos or zoom >= 5
+			for _, block in ipairs(cache) do
+				if cut or block.view ~= view then discard(block) end
+			end
 		end
 	end
-	local limit = math.max(64, y - Spring.GetGroundHeight(x, z)) * refreshDistance
-	cache.anchor = {x = x, y = y, z = z, dx = dx, dy = dy, dz = dz, fov = fov, limitSq = limit * limit}
+	local height = math.max(64, y - Spring.GetGroundHeight(x, z))
+	local limit = height * refreshDistance
+	cache.anchor = {
+		x = x, y = y, z = z, dx = dx, dy = dy, dz = dz,
+		fov = fov, height = height, limitSq = limit * limit,
+	}
 end
 
 local function update()
@@ -528,6 +554,7 @@ local function update()
 		end
 	end
 	if checking then gl.UseShader(0) end
+	if not checking and not pending then cache.anchor.ready = true end
 	-- Blocks not yet visited retain their previous list during the refresh.
 	if pending and gl.GetNumber(framebufferBinding) == 0 then capture(pending) end
 end
