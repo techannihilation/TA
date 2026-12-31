@@ -202,6 +202,7 @@ function widget:CommandNotify(id, params, options)
 			
 			if (len == 4) then
 				local x, y, z, r = params[1], params[2], params[3], params[4]
+				if WG.Fog and not WG.Fog.IsScouted(x, z) then return end
 				local xmin, xmax, zmin, zmax = (x-r), (x+r), (z-r), (z+r)
 				local rx, rz = (xmax - xmin), (zmax - zmin)
 				
@@ -221,8 +222,8 @@ function widget:CommandNotify(id, params, options)
 						local urx, urz = abs(ux - x), abs(uz - z)
 						local ud = sqrt((urx * urx) + (urz * urz))-ur*.5
 						
-						if (ud < r) then
-						local mr, _, er, _, _ = GetFeatureResources(uid)
+						if ud < r and (not WG.Fog or WG.Fog.IsScouted(ux, uz)) then
+							local mr, _, er, _, _ = GetFeatureResources(uid)
 							if uy < 0 then
 								if (mr > 0) then
 									rmtw[#rmtw+1] = uid

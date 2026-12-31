@@ -217,6 +217,7 @@ function widget:DrawWorld()
 		
 		if not coords then return end
 		
+		if WG.Fog and not WG.Fog.CanBuild(defaultDefID, coords[1], coords[3], Spring.GetBuildFacing()) then return end
 		IntegrateMetal(mexDefInfos[defaultDefID], coords[1], coords[3], false)
 		
 		glLineWidth(1)
@@ -265,6 +266,7 @@ function widget:DrawScreen()
 		income = select(2, WG.SnapMexPosition(unitDefID, x, z, facing))
 	end
 	if not income then
+		if WG.Fog and not WG.Fog.CanBuild(unitDefID or defaultDefID, coords[1], coords[3], Spring.GetBuildFacing()) then return end
 		IntegrateMetal(mexDefInfo, coords[1], coords[3], unitDefID ~= lastUnitDefID)
 		lastUnitDefID = unitDefID
 		income = extraction

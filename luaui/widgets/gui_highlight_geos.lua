@@ -15,7 +15,7 @@ end
 ----------------------------------------------------------------
 -- Globals
 ----------------------------------------------------------------
-local geoDisplayList, knownVents
+local geoDisplayList, knownVents, lastView
 local dirty = false
 
 ----------------------------------------------------------------
@@ -52,6 +52,12 @@ local function PillarVerts(x, y, z)
 end
 
 local function HighlightGeos()
+	if WG.startResources then
+		for _, spot in ipairs(WG.knownGeoSpots or {}) do
+			glBeginEnd(GL.LINE_STRIP, PillarVerts, spot.x, Spring.GetGroundHeight(spot.x, spot.z), spot.z)
+		end
+		return
+	end
 	if knownVents then
 		for i = 1, #knownVents do
 			local spot = knownVents[i]
@@ -100,6 +106,9 @@ function widget:DrawWorld()
 		return
 	end
 
+	if lastView ~= WG.knownGeoSpots then
+		lastView, dirty = WG.knownGeoSpots, true
+	end
 	if dirty then
 		ClearDisplayList()
 		dirty = false

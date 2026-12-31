@@ -19,6 +19,8 @@ local BOTTOM = TOP - ROWS * ROW
 local tabs = {"Map", "Game Rules", "Mod Options"}
 local tab, first, dragOffset = 1, 1
 local pages, mapStats, gameTitle, description
+local fogOfWar = Spring.GetModOptions().mo_fogofwar
+local previewRect
 win.title = "Game info"
 
 local function number(n)
@@ -155,7 +157,11 @@ local function drawMap()
     color(0.04,0.05,0.06,1)
     rect(16,BOTTOM,16+side,top)
     color(1,1,1,1)
-    ui.IconRect("$minimap",cx-halfW,cy-halfH,cx+halfW,cy+halfH)
+    if fogOfWar then
+        previewRect = {cx-halfW,cy-halfH,cx+halfW,cy+halfH}
+    else
+        ui.IconRect("$minimap",cx-halfW,cy-halfH,cx+halfW,cy+halfH)
+    end
     local left, step = 38+side, side/#mapStats
     for i, stat in ipairs(mapStats) do
         local y = top-step*(i-0.5)
@@ -276,7 +282,20 @@ function widget:KeyPress(key,mods,repeated)
     return true
 end
 
-function widget:DrawScreen() win.draw() end
+function widget:DrawScreen()
+    win.draw()
+    -- Draw outside the cached panel so a perspective change cannot keep a
+    -- full-view overview on screen while the player is following a team.
+    if not previewRect or tab ~= 1 or not win.visible or Spring.IsGUIHidden() then return end
+    local pos = win.position
+    local spec, full = Spring.GetSpectatingState()
+    gl.PushMatrix()
+    gl.Translate(pos.left + pos.x, pos.bottom + pos.y, 0)
+    gl.Scale(win.scale, win.scale, 1)
+    color(1,1,1,1)
+    ui.IconRect(spec and full and "$minimap" or "$pub:taFogOverview", unpack(previewRect))
+    gl.PopMatrix()
+end
 function widget:IsAbove(x,y) return win.contains(x,y) end
 
 function widget:MouseWheel(up)

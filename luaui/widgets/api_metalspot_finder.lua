@@ -47,6 +47,7 @@ local metalHeight = Game.mapSizeZ / gridSize
 -- Coalesce placement updates until a preview needs them. Never scan per frame.
 local dirty = false
 local function CurrentSpots()
+	if WG.startResources then return WG.metalSpots end
 	if dirty then
 		WG.metalSpots = GetSpots()
 		dirty = false
@@ -55,8 +56,9 @@ local function CurrentSpots()
 end
 
 function widget:Initialize()
-	WG.metalSpots = GetSpots()
+	if not WG.startResources then WG.metalSpots = GetSpots() end
 	WG.GetMetalSpots = CurrentSpots
+	WG.FindNaturalSpots = GetSpots
 	WG.GetMexPositions = GetMexPositions
 	WG.IsMexPositionValid = IsMexPositionValid
 	widgetHandler:RegisterGlobal("MetalSpotsChanged", function() dirty = true end)
@@ -70,9 +72,10 @@ end
 function widget:Shutdown()
 	widgetHandler:DeregisterGlobal("MetalSpotsChanged")
 	WG.GetMetalSpots = nil
+	WG.FindNaturalSpots = nil
 	WG.GetMexPositions = nil
 	WG.IsMexPositionValid = nil
-	WG.metalSpots = nil
+	if not WG.startResources then WG.metalSpots = nil end
 end
 
 ------------------------------------------------------------
@@ -103,9 +106,11 @@ function GetMexPositions(spot, uDefID, facing, testBuild)
 			for x = gridSize *  ceil((vLeft         + xoff) / gridSize) - xoff,
 					gridSize * floor((validRight[z] + xoff) / gridSize) - xoff,
 					gridSize do
-				local y = spGetGroundHeight(x, z)
-				if not (testBuild and spTestBuildOrder(uDefID, x, y, z, facing) == 0) then
-					positions[#positions + 1] = {x, y, z}
+				if not testBuild or not WG.Fog or WG.Fog.CanBuild(uDefID, x, z, facing) then
+					local y = spGetGroundHeight(x, z)
+					if not testBuild or spTestBuildOrder(uDefID, x, y, z, facing) ~= 0 then
+						positions[#positions + 1] = {x, y, z}
+					end
 				end
 			end
 		end
@@ -122,12 +127,15 @@ function IsMexPositionValid(spot, x, z)
 	end
 	
 	local sLeft, sRight = spot.left, spot.right
+	-- Extra deposits can skip full rows already occupied by native metal.
 	for sz = spot.minZ, spot.maxZ, gridSize do
-		local dz = sz - z
-		local maxXOffset = sqrt(extractorRadiusSqr - dz * dz) -- Test for metal being included is dist < extractorRadius
-		if x <= sRight[sz] - maxXOffset or
-		   x >= sLeft[sz] + maxXOffset then
-			return false
+		if sLeft[sz] then
+			local dz = sz - z
+			local maxXOffset = sqrt(extractorRadiusSqr - dz * dz) -- Test for metal being included is dist < extractorRadius
+			if x <= sRight[sz] - maxXOffset or
+			   x >= sLeft[sz] + maxXOffset then
+				return false
+			end
 		end
 	end
 	
@@ -137,7 +145,7 @@ end
 ------------------------------------------------------------
 -- Mex finding
 ------------------------------------------------------------
-function GetSpots()
+function GetSpots(excluded)
 	
 	-- Main group collection
 	local uniqueGroups = {}
@@ -220,7 +228,7 @@ function GetSpots()
 		
 		for cellX = 1, metalWidth - 2 do
 			local groundMetal = spGetMetalAmount(cellX, cellZ)
-			if groundMetal > 0 then
+			if groundMetal > 0 and not (excluded and excluded[cellZ * metalWidth + cellX]) then
 				stripStart = stripStart or (cellX + 0.5) * gridSize
 				stripWorth = stripWorth + groundMetal
 			elseif stripStart then
@@ -269,11 +277,13 @@ function GetValidStrips(spot)
 	for mz = max(sMaxZ - maxZOffset, buildmapStartZ), min(sMinZ + maxZOffset, buildmapSizeZ), buildGridSize do
 		local vLeft, vRight = buildmapStartX, buildmapSizeX
 		for sz = sMinZ, sMaxZ, gridSize do
-			local dz = sz - mz
-			local maxXOffset = buildGridSize * ceil(sqrt(extractorRadiusSqr - dz * dz) / buildGridSize - 1) -- Test for metal being included is dist < extractorRadius
-			local left, right = sRight[sz] - maxXOffset, sLeft[sz] + maxXOffset
-			if left  > vLeft  then vLeft  = left  end
-			if right < vRight then vRight = right end
+			if sLeft[sz] then
+				local dz = sz - mz
+				local maxXOffset = buildGridSize * ceil(sqrt(extractorRadiusSqr - dz * dz) / buildGridSize - 1) -- Test for metal being included is dist < extractorRadius
+				local left, right = sRight[sz] - maxXOffset, sLeft[sz] + maxXOffset
+				if left  > vLeft  then vLeft  = left  end
+				if right < vRight then vRight = right end
+			end
 		end
 		validLeft[mz] = vLeft
 		validRight[mz] = vRight

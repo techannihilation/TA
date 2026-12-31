@@ -238,7 +238,7 @@ local function scanTeams()
     selected, watch = Spring.GetSelectedUnits(), {}
     local list = fullView and Spring.GetTeamList() or Spring.GetTeamList(allyTeam)
     for _, team in ipairs(list) do
-        if team ~= gaia then
+        if team ~= gaia and not (WG.Fog and WG.Fog.HideOrders(team)) then
             teams[team] = true
             for _, id in ipairs(Spring.GetTeamUnits(team)) do updateUnit(id, team) end
         end

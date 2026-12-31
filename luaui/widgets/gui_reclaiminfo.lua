@@ -124,7 +124,7 @@ function widget:DrawScreen()
         local ux, _, uy = Spring.GetFeaturePosition(unit)
         local udx, udy = (ux - rangestart[1]), (uy - rangestart[3])
         udist = math.sqrt((udx * udx) + (udy * udy))
-        if(udist < dist) then
+        if udist < dist and (not WG.Fog or WG.Fog.IsScouted(ux, uy)) then
           local fm,_,fe  = Spring.GetFeatureResources(unit) 
           metal = metal + fm
           energy = energy + fe

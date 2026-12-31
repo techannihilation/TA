@@ -435,6 +435,11 @@ end
 
 
 function widgetHandler:LoadWidget(filename, fromZip)
+  -- The game publishes the fog-filtered layout in place of this map widget.
+  if filename:lower() == "luaui/widgets/techno_metal.lua"
+      and Game.mapName == "Techno Lands 1.01" and Spring.GetModOptions().mo_fogofwar then
+    return nil
+  end
   local basename = Basename(filename)
   local text = VFS.LoadFile(filename)
   if (text == nil) then
@@ -502,6 +507,10 @@ function widgetHandler:LoadWidget(filename, fromZip)
   end
 
   local info  = widget:GetInfo()
+  -- Active game rules rely on these interfaces even when a previous
+  -- widget configuration has disabled them.
+  knownInfo.required = fromZip and info.required
+  if knownInfo.required then self.orderList[name] = 1 end
   local order = self.orderList[name]
   if (((order ~= nil) and (order > 0)) or
       ((order == nil) and  -- unknown widget
@@ -921,6 +930,7 @@ end
 
 function widgetHandler:DisableWidget(name)
   local ki = self.knownWidgets[name]
+  if ki and ki.required then return false end
   if not ki then
     Spring.Echo("DisableWidget(), could not find widget: " .. tostring(name))
     return false

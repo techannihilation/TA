@@ -107,8 +107,7 @@ local GetActiveCommand		= Spring.GetActiveCommand
 local SetActiveCommand		= Spring.SetActiveCommand
 local GetMouseState			= Spring.GetMouseState
 local TraceScreenRay		= Spring.TraceScreenRay
-local TestBuildOrder		= Spring.TestBuildOrder
-local GetFPS				= Spring.GetFPS
+local fogEnabled = Spring.GetModOptions().mo_fogofwar
 
 local alternative_units = {}-- unit def id --> list of alternative unit def ids
 local updateRate = 8/30
@@ -176,10 +175,13 @@ function widget:Update(deltaTime)
 		return
 	end
 
-	if TestBuildOrder(unitDefID, coords[1], coords[2], coords[3], 1) == 0 then
+	local facing = fogEnabled and Spring.GetBuildFacing() or 1
+	if fogEnabled and (not WG.Fog or not WG.Fog.CanBuild(unitDefID, coords[1], coords[3], facing)) then return end
+	if TestBuildOrder(unitDefID, coords[1], coords[2], coords[3], facing) == 0 then
 		--Spring.Echo('cant build, looking for alternatives')
 		for _,alt_id in ipairs(alternatives) do --- try all alternatives
-			if TestBuildOrder(alt_id, coords[1], coords[2], coords[3], 1) ~= 0 then
+			if (not fogEnabled or WG.Fog.CanBuild(alt_id, coords[1], coords[3], facing))
+				and TestBuildOrder(alt_id, coords[1], coords[2], coords[3], facing) ~= 0 then
 				if SetActiveCommand('buildunit_'..UnitDefs[alt_id].name) then
 					return
 				end
