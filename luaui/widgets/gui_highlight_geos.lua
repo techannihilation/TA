@@ -15,7 +15,7 @@ end
 ----------------------------------------------------------------
 -- Globals
 ----------------------------------------------------------------
-local geoDisplayList
+local geoDisplayList, knownVents
 local dirty = false
 
 ----------------------------------------------------------------
@@ -52,6 +52,13 @@ local function PillarVerts(x, y, z)
 end
 
 local function HighlightGeos()
+	if knownVents then
+		for i = 1, #knownVents do
+			local spot = knownVents[i]
+			glBeginEnd(GL.LINE_STRIP, PillarVerts, spot.x, Spring.GetGroundHeight(spot.x, spot.z), spot.z)
+		end
+		return
+	end
 	local features = Spring.GetAllFeatures()
 	for i = 1, #features do
 		local fID = features[i]
@@ -78,7 +85,12 @@ local function ClearDisplayList()
 end
 
 function widget:Initialize()
-	widgetHandler:RegisterGlobal("GeoSpotsChanged", function() dirty = true end)
+	widgetHandler:RegisterGlobal("GeoSpotsChanged", function(spots)
+		-- A list supplies the full local view, including remembered vents.
+		-- An ordinary layout refresh has no payload.
+		if type(spots) == "table" then knownVents = spots end
+		dirty = true
+	end)
 end
 
 function widget:DrawWorld()

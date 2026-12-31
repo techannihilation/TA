@@ -133,6 +133,13 @@ local function SetupMexDefInfos()
 	
 end
 
+local lastKnownCells
+local function cellMetal(known, i, j, cx, cz)
+	if known then return known[j * MAP_SIZE_X_SCALED + i] or 0 end
+	local _, _, metal = GetGroundInfo(cx, cz)
+	return metal
+end
+
 local function IntegrateMetal(mexDefInfo, x, z, forceUpdate)
 	local newCenterX, newCenterZ
 	
@@ -148,7 +155,10 @@ local function IntegrateMetal(mexDefInfo, x, z, forceUpdate)
 		newCenterZ = floor( z / METAL_MAP_SQUARE_SIZE + 0.5) * METAL_MAP_SQUARE_SIZE
 	end
 	
-	if (centerX == newCenterX and centerZ == newCenterZ and not forceUpdate) then return end
+	local known = WG.knownMetalCells
+	if (centerX == newCenterX and centerZ == newCenterZ and not forceUpdate
+		and lastKnownCells == known) then return end
+	lastKnownCells = known
 	
 	centerX = newCenterX
 	centerZ = newCenterZ
@@ -168,8 +178,7 @@ local function IntegrateMetal(mexDefInfo, x, z, forceUpdate)
 		for i = startX, endX do
 			for j = startZ, endZ do
 				local cx, cz = (i + 0.5) * METAL_MAP_SQUARE_SIZE, (j + 0.5) * METAL_MAP_SQUARE_SIZE
-				local _, _, metal = GetGroundInfo(cx, cz)
-				result = result + metal
+				result = result + cellMetal(known, i, j, cx, cz)
 			end
 		end
 	else
@@ -180,8 +189,7 @@ local function IntegrateMetal(mexDefInfo, x, z, forceUpdate)
 				local dist = sqrt(dx * dx + dz * dz)
 				
 				if (dist < MEX_RADIUS) then
-					local _, _, metal = GetGroundInfo(cx, cz)
-					result = result + metal
+					result = result + cellMetal(known, i, j, cx, cz)
 				end
 			end
 		end
