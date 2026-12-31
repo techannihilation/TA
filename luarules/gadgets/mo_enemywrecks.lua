@@ -27,7 +27,8 @@ local sfind = string.find
 
 function gadget:FeatureCreated(featureID, allyTeam)
   local featureDefID = Spring.GetFeatureDefID(featureID)
-  if featureDefID then
+  -- The starting gift is a resource, even though its tooltip contains "Wreckage".
+  if featureDefID and FeatureDefs[featureDefID].name ~= "xmas_dragonsteeth" then
 	  local featureName = (FeatureDefs[featureDefID].tooltip or "nil")
 	  if sfind(featureName, 'Wreckage') or sfind(featureName, 'Shards')	 or sfind(featureName, 'Rubble') or sfind(featureName, 'Heap') then
 		SetFeatureAlwaysVisible(featureID, true)

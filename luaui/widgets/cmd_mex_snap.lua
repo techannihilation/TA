@@ -65,16 +65,23 @@ local spTestBuildOrder = Spring.TestBuildOrder
 
 -- All candidates cover the entire target. Only cells within two radii
 -- of it can contribute additional metal, even on maps with many deposits.
-local function NearbyMetal(spot)
+local function NearbyMetal(spot, known)
 	local cells = {}
 	local reach = 2 * radius
+	local width = Game.mapSizeX / cellSize
 	local xMin = math.max(0, math.floor((spot.maxX - reach) / cellSize))
 	local xMax = math.min(Game.mapSizeX / cellSize - 1, math.floor((spot.minX + reach) / cellSize))
 	local zMin = math.max(0, math.floor((spot.maxZ - reach) / cellSize))
 	local zMax = math.min(Game.mapSizeZ / cellSize - 1, math.floor((spot.minZ + reach) / cellSize))
 	for cz = zMin, zMax do
 		for cx = xMin, xMax do
-			local amount = spGetMetalAmount(cx, cz)
+			local amount
+			if known then
+				-- Missing cells in a scouting map are unknown, even beside a known spot.
+				amount = known[cz * width + cx] or 0
+			else
+				amount = spGetMetalAmount(cx, cz)
+			end
 			if amount > 0 then
 				cells[#cells + 1] = {(cx + 0.5) * cellSize, (cz + 0.5) * cellSize, amount}
 			end
@@ -125,15 +132,17 @@ local function UpdateYields(spot, positions, cells, depth)
 	table.sort(positions, function(a, b) return a.income > b.income end)
 end
 
--- Cache the current target only. A map resource update replaces the spot objects.
-local lastSpot, lastDefID, lastFacing, ranked, cells, lastFrame
+-- The map can replace its known cells while the nearest spot stays the same.
+local lastSpot, lastDefID, lastFacing, lastKnownCells, ranked, cells, lastFrame
 local lastX, lastZ, lastBest, lastIncome
 local function SnapMexPosition(uDefID, x, z, facing)
 	local spot = GetClosestMetalSpot(x, z)
 	if not spot then return end
-	if spot ~= lastSpot or uDefID ~= lastDefID or facing ~= lastFacing then
+	local known = WG.knownMetalCells
+	if spot ~= lastSpot or uDefID ~= lastDefID or facing ~= lastFacing or known ~= lastKnownCells then
 		ranked = WG.GetMexPositions(spot, uDefID, facing, false)
-		cells = #ranked > 0 and NearbyMetal(spot)
+		cells = #ranked > 0 and NearbyMetal(spot, known)
+		lastKnownCells = known
 		lastSpot, lastDefID, lastFacing, lastFrame = spot, uDefID, facing, nil
 	end
 	if not cells then return end
