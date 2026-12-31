@@ -313,7 +313,14 @@ end
 
 local GetPlayerControlledUnit = spGetPlayerControlledUnit
 local GetMyPlayerID           = spGetMyPlayerID
-local TraceScreenRay          = spTraceScreenRay
+local function TraceScreenRay(mx, my)
+  local kind, id = spTraceScreenRay(mx, my)
+  if kind == "feature" and WG.Fog then
+    local x, _, z = spGetFeaturePosition(id)
+    if not x or not WG.Fog.IsScouted(x, z) then return end
+  end
+  return kind, id
+end
 local GetMouseState           = spGetMouseState
 local GetUnitDefID            = spGetUnitDefID
 local GetFeatureDefID         = spGetFeatureDefID
@@ -340,7 +347,7 @@ function widget:DrawWorld()
       HilightUnit(data)
       -- also draw the unit's command queue
       local a,c,m,s = spGetModKeyState()
-      if (m) then
+      if m and not (WG.Fog and WG.Fog.HideOrders(Spring.GetUnitTeam(data))) then
         spDrawUnitCommands(data)
       end
     end

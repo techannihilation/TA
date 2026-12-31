@@ -11,6 +11,9 @@ function widget:GetInfo()
 	}
 end
 
+-- Fog already distinguishes visible from remembered ground. Leave L to the player.
+if Spring.GetModOptions().mo_fogofwar then return false end
+
 local myPlayerID = Spring.GetMyPlayerID()
 local lastMapDrawMode = Spring.GetMapDrawMode()
 

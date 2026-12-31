@@ -14,6 +14,7 @@ end
 local floor = math.floor
 local spGetSpecState = Spring.GetSpectatingState
 local spTestBuildOrder = Spring.TestBuildOrder
+local fogEnabled = Spring.GetModOptions().mo_fogofwar
 local spGetSelUnitCount = Spring.GetSelectedUnitsCount
 local spGetSelUnitsSorted = Spring.GetSelectedUnitsSorted
 local batch = VFS.Include("LuaUI/Widgets/Include/OrderBatch.lua")
@@ -56,7 +57,10 @@ function widget:CommandNotify(cmdID, cmdParams, cmdOpts) -- 3 of 3 parameters
 	if not (cmdID < 0 and cmdOpts.shift and cmdOpts.meta) then return false end -- Note: All multibuilds require shift
 	if spGetSelUnitCount() < 2 then return false end
 
-	--if #cmdParams < 4 then return false end -- Probably not possible, commented for now
+	if #cmdParams < 3 then return false end
+	if fogEnabled and (not WG.Fog or not WG.Fog.CanBuild(-cmdID, cmdParams[1], cmdParams[3], cmdParams[4])) then
+		return true
+	end
 	if spTestBuildOrder(-cmdID, cmdParams[1], cmdParams[2], cmdParams[3], cmdParams[4]) == 0 then return false end
 
 	local areSpec = spGetSpecState()

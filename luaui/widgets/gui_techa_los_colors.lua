@@ -16,7 +16,8 @@ end
 --Changelog
 -- v2 Changed colors + remember ; mode + fix keybindings for non english layouts + 2 color presets (/loswithcolors)
 
-local losWithRadarEnabled = false;
+local fogOfWar = Spring.GetModOptions().mo_fogofwar
+local losWithRadarEnabled = false
 local colorProfile = "greyscale" -- "colored"
 local specDetected = false
 
@@ -84,6 +85,13 @@ function withoutRadars()
 end
 
 function updateLOS(colors)
+    if fogOfWar then
+        -- Recoil adds the LOS texture minus 0.5. Keep the unobserved base
+        -- neutral so that the persistent fog applies the dimming only once.
+        local base, sight = {0.5, 0.5, 0.5}, {0.06, 0.09, 0.08}
+        spSetLosViewColors(base, sight, colors.radar, colors.jam, colors.radar2)
+        return
+    end
     spSetLosViewColors(colors.fog, colors.los, colors.radar, colors.jam, colors.radar2)
 end
 
@@ -99,7 +107,10 @@ function widget:PlayerChanged(playerID)
 end
 
 function widget:Initialize()
-    StoreCurrentLosColors()
+    if not always then
+        StoreCurrentLosColors()
+        if fogOfWar then withoutRadars() end
+    end
 end
 
 function widget:Shutdown()

@@ -23,6 +23,7 @@ local CMD_AREA_MEX = 10100
 local spGetGroundHeight = Spring.GetGroundHeight
 local spTestBuildOrder = Spring.TestBuildOrder
 local spGetUnitDefID = Spring.GetUnitDefID
+local fogEnabled = Spring.GetModOptions().mo_fogofwar
 local toggledMetal, retoggleLos
 
 local mexRate = {}
@@ -102,7 +103,10 @@ local function route(mexes, params, rate, x, z)
 end
 
 local function canBuild(defID, x, z)
-	return spTestBuildOrder(defID, x, spGetGroundHeight(x, z), z, 1) ~= 0
+	-- Area orders omit facing, which means south in Recoil.
+	local facing = fogEnabled and 0 or 1
+	if fogEnabled and not WG.Fog.CanBuild(defID, x, z, facing) then return false end
+	return spTestBuildOrder(defID, x, spGetGroundHeight(x, z), z, facing) ~= 0
 end
 
 local function findSite(defID, spot)
@@ -112,9 +116,12 @@ local function findSite(defID, spot)
 	-- Preserve the existing blocked-site search. Only a positive-offset
 	-- hit commits a site. Other quadrants end the row or move the search origin.
 	local radius = Game.extractorRadius
-	for dx = 0, radius do
+	-- The fog test checks the whole footprint. Avoid repeating it at every
+	-- world coordinate within the same snapped build square.
+	local step = fogEnabled and Game.squareSize * 2 or 1
+	for dx = 0, radius, step do
 		local limit = math.sqrt(radius * radius - dx * dx)
-		for dz = 0, limit do
+		for dz = 0, limit, step do
 			if canBuild(defID, x + dx, z + dz) then
 				return x + dx, z + dz
 			elseif canBuild(defID, x - dx, z + dz) or canBuild(defID, x + dx, z - dz) then
@@ -146,12 +153,11 @@ local function buildQueue(spots, options, first, step)
 	return orders, moved
 end
 
-local function buildMexes(builders, menus, spots, split)
-	if #spots == 0 then return end
+local function planMexes(builders, menus, spots, split)
 	-- Ctrl/Meta deals spots round-robin, or builders round-robin if there
 	-- are more builders. Identical menus on the same route share one queue.
 	local step = split and math.min(#builders, #spots) or 1
-	local groups, cache = {}, {}
+	local groups, cache, active = {}, {}, {}
 	for i = 1, #builders do
 		local id = builders[i]
 		local menu = menus[id]
@@ -165,15 +171,22 @@ local function buildMexes(builders, menus, spots, split)
 		if not group then
 			local orders, moved = buildQueue(spots, menu, first, step)
 			group = {ids = {}, orders = orders}
-			groups[#groups + 1] = group
+			if #orders > 0 then groups[#groups + 1] = group end
 			if moved then
 				cache = {}
 			else
 				routes[first] = group
 			end
 		end
-		group.ids[#group.ids + 1] = id
+		if #group.orders > 0 then
+			group.ids[#group.ids + 1] = id
+			active[id] = true
+		end
 	end
+	return groups, active
+end
+
+local function buildMexes(groups)
 	local ids, orders = {}, {}
 	for i = 1, #groups do
 		local group = groups[i]
@@ -191,6 +204,7 @@ end
 
 function widget:CommandNotify(id, params, options)
 	if id ~= CMD_AREA_MEX then return end
+	if fogEnabled and not WG.Fog then return true end
 	local mexes = WG.GetMetalSpots and WG.GetMetalSpots()
 	if not mexes then return end
 
@@ -227,12 +241,28 @@ function widget:CommandNotify(id, params, options)
 			guards[#guards + 1] = guard
 		end
 	end
+
+	-- Do not interrupt an existing queue, including a helper's, until the
+	-- builder has at least one known and buildable deposit on its route.
+	local spots = route(mexes, params, rate, x / #builders, z / #builders)
+	if #spots == 0 then return true end
+	local groups, active = planMexes(builders, menus, spots, options.ctrl or options.meta)
+	if #groups == 0 then return true end
+	for i = #builders, 1, -1 do
+		if not active[builders[i]] then table.remove(builders, i) end
+	end
+	for i = #helpers, 1, -1 do
+		if not active[guards[i][2][1]] then
+			table.remove(helpers, i)
+			table.remove(guards, i)
+		end
+	end
 	if #helpers > 0 then
 		if guards[1] == guards[#guards] then
 			if options.shift then
-				batch.same(helpers, CMD.GUARD, guard[2], CMD.OPT_SHIFT)
+				batch.same(helpers, CMD.GUARD, guards[1][2], CMD.OPT_SHIFT)
 			else
-				batch.queue(helpers, {{CMD.STOP, {}, CMD.OPT_RIGHT}, guard})
+				batch.queue(helpers, {{CMD.STOP, {}, CMD.OPT_RIGHT}, guards[1]})
 			end
 		else
 			if not options.shift then batch.same(helpers, CMD.STOP, {}, CMD.OPT_RIGHT) end
@@ -240,9 +270,8 @@ function widget:CommandNotify(id, params, options)
 		end
 	end
 
-	local spots = route(mexes, params, rate, x / #builders, z / #builders)
 	if not options.shift then batch.same(builders, CMD.STOP, {}, CMD.OPT_RIGHT) end
-	buildMexes(builders, menus, spots, options.ctrl or options.meta)
+	buildMexes(groups)
 	return true
 end
 

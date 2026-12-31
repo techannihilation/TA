@@ -30,11 +30,13 @@ if Game.startPosType ~= 2 or Spring.GetGameFrame() > 0 then return false end
 
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local teamInfo = VFS.Include("LuaUI/Widgets/Include/MatchTeam.lua")
+local fog = Spring.GetModOptions().mo_fogofwar
 local msx, msz = Game.mapSizeX, Game.mapSizeZ
 local teams = {}
 local startTimer = Spring.GetTimer()
 local fontSize
 local xformList, coneList, startboxDListStencil, startboxDListColor
+local rotation
 
 function widget:ViewResize(w,h)
   fontSize = math.max(12, 10 * ui.Scale(w,h))
@@ -69,12 +71,18 @@ local function DrawMyBox(minX,minY,minZ, maxX,maxY,maxZ)
 end
 
 -- The minimap and world use the same fixed deployment zones.
+local function restricted()
+  if not fog then return false end
+  local spec, full = Spring.GetSpectatingState()
+  return not (spec and full)
+end
+
 local function drawZones(mode)
   local minY,maxY = Spring.GetGroundExtremes()
   for _,at in ipairs(Spring.GetAllyTeamList()) do
     local xn, zn, xp, zp = Spring.GetAllyTeamStartBox(at)
-    if xn and (xn > 0 or zn > 0 or xp < msx or zp < msz) then
-      local own = at == Spring.GetMyAllyTeamID()
+    local own = at == Spring.GetMyAllyTeamID()
+    if xn and (own or not restricted()) and (xn > 0 or zn > 0 or xp < msx or zp < msz) then
       local r, g = own and 0 or 1, own and 1 or 0
       if mode == "minimap" then
         gl.Color(r,g,0,0.10)
@@ -107,16 +115,7 @@ function widget:Initialize()
       teams[#teams+1] = teamInfo(id)
     end
   end
-  xformList = gl.CreateList(function()
-    gl.LoadIdentity()
-    gl.Translate(0, 1, 0)
-    gl.Scale(1 / msx, -1 / msz, 1)
-    gl.LineWidth(1.49)
-    drawZones("minimap")
-    gl.LineWidth(1)
-  end)
-  startboxDListStencil = gl.CreateList(drawZones, "stencil")
-  startboxDListColor = gl.CreateList(drawZones, "color")
+  self:RebuildZones()
 
   -- cone list for world start positions
   coneList = gl.CreateList(function()
@@ -133,6 +132,34 @@ function widget:Initialize()
       end
     end)
   end)
+end
+
+function widget:RebuildZones()
+  rotation = fog and Spring.GetMiniMapRotation()
+  if xformList then
+    gl.DeleteList(xformList)
+    gl.DeleteList(startboxDListStencil)
+    gl.DeleteList(startboxDListColor)
+  end
+  xformList = gl.CreateList(function()
+    gl.LoadIdentity()
+    if fog then
+      gl.Translate(0.5, 0.5, 0)
+      gl.Rotate(math.deg(rotation), 0, 0, 1)
+      gl.Translate(-0.5, -0.5, 0)
+    end
+    gl.Translate(0, 1, 0)
+    gl.Scale(1 / msx, -1 / msz, 1)
+    gl.LineWidth(1.49)
+    drawZones("minimap")
+    gl.LineWidth(1)
+  end)
+  startboxDListStencil = gl.CreateList(drawZones, "stencil")
+  startboxDListColor = gl.CreateList(drawZones, "color")
+end
+
+function widget:PlayerChanged(playerID)
+  if fog and playerID == Spring.GetMyPlayerID() then self:RebuildZones() end
 end
 
 function widget:Shutdown()
@@ -180,9 +207,11 @@ function widget:DrawWorld()
   DrawStartboxes3dWithStencil()
   local elapsed = Spring.DiffTimers(Spring.GetTimer(), startTimer)
   local alpha = 0.5 + math.abs(((elapsed * 3) % 1) - 0.5)
+  local teamOnly = restricted()
   for _, t in ipairs(teams) do
     local x, y, z = Spring.GetTeamStartPosition(t.id)
     t.visible = x and x > 0 and z > 0 and y > -500 and Spring.GetTeamRulesParam(t.id, "isNewbie") ~= 1
+      and (not teamOnly or t.ally == Spring.GetMyAllyTeamID())
     if t.visible then
       t.x, t.y, t.z = x, y, z
       gl.PushMatrix()
@@ -213,6 +242,7 @@ function widget:DrawScreenEffects()
 end
 
 function widget:DrawInMiniMap()
+  if fog and rotation ~= Spring.GetMiniMapRotation() then self:RebuildZones() end
   local elapsed = Spring.DiffTimers(Spring.GetTimer(),startTimer)
   if elapsed < 0.7 then return end
   local pulse = 2 * math.abs(((elapsed * 3) % 1) - 0.5)

@@ -169,7 +169,8 @@ function widget:UnitCommand(unitID, unitDefID, teamID, cmdID)
 		return
 	end
 	if cmdID >= 0 and not colors[cmdID] and cmdID ~= CMD.INSERT then return end
-	if not enabledTeams[teamID] or (filterOwn and not mySpec and teamID == myTeamID)
+	if (WG.Fog and WG.Fog.HideOrders(teamID)) or not enabledTeams[teamID]
+		or (filterOwn and not mySpec and teamID == myTeamID)
 		or (teamID == GaiaTeamID and isCritter[unitDefID]) or ignoreUnits[unitDefID] then return end
 	local index = #pendingIDs + 1
 	pending[unitID], pendingIDs[index] = index, unitID
@@ -417,6 +418,11 @@ function widget:DrawWorldPreUnit()
 end
 
 function widget:PlayerChanged()
+	if WG.Fog then
+		-- Effects queued under the previous view can include unrestricted bot orders.
+		pending, pendingIDs, active, byUnit, visible = {}, {}, {}, {}, {}
+		lineCount, movingCount, previewCount = 0, 0, 0
+	end
 	myTeamID = Spring.GetMyTeamID()
 	mySpec = Spring.GetSpectatingState()
 end

@@ -1177,7 +1177,7 @@ do
         local def = GetFeatureDefID(id)
         if destructableFeature[def] and (drawnFeature[def] or (select(5, GetFeatureResources(id)) or 1) < 1) then
           local fx, fy, fz = GetFeaturePosition(id)
-          if fx then
+          if fx and (not WG.Fog or WG.Fog.IsScouted(fx, fz)) then
             count = count + 1
             local f = visibleFeatures[count] or {}
             f.x, f.y, f.z, f.id, f.defID, f.emptyFrame = fx, fy, fz, id, def, nil

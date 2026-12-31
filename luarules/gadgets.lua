@@ -223,6 +223,7 @@ local callInLists = {
   "DrawScreenEffects",
   "DrawScreenPost",
   "DrawScreen",
+  "DrawInMiniMapBackground",
   "DrawInMiniMap",
   'DrawOpaqueUnitsLua',
   'DrawOpaqueFeaturesLua',
@@ -407,6 +408,13 @@ function gadgetHandler:LoadGadget(filename, overridevfsmode)
   end
   if err == false then -- note that all "normal" gadgets return `nil` implicitly at EOF, so don't do "if not err"
     return nil -- gadget asked for a quiet death
+  end
+
+  -- Techno Lands 1.01 draws all fixed spots from the map. Under fog the
+  -- game owns their presentation. Keep the map's vent shadow pass intact.
+  if not IsSyncedCode() and filename:lower() == "luarules/gadgets/map_setup.lua"
+      and Game.mapName == "Techno Lands 1.01" and Spring.GetModOptions().mo_fogofwar then
+    gadget.DrawGenesis, gadget.DrawPreDecals = nil, nil
   end
 
   -- raw access to gadgetHandler
@@ -2067,6 +2075,12 @@ function gadgetHandler:DrawScreen(vsx, vsy)
     g:DrawScreen(vsx, vsy)
   end
   return
+end
+
+function gadgetHandler:DrawInMiniMapBackground(mmsx, mmsy)
+  for _, g in ipairs(self.DrawInMiniMapBackgroundList) do
+    g:DrawInMiniMapBackground(mmsx, mmsy)
+  end
 end
 
 function gadgetHandler:DrawInMiniMap(mmsx, mmsy)

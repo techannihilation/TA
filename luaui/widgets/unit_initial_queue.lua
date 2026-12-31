@@ -95,6 +95,9 @@ local gameStarted, areDragging = false, false
 local isMex, weaponRange = {}, {}
 local myTeamID = Spring.GetMyTeamID()
 local amNewbie = (Spring.GetTeamRulesParam(myTeamID, "isNewbie") == 1)
+local options = Spring.GetModOptions()
+local fogEnabled = options.mo_fogofwar
+local lastResources
 
 ------------------------------------------------------------
 -- Local functions
@@ -115,6 +118,18 @@ local function GetBuildingDimensions(uDefID, facing)
 	else
 		return 4 * bDef.xsize, 4 * bDef.zsize
 	end
+end
+
+local function CanPlan(defID, x, z, facing)
+	return not fogEnabled or (WG.Fog and WG.Fog.CanBuild(defID, x, z, facing))
+end
+
+local function DrawRange(x, y, z, radius, segments)
+	-- Before GameStart only the start rectangle can contain explored ground.
+	-- A ground-following circle across its edge would trace hidden hills.
+	if fogEnabled and (not WG.Fog or not WG.Fog.IsExplored(x-radius, z-radius)
+		or not WG.Fog.IsExplored(x+radius, z+radius)) then return end
+	gl.DrawGroundCircle(x, y, z, radius, segments)
 end
 
 local function DrawBuilding(buildData, borderColor, buildingAlpha, drawRanges)
@@ -141,14 +156,14 @@ local function DrawBuilding(buildData, borderColor, buildingAlpha, drawRanges)
 	if drawRanges then
 		if isMex[bDefID] then
 			gl.Color(1.0, 0.3, 0.3, 0.7)
-			gl.DrawGroundCircle(bx, by, bz, Game.extractorRadius, 50)
+			DrawRange(bx, by, bz, Game.extractorRadius, 50)
 		end
 
 		local wRange = weaponRange[bDefID]
 
 		if wRange then
 			gl.Color(1.0, 0.3, 0.3, 0.7)
-			gl.DrawGroundCircle(bx, by, bz, wRange, 40)
+			DrawRange(bx, by, bz, wRange, 40)
 		end
 	end
 
@@ -189,6 +204,79 @@ local function DoBuildingsClash(buildData1, buildData2)
 	local w2, h2 = GetBuildingDimensions(buildData2[1], buildData2[5])
 
 	return math.abs(buildData1[2] - buildData2[2]) < w1 + w2 and math.abs(buildData1[4] - buildData2[4]) < h1 + h2
+end
+
+-- The best mex can cover more than one deposit. Retain the snapped offset
+-- from the nearest deposit instead of requiring a match at its exact center.
+local function AnchorBuild(build)
+	local layout = WG.startResources
+	local id, x, z, facing = build[1], build[2], build[4], build[5]
+	local geo = UnitDefs[id].needGeo
+	if not layout or not (geo or isMex[id]) then return end
+	local dx, dz = GetBuildingDimensions(id, facing)
+	local best, distance = nil, math.huge
+	for _, spot in ipairs(geo and layout.geo or layout.metal) do
+		local sx, sz = x - spot.x, z - spot.z
+		local d = sx*sx + sz*sz
+		local covers = geo and math.abs(sx) < dx-4 and math.abs(sz) < dz-4
+		if not geo then covers = d < Game.extractorRadius^2 end
+		if covers and d < distance then best, distance = spot, d end
+	end
+	if best and best.teamID == myTeamID then
+		build.spotKey, build.offsetX, build.offsetZ = best.key, x - best.x, z - best.z
+	end
+end
+
+local function RefreshPlan(final, timeout)
+	local layout = WG.startResources
+	if not final and lastResources == layout then return true end
+	if final and not timeout and (not layout or not layout.ready) then
+		for _, build in ipairs(buildQueue) do
+			if build.spotKey then return false end
+		end
+	end
+	lastResources = layout
+	local assigned = {}
+	if layout and (not final or layout.ready) then
+		for _, list in ipairs({layout.metal, layout.geo}) do
+			for _, spot in ipairs(list) do
+				if spot.teamID == myTeamID then assigned[spot.key] = spot end
+			end
+		end
+	end
+	for _, build in ipairs(buildQueue) do
+		local id, facing = build[1], build[5]
+		local spot = assigned[build.spotKey]
+		if spot then
+			build[2], build[3], build[4] = Spring.Pos2BuildPos(id,
+				spot.x + build.offsetX, 0, spot.z + build.offsetZ, facing)
+		end
+		build.missing = build.spotKey and not spot
+		if build.spotKey or (final and fogEnabled) then
+			build.invalid = build.missing or not CanPlan(id, build[2], build[4], facing)
+				or Spring.TestBuildOrder(id, build[2], build[3], build[4], facing) == 0
+		end
+	end
+	-- A moved extractor must not displace a planned factory or other fixed order.
+	for i, build in ipairs(buildQueue) do
+		if build.spotKey and not build.invalid then
+			for j, other in ipairs(buildQueue) do
+				if (not other.spotKey or j < i) and not other.invalid and DoBuildingsClash(build, other) then
+					build.invalid = true
+					break
+				end
+			end
+		end
+	end
+	if final then
+		for i = #buildQueue, 1, -1 do
+			if buildQueue[i].invalid then
+				Spring.Echo("Initial queue skipped an invalid site for " .. UnitDefs[buildQueue[i][1]].humanName)
+				table.remove(buildQueue, i)
+			end
+		end
+	end
+	return true
 end
 
 local function SetSelDefID(defID)
@@ -269,6 +357,7 @@ function widget:ViewResize()
 end
 
 local function InitializeFaction(id)
+	lastResources = nil
 	sDefID, sDef = id, UnitDefs[id]
 	cells, positions, buildNameToID, hoverText = sDef.buildOptions, {}, {}, {}
 	for i, defID in ipairs(cells) do
@@ -340,6 +429,7 @@ function widget:SetConfigData(data)
 	if data.buildQueue and data.gameID and Spring.GetGameFrame() == 0
 		and data.gameID == Spring.GetGameRulesParam("gameID") then
 		buildQueue = data.buildQueue
+		lastResources = nil
 	end
 	if sDef then self:ViewResize() end
 end
@@ -424,16 +514,20 @@ end
 local function BuildPosition(defID, pos)
 	local facing = Spring.GetBuildFacing()
 	local x, y, z = Spring.Pos2BuildPos(defID, pos[1], pos[2], pos[3], facing)
+	if fogEnabled and (not WG.Fog or not WG.Fog.IsExplored(x, z) and not CanPlan(defID, x, z, facing)) then return end
 	if isMex[defID] and WG.SnapMexPosition then
 		local snapped = WG.SnapMexPosition(defID, x, z, facing)
-		if snapped then return snapped[1], snapped[2], snapped[3], facing end
+		if snapped and CanPlan(defID, snapped[1], snapped[3], facing) then
+			return snapped[1], snapped[2], snapped[3], facing
+		end
 	end
-	return x, y, z, facing
+	if CanPlan(defID, x, z, facing) then return x, y, z, facing end
 end
 
 function widget:DrawWorld()
 	--don"t draw anything once the game has started; after that engine can draw queues itself
 	if gameStarted then return end
+	RefreshPlan(false)
 	-- Set up gl
 	gl.LineWidth(1.49)
 	-- We need data about currently selected building, for drawing clashes etc
@@ -445,13 +539,13 @@ function widget:DrawWorld()
 
 		if pos then
 			local bx, by, bz, buildFacing = BuildPosition(selDefID, pos)
-			selBuildData = {selDefID, bx, by, bz, buildFacing}
+			if bx then selBuildData = {selDefID, bx, by, bz, buildFacing} end
 		end
 	end
 
 	local myTeamID = Spring.GetMyTeamID()
 	local sx, sy, sz = Spring.GetTeamStartPosition(myTeamID) -- Returns -100, -100, -100 when none chosen
-	local startChosen = (sx ~= -100)
+	local startChosen = sx and sx ~= -100
 
 	if startChosen then
 		-- Correction for start positions in the air
@@ -460,7 +554,7 @@ function widget:DrawWorld()
 		sDefID = sDef.id
 		DrawUnitDef(sDefID, myTeamID, sx, sy, sz)
 		gl.Color(buildDistanceColor)
-		gl.DrawGroundCircle(sx, sy, sz, sDef.buildDistance, 40)
+		DrawRange(sx, sy, sz, sDef.buildDistance, 40)
 	end
 
 	-- Draw all the buildings
@@ -473,15 +567,13 @@ function widget:DrawWorld()
 	for b = 1, #buildQueue do
 		local buildData = buildQueue[b]
 
-		if selBuildData and DoBuildingsClash(selBuildData, buildData) then
-			DrawBuilding(buildData, borderClashColor, buildingQueuedAlpha)
-		else
-			DrawBuilding(buildData, borderNormalColor, buildingQueuedAlpha)
+		if not buildData.missing and CanPlan(buildData[1], buildData[2], buildData[4], buildData[5]) then
+			local clash = buildData.invalid or (selBuildData and DoBuildingsClash(selBuildData, buildData))
+			DrawBuilding(buildData, clash and borderClashColor or borderNormalColor, buildingQueuedAlpha)
+			queueLineVerts[#queueLineVerts + 1] = {
+				v = {buildData[2], buildData[3], buildData[4]}
+			}
 		end
-
-		queueLineVerts[#queueLineVerts + 1] = {
-			v = {buildData[2], buildData[3], buildData[4]}
-		}
 	end
 
 	-- Draw queue lines
@@ -507,7 +599,7 @@ end
 ------------------------------------------------------------
 -- Game start
 ------------------------------------------------------------
-local comGate = Spring.GetModOptions().mo_comgate
+local comGate = options.mo_comgate
 
 function widget:GameFrame(n)
 	if not gameStarted then
@@ -531,6 +623,11 @@ function widget:GameFrame(n)
 	end
 
 	if (n < 2) then return end -- Give the unit frames 0 and 1 to spawn
+	if not RefreshPlan(true, n >= 141) then return end
+	if #buildQueue == 0 then
+		widgetHandler:RemoveWidget(self)
+		return
+	end
 	--inform gadget how long is our queue
 	local _, _, work = GetQueueCosts()
 	local buildTime = work / sDef.buildSpeed
@@ -639,9 +736,11 @@ function widget:MousePress(mx, my, mButton)
 			if mButton == 1 then
 				local _, pos = Spring.TraceScreenRay(mx, my, true)
 				if not pos then return end
+				RefreshPlan(false)
 				local bx, by, bz, buildFacing = BuildPosition(selDefID, pos)
-				if Spring.TestBuildOrder(selDefID, bx, by, bz, buildFacing) ~= 0 then
+				if bx and Spring.TestBuildOrder(selDefID, bx, by, bz, buildFacing) ~= 0 then
 					local buildData = {selDefID, bx, by, bz, buildFacing}
+					AnchorBuild(buildData)
 
 					local _, _, meta, shift = Spring.GetModKeyState()
 

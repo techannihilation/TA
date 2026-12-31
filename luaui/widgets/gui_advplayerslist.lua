@@ -92,7 +92,7 @@ local gl_CreateList	      = gl.CreateList
 local gl_DeleteList	      = gl.DeleteList
 local gl_CallList         = gl.CallList
 local MainList, Background
-local roster = { dirty = true }
+local roster = { dirty = true, fog = Spring.GetModOptions().mo_fogofwar }
 local ui = VFS.Include("LuaUI/Widgets/Include/Classic.lua")
 local gl_Text = ui.Text
 
@@ -428,7 +428,7 @@ local function LockCamera(playerID)
 				sceduledSpecFullView = 2
 				Spring.SendCommands("specfullview")
 			end
-			if lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()~="los" then
+			if not roster.fog and lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()~="los" then
 				Spring.SendCommands("togglelos")
 			end
 		elseif lockcameraHideEnemies and select(3,Spring_GetPlayerInfo(playerID)) then
@@ -451,7 +451,7 @@ local function LockCamera(playerID)
 			if not fullView then
 				Spring.SendCommands("specfullview")
 			end
-			if lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()=="los" then
+			if not roster.fog and lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()=="los" then
 				Spring.SendCommands("togglelos")
 			end
 		end
@@ -584,14 +584,14 @@ function widget:Initialize()
 			if not lockcameraHideEnemies then
 				if not fullView then
 					Spring.SendCommands("specfullview")
-					if lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()=="los" then
+					if not roster.fog and lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()=="los" then
 						Spring.SendCommands("togglelos")
 					end
 				end
 			else
 				if fullView then
 					Spring.SendCommands("specfullview")
-					if lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()~="los" then
+					if not roster.fog and lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()~="los" then
 						Spring.SendCommands("togglelos")
 					end
 				end
@@ -603,7 +603,7 @@ function widget:Initialize()
 	end
 	WG['advplayerlist_api'].SetLockLos = function(value)
 		lockcameraLos = value
-		if lockcameraHideEnemies and mySpecStatus and lockPlayerID and not select(3,Spring_GetPlayerInfo(lockPlayerID)) then
+		if not roster.fog and lockcameraHideEnemies and mySpecStatus and lockPlayerID and not select(3,Spring_GetPlayerInfo(lockPlayerID)) then
 			if lockcameraLos and Spring.GetMapDrawMode()~="los" then
 				Spring.SendCommands("togglelos")
 			elseif not lockcameraLos and Spring.GetMapDrawMode()=="los" then
@@ -648,7 +648,7 @@ function widget:Shutdown()
 	if Background then
 		gl_DeleteList(Background)
 	end
-	if lockPlayerID and mySpecStatus and Spring.GetMapDrawMode()=="los" then
+	if not roster.fog and lockPlayerID and mySpecStatus and Spring.GetMapDrawMode()=="los" then
 		Spring.SendCommands("togglelos")
 	end
 end
@@ -1469,6 +1469,8 @@ end
 
 function DrawPlayer(playerID, leader, vOffset)
 	local data = player[playerID]
+	-- Rejoining clients can draw a stale row between disconnect and resort.
+	if not data or not data.name or (not data.spec and not data.team) then return end
 	local team, allyteam = data.team, data.allyteam
 	local posY = widgetPosY + widgetHeight - vOffset
 	local locked = lockPlayerID == playerID
@@ -2343,14 +2345,14 @@ function widget:SetConfigData(data)      -- load
 			if not lockcameraHideEnemies then
 				if not fullView then
 					Spring.SendCommands("specfullview")
-					if lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()=="los" then
+					if not roster.fog and lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()=="los" then
 						Spring.SendCommands("togglelos")
 					end
 				end
 			else
 				if fullView then
 					Spring.SendCommands("specfullview")
-					if lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()~="los" then
+					if not roster.fog and lockcameraLos and mySpecStatus and Spring.GetMapDrawMode()~="los" then
 						Spring.SendCommands("togglelos")
 					end
 				end

@@ -29,6 +29,28 @@ The command `./start.sh headless "$HOME/.local/share/techa-test"` loads the chec
 
 For startup comparisons, use the same map, engine, graphics settings and archive cache. In `infolog.txt`, the local player's `finished loading and is now ingame` timestamp excludes the match countdown. The `finalized PFS` entry shows how long Recoil spent building pathfinding layers. The game places large movement footprints first to distribute that work across the engine's workers. Refer to movement classes by name because their numeric indices depend on that order.
 
+## Fog of War and starting resources
+
+Hosts can enable either option independently. Both default to off on every map.
+
+| Lobby section | Option | Start script key | Default | Range |
+| --- | --- | --- | --- | --- |
+| Game Modes | Fog of War | `mo_fogofwar` | Off | 0 or 1 |
+| Starting Resources | Additional Start Resource Spots | `mo_startspots` | Off | 0 or 1 |
+| Starting Resources | Metal Spots | `mo_startmex` | 4 | 2–4 |
+| Starting Resources | Geothermal Spots | `mo_startgeo` | 2 | 0–2 |
+| Starting Resources | Metal per Spot | `mo_startmetal` | 4.7 | 0.1–20 in steps of 0.1 |
+
+With fog enabled, players can see the terrain of their own start rectangle during deployment. A missing or map-wide rectangle leaves the map black. Moving a start moves the planned extractors and geothermal plants attached to its deposits. Other planned buildings stay in place.
+
+After deployment the lobby alliance shares the explored area, including its start rectangle and assigned deposits. Ground line of sight reveals new terrain and resources. Radar and sonar contacts alone leave the map hidden. Previously seen ground dims and known deposits remain visible. Ghosted Buildings controls the silhouettes of previously seen structures. Press **L** for the sensor overlay, **F4** for known resources or **I** for the map overview. Spectators and replay viewers can switch between full and team views.
+
+Human players may build on explored ground. Extractors and geothermal plants require known deposits. An assigned deposit also permits its matching building on black ground. Moving a build line into unknown territory interrupts the drag. AI teams keep their normal placement rules. The simulation enforces build restrictions. The display filters apply to the bundled interface and do not prevent modified clients from reading the underlying map.
+
+Extra spots are deposits where players can build. Their number and income depend on empty space, native metal, map capacity and extractor radius. Metal per Spot targets an isolated basic extractor. No Metal Extraction suppresses bonus metal while allowing vents. With fog off, enemy start deposits still require scouting.
+
+Techno Lands 1.02 requires this game version. Its `mapconfig/ta_resources.lua` lists permanent deposits and optional middle spots. TA creates those even if extra start spots are disabled. Techno Lands 1.01 retains its map generator and receives no duplicate start deposits.
+
 ## Versioning
 
 Actually, the Tech annihilation mode, have no version. All commits done are automatically uploaded on [Rapid](http://tard.repo.springrts.com/builds/).

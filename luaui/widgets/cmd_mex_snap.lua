@@ -54,6 +54,7 @@ local function GetClosestMetalSpot(x, z)
 			bestDist = dist
 		end
 	end
+	if WG.Fog and bestDist > Game.extractorRadius^2 then return end
 	return bestSpot
 end
 
@@ -166,7 +167,8 @@ local function SnapMexPosition(uDefID, x, z, facing)
 		if best and pos.income < best.income then break end
 		local dx, dz = x - pos[1], z - pos[3]
 		local dist = dx*dx + dz*dz
-		if dist < bestDist and spTestBuildOrder(uDefID, pos[1], pos[2], pos[3], facing) ~= 0 then
+		if dist < bestDist and (not WG.Fog or WG.Fog.CanBuild(uDefID, pos[1], pos[3], facing))
+			and spTestBuildOrder(uDefID, pos[1], pos[2], pos[3], facing) ~= 0 then
 			best, bestDist = pos, dist
 			if dist == 0 then break end
 		end
