@@ -24,6 +24,9 @@ local coverage = {}
 local seenLeft, seenTop, seenRight, seenBottom
 local skipFog = false
 local drawAfterWater = false
+local border, worldVAO, borderVisible
+-- Keep the frame level with the original northwest corner, even after terraforming.
+local borderHeight = math.max(0, Spring.GetGroundOrigHeight(0, 0))
 local empty = {}
 local stateBits = GL.ENABLE_BIT + GL.COLOR_BUFFER_BIT + GL.DEPTH_BUFFER_BIT
     + GL.CURRENT_BIT + GL.TEXTURE_BIT + GL.POLYGON_BIT
@@ -32,24 +35,25 @@ local shaderSource = VFS.LoadFile("shaders/GLSL/fog_of_war.frag.glsl")
 local function makeShader(isWorld)
     local prefix = "#version 150 compatibility\n"
     if isWorld then
-        prefix = prefix .. "#define WORLD\n#define CLIP_ZERO_TO_ONE "
+        prefix = "#version 420 core\n#define WORLD\n#define CLIP_ZERO_TO_ONE "
             .. (Platform.glSupportClipSpaceControl and "1\n" or "0\n")
     end
     local shader = gl.CreateShader({
         vertex = prefix .. [[
             out vec2 uv;
             void main() {
-                uv = gl_MultiTexCoord0.st;
             #ifdef WORLD
-                gl_Position = gl_Vertex;
+                uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+                gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
             #else
+                uv = gl_MultiTexCoord0.st;
                 gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
             #endif
             }
         ]],
         fragment = prefix .. shaderSource,
         uniformInt = {history = 0, source = 1, sceneDepth = 2},
-        uniform = {mapSize = {mapX, mapZ}, cellSize = cellSize},
+        uniform = {mapSize = {mapX, mapZ}, cellSize = cellSize, borderHeight = borderHeight},
     })
     assert(shader, gl.GetShaderLog())
     local result = {id = shader}
@@ -168,7 +172,31 @@ local function drawOverview()
     endMask()
 end
 
+local function drawBorder()
+    gl.DepthTest(false)
+    gl.Blending(GL.ONE, GL.ONE_MINUS_SRC_ALPHA)
+    gl.UseShader(border.id)
+    gl.UniformMatrix(border.matrix, "viewprojection")
+    gl.Uniform(border.viewport, Spring.GetViewGeometry())
+    worldVAO:DrawArrays(GL.TRIANGLE_STRIP, 10)
+end
+
 function gadget:Initialize()
+    worldVAO = assert(gl.GetVAO())
+    local id = gl.CreateShader({
+        vertex = VFS.LoadFile("shaders/GLSL/fog_border.vert.glsl"),
+        fragment = VFS.LoadFile("shaders/GLSL/fog_border.frag.glsl"),
+        uniform = {
+            mapSize = {mapX, mapZ},
+            borderHeight = borderHeight,
+        },
+    })
+    assert(id, gl.GetShaderLog())
+    border = {
+        id = id,
+        matrix = gl.GetUniformLocation(id, "viewProjection"),
+        viewport = gl.GetUniformLocation(id, "viewport"),
+    }
     world, minimap = makeShader(true), makeShader(false)
     history = assert(gl.CreateTexture(width, height, {
         format = GL.R8, fbo = true, min_filter = GL.LINEAR, mag_filter = GL.LINEAR,
@@ -234,11 +262,9 @@ local function cameraBounds(w, h, bottom)
     return left, top, right, back
 end
 
-local function viewCoverage(w, h, bottom)
-    if not GG.Fog then return end
+local function viewCoverage(l, t, r, b)
+    if not l or not GG.Fog then return end
     if not xMin and count == 0 then return "hidden" end
-    local l, t, r, b = cameraBounds(w, h, bottom)
-    if not l then return end
     -- The start box and scouted cells fade separately. Require one source
     -- to cover the whole rectangle plus the shader's half-cell filter.
     local pad = cellSize * 0.5
@@ -278,18 +304,21 @@ local function drawWorldMask(afterWater)
     if afterWater then
         gl.Texture(2, sceneDepth)
         gl.UniformMatrix(world.viewProjection, "viewprojection")
-        gl.Uniform(world.eye, Spring.GetCameraPosition())
     end
-    gl.TexRect(-1, -1, 1, 1, 0, 0, 1, 1)
+    gl.Uniform(world.eye, Spring.GetCameraPosition())
+    worldVAO:DrawArrays(GL.TRIANGLES, 3)
+    if borderVisible then drawBorder() end
     endMask()
 end
 
 function gadget:DrawWorldPreUnit()
     drawAfterWater = false
-    if skipFog then return end
     local w, h, x, y = Spring.GetViewGeometry()
     local initial, _, current = Spring.GetGroundExtremes()
-    local view = viewCoverage(w, h, math.min(0, initial, current))
+    local l, t, r, b = cameraBounds(w, h, math.min(0, initial, current))
+    borderVisible = not l
+    if skipFog then return end
+    local view = viewCoverage(l, t, r, b)
     if view == "clear" then return end
     -- Match Recoil's HasVisibleWater each frame, including after terraforming.
     -- On dry ground mask the terrain before models, avoiding a second depth copy.
@@ -314,13 +343,22 @@ end
 -- Water is drawn after models. Compare matching depth resolves to preserve
 -- foreground models without exposing terrain between MSAA samples.
 function gadget:DrawWorld()
-    if not drawAfterWater then return end
-    drawAfterWater = false
-    local w, h, x, y = Spring.GetViewGeometry()
-    sceneDepth = sceneDepth or depthTexture(w, h)
-    gl.CopyToTexture(sceneDepth, 0, 0, x, y, w, h)
-    gl.Texture(false)
-    drawWorldMask(true)
+    if drawAfterWater then
+        drawAfterWater = false
+        local w, h, x, y = Spring.GetViewGeometry()
+        sceneDepth = sceneDepth or depthTexture(w, h)
+        gl.CopyToTexture(sceneDepth, 0, 0, x, y, w, h)
+        gl.Texture(false)
+        drawWorldMask(true)
+    elseif skipFog and borderVisible then
+        -- Full exploration and spectators have no mask to share state with.
+        borderVisible = false
+        gl.PushAttrib(stateBits)
+        gl.DepthMask(false)
+        gl.Culling(false)
+        drawBorder()
+        endMask()
+    end
 end
 
 function gadget:DrawInMiniMapBackground(w, h)
@@ -338,6 +376,8 @@ end
 
 function gadget:Shutdown()
     restoreFeatures()
+    if worldVAO then worldVAO:Delete() end
+    if border then gl.DeleteShader(border.id) end
     if world then gl.DeleteShader(world.id) end
     if minimap then gl.DeleteShader(minimap.id) end
     if history then gl.DeleteTexture(history) end
