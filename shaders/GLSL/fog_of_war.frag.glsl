@@ -13,6 +13,7 @@ uniform sampler2D sceneDepth;
 uniform mat4 inverseViewProjection;
 uniform mat4 viewProjection;
 uniform vec3 eye;
+uniform float borderHeight;
 #endif
 
 float scoutedFade(vec2 position, ivec2 cell) {
@@ -75,8 +76,17 @@ void main() {
     bool inBox = all(greaterThanEqual(position, startBox.xy)) && all(lessThan(position, startBox.zw));
     bool known = texelFetch(history, cell, 0).r > 0.5;
 #ifdef WORLD
-    // Match the sky to unexplored terrain so the map edge stays hidden.
-    if (sky || (!known && !inBox)) {
+    if (sky || any(lessThan(position, vec2(0.0))) || any(greaterThan(position, mapSize))) {
+        // Fill the gap between a lower terrain edge and the level outline with fog.
+        vec3 ray = ground - eye;
+        float dy = eye.y - borderHeight;
+        vec2 onPlane = eye.xz * (-ray.y) + ray.xz * dy;
+        bool inside = dy > 0.0 && all(greaterThanEqual(onPlane, vec2(0.0)))
+            && all(lessThanEqual(onPlane, mapSize * (-ray.y)));
+        fogColor = inside ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(0.052, 0.073, 0.098, 1.0);
+        return;
+    }
+    if (!known && !inBox) {
         fogColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
