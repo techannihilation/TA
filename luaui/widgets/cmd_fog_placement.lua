@@ -31,7 +31,8 @@ local function allowed(id, mx, my)
 	local x, z = pos[1], pos[3]
 	-- A starting deposit may be known on an otherwise black patch. Do not
 	-- call Mex Snap from here, as that can select a distant deposit.
-	if def.needGeo or def.extractsMetal > 0 then
+	if def.extractsMetal > 0 and WG.Fog.IsExplored(x, z) then return true end
+	if def.needGeo then
 		return WG.Fog.IsScouted(x, z) or WG.Fog.CanBuild(-id, x, z, Spring.GetBuildFacing())
 	end
 	return WG.Fog.CanBuild(-id, x, z, Spring.GetBuildFacing())

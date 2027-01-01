@@ -10,9 +10,7 @@ end
 
 local options = Spring.GetModOptions()
 local dedicated = VFS.FileExists("mapconfig/ta_resources.lua", VFS.MAP)
-local mapGenerator = VFS.FileExists("luarules/gadgets/map_setup.lua", VFS.MAP)
-	and VFS.FileExists("luarules/gadgets/include/mex_utilities.lua", VFS.MAP)
-if not (options.mo_fogofwar or dedicated or (options.mo_startspots and not mapGenerator)) then return false end
+if not (options.mo_fogofwar or dedicated or options.mo_startspots) then return false end
 
 local size, width = Game.metalMapSquareSize, Spring.GetMetalMapSize()
 local floor, min, max = math.floor, math.min, math.max
@@ -44,7 +42,7 @@ local function cell(_, index)
 	if amounts[index] then return amounts[index] end
 	if resources.dedicated or resources.blocked[index] then return end
 	local col, row = index % width, floor(index / width)
-	if not WG.Fog or WG.Fog.IsScouted((col + 0.5) * size, (row + 0.5) * size) then
+	if not WG.Fog or WG.Fog.IsExplored((col + 0.5) * size, (row + 0.5) * size) then
 		return Spring.GetMetalAmount(col, row)
 	end
 end
@@ -55,7 +53,7 @@ local function visible(managed, native)
 	for _, spot in ipairs(native) do
 		-- A continuous metal field is not a single deposit. Its individual
 		-- cells remain available to F4, the prospector and ordinary builds.
-		if not WG.Fog or (WG.Fog.IsScouted(spot.x, spot.z) and
+		if not WG.Fog or (WG.Fog.IsExplored(spot.x, spot.z) and
 			(not spot.left or (spot.maxX - spot.minX < 2 * Game.extractorRadius
 				and spot.maxZ - spot.minZ < 2 * Game.extractorRadius))) then
 			result[#result + 1] = spot
@@ -115,9 +113,6 @@ function widget:WorldTooltip(kind, x, y, z)
 		if fx and not WG.Fog.IsScouted(fx, fz) then return "Unexplored" end
 	elseif kind == "ground" and z then
 		if WG.Fog and not WG.Fog.IsExplored(x, z) then return "Unexplored" end
-		if WG.Fog and not WG.Fog.IsScouted(x, z) then
-			return ("Position %d, %d   Elevation %d"):format(x, z, y)
-		end
 		-- Use one format everywhere. Switching only over a hidden cell would
 		-- itself reveal a deposit when playing without the terrain mask.
 		local _, terrain, _, hardness, tank, bot, hover, ship = Spring.GetGroundInfo(x, z)

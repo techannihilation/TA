@@ -2,11 +2,9 @@
 -- has no mod options, so LuaRules supplies the mode via the in-memory overlay.
 local mode = Spring.GetConfigInt("TAResourceDisplay", 0)
 local path = "shaders/GLSL/infoMetal.lua"
-if mode == 0 then
-    return VFS.Include(path, nil, VFS.MAP .. VFS.BASE)
-end
-
 local shader = VFS.Include(path, nil, VFS.BASE)
+if mode == 0 then return shader end
+
 shader.textures[2] = "$pub:taDeposits"
 if mode == 2 then
     shader.textures[3] = "$pub:taScouted"
@@ -20,11 +18,11 @@ uniform sampler2D tex2;
 uniform sampler2D tex3;
 #endif
 vec4 knownMetal(vec2 uv) {
-    vec2 patchData = texture2D(tex2, uv).rg;
+    vec3 patchData = texture2D(tex2, uv).rgb;
     if (patchData.g > 0.0) return vec4(patchData.r, 0.0, 0.0, 1.0);
 #ifdef TA_FOG
     ivec2 dims = textureSize(tex3, 0);
-    if (texelFetch(tex3, clamp(ivec2(uv * vec2(dims)), ivec2(0), dims - 1), 0).r < 0.5) return vec4(0.0);
+    if (patchData.b < 0.5 && texelFetch(tex3, clamp(ivec2(uv * vec2(dims)), ivec2(0), dims - 1), 0).r < 0.5) return vec4(0.0);
 #endif
     // Linear interpolation against an unexplored neighbour can expose metal.
     ivec2 size = textureSize(tex0, 0);

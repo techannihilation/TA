@@ -732,8 +732,12 @@ __main() {
     local repo=""
     local branch="master"
     local script_game="Tech Annihilation \$VERSION"
-    local script_map="Techno Lands Final 17.0"
-    local map_url="https://www.hakora.xyz/files/springrts/maps/techno_lands_final_17.0.sd7"
+    local checkout
+    checkout=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
+    local script_map map_url
+    {
+        IFS= read -r script_map && IFS= read -r map_url
+    } < "${checkout}/start-map.txt" || return 1
 
     ## Process the options
     while true; do
@@ -843,8 +847,6 @@ __main() {
 
     # Prepare
     set -e
-    local checkout
-    checkout=$(dirname "$(realpath "${BASH_SOURCE[0]}")")
     if [[ -z "${repo}" && "${work_dir}/" == "${checkout}/"* ]]; then
         __log_error "Use a work directory outside the game checkout to avoid a recursive archive"
         return 1

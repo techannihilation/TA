@@ -13,7 +13,7 @@ The game uses a rapid tool with springlobby. All commits update the game in real
 To install the game, 3 options:  
   
   1. Download [skylobby of tizbac](https://github.com/tizbac/skylobby/releases) . then you will find a battleroom with Tech-annihilation mention. You can enter in the battleroom and maps and last version will be automatically download.  
-  2. On Linux x86-64, run the command below from this checkout. The launcher downloads the selected engine and Techno Lands Final 17.0, then starts the local game. Use a dedicated directory outside the checkout because the launcher writes its own settings and start script there. Run `./start.sh --help` for map and repository options.
+  2. On Linux x86-64, run the command below from this checkout. The launcher downloads the selected engine and the default map listed in `start-map.txt`, then starts the local game. Use a dedicated directory outside the checkout because the launcher writes its own settings and start script there. Run `./start.sh --help` for map and repository options.
   3. For a manual installation, place this checkout in `games/TA.sdd` under your Spring data directory. Select a supported Recoil release and the local Tech Annihilation game in your lobby.
 
 ```bash
@@ -41,7 +41,7 @@ Hosts can enable either option independently. Both default to off on every map.
 | Starting Resources | Geothermal Spots | `mo_startgeo` | 2 | 0–2 |
 | Starting Resources | Metal per Spot | `mo_startmetal` | 4.7 | 0.1–20 in steps of 0.1 |
 
-With fog enabled, players can see the terrain of their own start rectangle during deployment. A missing or map-wide rectangle leaves the map black. Moving a start moves the planned extractors and geothermal plants attached to its deposits. Other planned buildings stay in place.
+With fog enabled, players can see dimmed terrain and use **F4** and Mex Snap for metal throughout their alliance’s start rectangle during deployment. A missing or map-wide rectangle leaves the map black. Moving a start moves the planned extractors and geothermal plants attached to its deposits. Other planned buildings stay in place.
 
 After deployment the lobby alliance shares the explored area, including its start rectangle and assigned deposits. Ground line of sight reveals new terrain and resources. Radar and sonar contacts alone leave the map hidden. Previously seen ground dims and known deposits remain visible. Ghosted Buildings controls the silhouettes of previously seen structures. Press **L** for the sensor overlay, **F4** for known resources or **I** for the map overview. Spectators and replay viewers can switch between full and team views.
 
@@ -49,7 +49,7 @@ Human players may build on explored ground. Extractors and geothermal plants req
 
 Extra spots are deposits where players can build. Their number and income depend on empty space, native metal, map capacity and extractor radius. Metal per Spot targets an isolated basic extractor. No Metal Extraction suppresses bonus metal while allowing vents. With fog off, enemy start deposits still require scouting.
 
-Techno Lands 1.02 requires this game version. Its `mapconfig/ta_resources.lua` lists permanent deposits and optional middle spots. TA creates those even if extra start spots are disabled. Techno Lands 1.01 retains its map generator and receives no duplicate start deposits.
+TA places all additional starting deposits using the host settings. Maps can supply fixed metal and geothermal locations in `mapconfig/ta_resources.lua`. These locations remain independent of Additional Start Resource Spots.
 
 ## Versioning
 

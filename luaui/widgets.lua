@@ -435,11 +435,6 @@ end
 
 
 function widgetHandler:LoadWidget(filename, fromZip)
-  -- The game publishes the fog-filtered layout in place of this map widget.
-  if filename:lower() == "luaui/widgets/techno_metal.lua"
-      and Game.mapName == "Techno Lands 1.01" and Spring.GetModOptions().mo_fogofwar then
-    return nil
-  end
   local basename = Basename(filename)
   local text = VFS.LoadFile(filename)
   if (text == nil) then

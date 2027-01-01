@@ -15,8 +15,7 @@ end
 ----------------------------------------------------------------
 -- Globals
 ----------------------------------------------------------------
-local geoDisplayList, knownVents, lastView
-local dirty = false
+local geoDisplayList, lastView
 
 ----------------------------------------------------------------
 -- Speedups
@@ -58,13 +57,6 @@ local function HighlightGeos()
 		end
 		return
 	end
-	if knownVents then
-		for i = 1, #knownVents do
-			local spot = knownVents[i]
-			glBeginEnd(GL.LINE_STRIP, PillarVerts, spot.x, Spring.GetGroundHeight(spot.x, spot.z), spot.z)
-		end
-		return
-	end
 	local features = Spring.GetAllFeatures()
 	for i = 1, #features do
 		local fID = features[i]
@@ -90,15 +82,6 @@ local function ClearDisplayList()
 	end
 end
 
-function widget:Initialize()
-	widgetHandler:RegisterGlobal("GeoSpotsChanged", function(spots)
-		-- A list supplies the full local view, including remembered vents.
-		-- An ordinary layout refresh has no payload.
-		if type(spots) == "table" then knownVents = spots end
-		dirty = true
-	end)
-end
-
 function widget:DrawWorld()
 	local _, cmdID = Spring.GetActiveCommand()
 	if spGetMapDrawMode() ~= 'metal' and not (cmdID and isGeo[-cmdID]) then
@@ -107,11 +90,8 @@ function widget:DrawWorld()
 	end
 
 	if lastView ~= WG.knownGeoSpots then
-		lastView, dirty = WG.knownGeoSpots, true
-	end
-	if dirty then
+		lastView = WG.knownGeoSpots
 		ClearDisplayList()
-		dirty = false
 	end
 	if not geoDisplayList then
 		geoDisplayList = gl.CreateList(HighlightGeos)
@@ -124,6 +104,5 @@ function widget:DrawWorld()
 end
 
 function widget:Shutdown()
-	widgetHandler:DeregisterGlobal("GeoSpotsChanged")
 	ClearDisplayList()
 end
