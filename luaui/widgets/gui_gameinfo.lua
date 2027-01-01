@@ -288,12 +288,11 @@ function widget:DrawScreen()
     -- full-view overview on screen while the player is following a team.
     if not previewRect or tab ~= 1 or not win.visible or Spring.IsGUIHidden() then return end
     local pos = win.position
-    local spec, full = Spring.GetSpectatingState()
     gl.PushMatrix()
     gl.Translate(pos.left + pos.x, pos.bottom + pos.y, 0)
     gl.Scale(win.scale, win.scale, 1)
     color(1,1,1,1)
-    local showMap = (spec and full) or (WG.Fog and WG.Fog.IsMapExplored())
+    local showMap = WG.Fog and WG.Fog.IsMapExplored()
     ui.IconRect(showMap and "$minimap" or "$pub:taFogOverview", unpack(previewRect))
     gl.PopMatrix()
 end

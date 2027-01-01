@@ -100,11 +100,11 @@ local function drawCells()
     gl.Translate(-1, -1, 0)
     gl.Scale(2 / width, 2 / height, 1)
     if fog and GG.Fog then
-        local _, x1, z1, x2, z2 = GG.Fog.GetGrid()
-        if x1 then
-            local size = Game.metalMapSquareSize
-            gl.Color(0, 0, 1, 1)
-            gl.Rect(x1 / size, z1 / size, x2 / size, z2 / size)
+        local _, boxes = GG.Fog.GetGrid()
+        local size = Game.metalMapSquareSize
+        gl.Color(0, 0, 1, 1)
+        for _, box in ipairs(boxes) do
+            gl.Rect(box[1] / size, box[2] / size, box[3] / size, box[4] / size)
         end
     end
     if layout and layout.scale > 0 then
@@ -133,7 +133,7 @@ end
 
 local function updateVisibility(team, ally, full)
     for _, spot in ipairs(native) do
-        local visible = full or not fog or (GG.Fog and GG.Fog.IsScouted(spot.x, spot.z)) or false
+        local visible = not fog or (GG.Fog and GG.Fog.IsScouted(spot.x, spot.z)) or false
         if visibility[spot.key] ~= visible then
             visibility[spot.key], dirty = visible, true
         end
@@ -143,7 +143,7 @@ local function updateVisibility(team, ally, full)
     for _, list in ipairs({layout.metal, layout.geo}) do
         for _, spot in ipairs(list) do
             local owner = spot.teamID
-            local visible = full or owner == team or
+            local visible = (full and (not fog or owner ~= nil)) or owner == team or
                 (owner and (layout.ready or not fog) and Spring.GetTeamAllyTeamID(owner) == ally)
             if not visible then
                 if fog and spot.cells then

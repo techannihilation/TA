@@ -2,7 +2,8 @@ uniform sampler2D history;
 uniform sampler2D source;
 uniform vec2 mapSize;
 uniform float cellSize;
-uniform vec4 startBox;
+uniform vec4 startBoxes[MAX_BOXES];
+uniform int boxCount;
 uniform int overview;
 in vec2 uv;
 out vec4 fogColor;
@@ -73,8 +74,6 @@ void main() {
     vec2 position = uv * mapSize;
 #endif
     ivec2 cell = clamp(ivec2(floor(position / cellSize)), ivec2(0), textureSize(history, 0) - 1);
-    bool inBox = all(greaterThanEqual(position, startBox.xy)) && all(lessThan(position, startBox.zw));
-    bool known = texelFetch(history, cell, 0).r > 0.5;
 #ifdef WORLD
     if (sky || any(lessThan(position, vec2(0.0))) || any(greaterThan(position, mapSize))) {
         // Fill the gap between a lower terrain edge and the level outline with fog.
@@ -86,17 +85,15 @@ void main() {
         fogColor = inside ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(0.052, 0.073, 0.098, 1.0);
         return;
     }
-    if (!known && !inBox) {
-        fogColor = vec4(0.0, 0.0, 0.0, 1.0);
-        return;
-    }
 #endif
-    // Use the same terrain and inward fade for the start rectangle and
-    // previously scouted ground. Never blend terrain beyond the known area.
+    bool known = texelFetch(history, cell, 0).r > 0.5;
     float interior = known ? scoutedFade(position, cell) : 0.0;
-    if (inBox) {
-        vec2 lower = mix(position - startBox.xy, vec2(cellSize), lessThanEqual(startBox.xy, vec2(0.0)));
-        vec2 upper = mix(startBox.zw - position, vec2(cellSize), greaterThanEqual(startBox.zw, mapSize));
+    // Keep each deployment rectangle exact, even when it cuts through a LOS cell.
+    for (int i = 0; i < boxCount && interior < 1.0; ++i) {
+        vec4 box = startBoxes[i];
+        if (any(lessThan(position, box.xy)) || any(greaterThanEqual(position, box.zw))) continue;
+        vec2 lower = mix(position - box.xy, vec2(cellSize), lessThanEqual(box.xy, vec2(0.0)));
+        vec2 upper = mix(box.zw - position, vec2(cellSize), greaterThanEqual(box.zw, mapSize));
         vec2 distanceToEdge = min(lower, upper);
         float boxFade = smoothstep(0.0, 0.5 * cellSize, min(distanceToEdge.x, distanceToEdge.y));
         interior = max(interior, boxFade);
