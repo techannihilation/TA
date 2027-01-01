@@ -87,7 +87,7 @@ end
 function updateLOS(colors)
     if fogOfWar then
         -- Recoil adds the LOS texture minus 0.5. Keep the unobserved base
-        -- neutral so that the persistent fog applies the dimming only once.
+        -- neutral so the L overlay only highlights active sensor coverage.
         local base, sight = {0.5, 0.5, 0.5}, {0.06, 0.09, 0.08}
         spSetLosViewColors(base, sight, colors.radar, colors.jam, colors.radar2)
         return

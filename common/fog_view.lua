@@ -25,6 +25,7 @@ local function newView(getResources)
 	local ally, team, full
 	local left, top, right, bottom
 	local seen, cells = {}, {}
+	local firstUnknown = 0
 	local revision = 0
 	local layout, layoutRevision, managed
 
@@ -34,6 +35,7 @@ local function newView(getResources)
 		-- SYNCED snapshots are read-only. Keep an owned array for future
 		-- deltas and never pass the proxy to LuaUI.
 		seen, cells = {}, {}
+		firstUnknown = 0
 		if history then
 			for i = 1, #history do
 				cells[i] = history[i]
@@ -68,9 +70,38 @@ local function newView(getResources)
 		return left and x1 >= left and z1 >= top and x2 <= right and z2 <= bottom
 	end
 
+	-- Exploration only grows between resets. Resume at the first gap and
+	-- count a start-box cell only when the entire cell is inside the box.
+	function view.IsMapExplored()
+		if full or #cells == width * height then return true end
+		if not left then return false end
+		while firstUnknown < width * height do
+			if not seen[firstUnknown] then
+				local x = (firstUnknown % width) * cellSize
+				local z = floor(firstUnknown / width) * cellSize
+				if not inBox(x, z, x + cellSize, z + cellSize) then return false end
+			end
+			firstUnknown = firstUnknown + 1
+		end
+		return true
+	end
+
 	function view.IsScouted(x, z)
 		if not inMap(x, z) then return false end
 		return full or seen[floor(z / cellSize) * width + floor(x / cellSize)] == true
+	end
+
+	-- Inclusive grid bounds for the renderer. The start box has its own fade.
+	function view.AreCellsScouted(x1, z1, x2, z2)
+		if x1 < 0 or z1 < 0 or x2 >= width or z2 >= height then return false end
+		if (x2 - x1 + 1) * (z2 - z1 + 1) > #cells then return false end
+		for row = z1, z2 do
+			local base = row * width
+			for index = base + x1, base + x2 do
+				if not seen[index] then return false end
+			end
+		end
+		return true
 	end
 
 	function view.IsExplored(x, z)
