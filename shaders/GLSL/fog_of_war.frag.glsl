@@ -1,5 +1,4 @@
 uniform sampler2D history;
-uniform sampler2D groundLOS;
 uniform sampler2D source;
 uniform vec2 mapSize;
 uniform float cellSize;
@@ -78,13 +77,11 @@ void main() {
         float boxFade = smoothstep(0.0, 0.5 * cellSize, min(distanceToEdge.x, distanceToEdge.y));
         interior = max(interior, boxFade);
     }
-    float sight = smoothstep(0.15, 0.85, textureLod(groundLOS, gridUV, 0.0).r);
-    float light = interior * mix(0.58, 1.0, sight);
 #ifndef WORLD
     if (overview != 0) {
-        fogColor = vec4(texture(source, uv).rgb * light, 1.0);
+        fogColor = vec4(texture(source, uv).rgb * interior, 1.0);
         return;
     }
 #endif
-    fogColor = vec4(0.0, 0.0, 0.0, 1.0 - light);
+    fogColor = vec4(0.0, 0.0, 0.0, 1.0 - interior);
 }

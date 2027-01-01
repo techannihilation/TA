@@ -293,7 +293,8 @@ function widget:DrawScreen()
     gl.Translate(pos.left + pos.x, pos.bottom + pos.y, 0)
     gl.Scale(win.scale, win.scale, 1)
     color(1,1,1,1)
-    ui.IconRect(spec and full and "$minimap" or "$pub:taFogOverview", unpack(previewRect))
+    local showMap = (spec and full) or (WG.Fog and WG.Fog.IsMapExplored())
+    ui.IconRect(showMap and "$minimap" or "$pub:taFogOverview", unpack(previewRect))
     gl.PopMatrix()
 end
 function widget:IsAbove(x,y) return win.contains(x,y) end

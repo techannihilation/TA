@@ -20,6 +20,9 @@ local terrainDepth, sceneDepth
 local depthWidth, depthHeight
 local previous, count, fullView = nil, 0, false
 local xMin, zMin, xMax, zMax
+local coverage = {}
+local skipFog = false
+local drawMask = false
 local empty = {}
 local stateBits = GL.ENABLE_BIT + GL.COLOR_BUFFER_BIT + GL.DEPTH_BUFFER_BIT
     + GL.CURRENT_BIT + GL.TEXTURE_BIT + GL.POLYGON_BIT
@@ -44,7 +47,7 @@ local function makeShader(isWorld)
             }
         ]],
         fragment = prefix .. shaderSource,
-        uniformInt = {history = 0, groundLOS = 1, source = 2, sceneDepth = 3},
+        uniformInt = {history = 0, source = 1, sceneDepth = 2},
         uniform = {mapSize = {mapX, mapZ}, cellSize = cellSize},
     })
     assert(shader, gl.GetShaderLog())
@@ -138,15 +141,14 @@ local function beginMask(shader, source, blend)
     gl.DepthTest(false)
     gl.Blending(blend and GL.SRC_ALPHA or GL.ONE, blend and GL.ONE_MINUS_SRC_ALPHA or GL.ZERO)
     gl.Texture(0, history)
-    gl.Texture(1, "$info:los")
-    gl.Texture(2, source)
+    gl.Texture(1, source)
     gl.UseShader(shader.id)
     gl.Uniform(shader.startBox, xMin or 0, zMin or 0, xMax or 0, zMax or 0)
 end
 
 local function endMask()
     gl.UseShader(0)
-    for unit = 3, 0, -1 do gl.Texture(unit, false) end
+    for unit = 2, 0, -1 do gl.Texture(unit, false) end
     gl.PopAttrib()
 end
 
@@ -173,7 +175,6 @@ function gadget:Initialize()
     assert(gl.PublishTexture("taFogOverview", overview))
 end
 
-local lastFrame
 function gadget:DrawGenesis()
     local cells, all = empty, false
     xMin, zMin, xMax, zMax = nil, nil, nil, nil
@@ -182,15 +183,69 @@ function gadget:DrawGenesis()
     local reset = previous ~= cells or fullView ~= all or #cells < count
     fullView = all
     if reset or count ~= #cells then
+        -- Discoveries can fill a hole, but only a reset can hide known cells.
+        if reset or not coverage.known then coverage.left = nil end
         updateFeatures(cells, reset)
         gl.RenderToTexture(history, upload, cells, reset)
         previous, count = cells, #cells
+        -- F4 still needs real scouting history even when terrain is fully known.
+        skipFog = GG.Fog and GG.Fog.IsMapExplored()
+        if not skipFog then gl.RenderToTexture(overview, drawOverview) end
     end
-    local frame = Spring.GetGameFrame()
-    if not fullView and (reset or frame ~= lastFrame) then
-        gl.RenderToTexture(overview, drawOverview)
+end
+
+-- Bound the entire view, including high ground between the corner rays.
+-- The shader projects submerged samples onto y=0. Everything it tests is
+-- therefore between the near plane and sea level, even during terraforming.
+-- Extend to the lowest reported seabed to stay away from sky at map edges.
+local near = Platform.glSupportClipSpaceControl and 0 or -1
+local function cameraBounds(w, h)
+    if w <= 0 or h <= 0 or gl.GetMapRendering("voidGround") or gl.GetMapRendering("voidWater") then return end
+    local initial, _, current = Spring.GetGroundExtremes()
+    local bottom = math.min(0, initial, current)
+    local m = {gl.GetMatrixData("viewprojectioninverse")}
+    local left, top, right, back = mapX, mapZ, 0, 0
+    -- Include an extra pixel for multisampling and numerical roundoff.
+    for i = -1, 1, 2 do
+        for j = -1, 1, 2 do
+            local u, v = i * (1 + 2 / w), j * (1 + 2 / h)
+            local x = m[1] * u + m[5] * v + m[13]
+            local y = m[2] * u + m[6] * v + m[14]
+            local z = m[3] * u + m[7] * v + m[15]
+            local a = m[4] * u + m[8] * v + m[16]
+            local nw, fw = a + near * m[12], a + m[12]
+            if not (nw > 0 and fw > 0 and y + near * m[10] > 0 and y + m[10] < bottom * fw) then return end
+            -- Solve (y + depth * m[10]) / (a + depth * m[12]) = bottom.
+            local depth = (bottom * a - y) / (m[10] - bottom * m[12])
+            local bw = a + depth * m[12]
+            local nx, nz = (x + near * m[9]) / nw, (z + near * m[11]) / nw
+            local bx, bz = (x + depth * m[9]) / bw, (z + depth * m[11]) / bw
+            if not (nx > 0 and nx < mapX and nz > 0 and nz < mapZ
+                and bx > 0 and bx < mapX and bz > 0 and bz < mapZ) then return end
+            left, top = math.min(left, nx, bx), math.min(top, nz, bz)
+            right, back = math.max(right, nx, bx), math.max(back, nz, bz)
+        end
     end
-    lastFrame = frame
+    return left, top, right, back
+end
+
+local function viewIsClear(w, h)
+    if not GG.Fog or (not xMin and count == 0) then return false end
+    local l, t, r, b = cameraBounds(w, h)
+    if not l then return false end
+    -- The start box and scouted cells fade separately. Require one source
+    -- to cover the whole rectangle plus the shader's half-cell filter.
+    local pad = cellSize * 0.5
+    l, t, r, b = l - pad, t - pad, r + pad, b + pad
+    if xMin and l >= xMin and t >= zMin and r <= xMax and b <= zMax then return true end
+    l, t = math.floor(l / cellSize), math.floor(t / cellSize)
+    r, b = math.floor(r / cellSize), math.floor(b / cellSize)
+    if l == coverage.left and t == coverage.top and r == coverage.right and b == coverage.bottom then
+        return coverage.known
+    end
+    coverage.left, coverage.top, coverage.right, coverage.bottom = l, t, r, b
+    coverage.known = GG.Fog.AreCellsScouted(l, t, r, b)
+    return coverage.known
 end
 
 local function depthTexture(w, h)
@@ -209,8 +264,10 @@ end
 -- Resolve depth the same way before and after the models are drawn. With
 -- MSAA a single resolved depth cannot be tested against every terrain sample.
 function gadget:DrawWorldPreUnit()
-    if fullView then return end
+    drawMask = false
+    if skipFog then return end
     local w, h, x, y = Spring.GetViewGeometry()
+    if viewIsClear(w, h) then return end
     if w ~= depthWidth or h ~= depthHeight then
         deleteDepthTextures()
         terrainDepth, sceneDepth = depthTexture(w, h), depthTexture(w, h)
@@ -218,15 +275,17 @@ function gadget:DrawWorldPreUnit()
     end
     gl.CopyToTexture(terrainDepth, 0, 0, x, y, w, h)
     gl.Texture(false)
+    drawMask = true
 end
 
 function gadget:DrawWorld()
-    if fullView or not terrainDepth then return end
+    if not drawMask then return end
+    drawMask = false
     local w, h, x, y = Spring.GetViewGeometry()
     gl.CopyToTexture(sceneDepth, 0, 0, x, y, w, h)
     gl.Texture(false)
     beginMask(world, terrainDepth, true)
-    gl.Texture(3, sceneDepth)
+    gl.Texture(2, sceneDepth)
     gl.UniformMatrix(world.inverseViewProjection, "viewprojectioninverse")
     gl.UniformMatrix(world.viewProjection, "viewprojection")
     gl.Uniform(world.eye, Spring.GetCameraPosition())
@@ -235,7 +294,7 @@ function gadget:DrawWorld()
 end
 
 function gadget:DrawInMiniMapBackground(w, h)
-    if fullView then return end
+    if skipFog then return end
     beginMask(minimap, "$minimap", true)
     gl.UniformInt(minimap.overview, 0)
     gl.PushMatrix()
