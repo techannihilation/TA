@@ -8,6 +8,7 @@ in vec2 uv;
 out vec4 fogColor;
 
 #ifdef WORLD
+uniform bool afterWater;
 uniform sampler2D sceneDepth;
 uniform mat4 inverseViewProjection;
 uniform mat4 viewProjection;
@@ -37,11 +38,8 @@ float scoutedFade(vec2 position, ivec2 cell) {
 
 void main() {
 #ifdef WORLD
-    // Both samples refer to the same pixel. Unchanged terrain always receives
-    // the mask, irrespective of how much depth varies across its MSAA samples.
     ivec2 pixel = ivec2(uv * vec2(textureSize(source, 0)));
     float depth = texelFetch(source, pixel, 0).r;
-    float scene = texelFetch(sceneDepth, pixel, 0).r;
 #if CLIP_ZERO_TO_ONE
     float z = depth;
 #else
@@ -50,22 +48,25 @@ void main() {
     vec4 projected = inverseViewProjection * vec4(uv * 2.0 - 1.0, z, 1.0);
     vec3 ground = projected.xyz / projected.w;
     bool sky = depth >= 1.0;
-    bool underwater = !sky && ground.y < 0.0 && eye.y > 0.0;
-    if (underwater) {
-        vec3 ray = ground - eye;
-        vec2 plane = eye.xz + ray.xz * (-eye.y / min(ray.y, -0.001));
-        ground = vec3(plane.x, 0.0, plane.y);
-        vec4 water = viewProjection * vec4(ground, 1.0);
-        float surface = water.z / water.w;
+    if (afterWater) {
+        float scene = texelFetch(sceneDepth, pixel, 0).r;
+        bool underwater = !sky && ground.y < 0.0 && eye.y > 0.0;
+        if (underwater) {
+            vec3 ray = ground - eye;
+            vec2 plane = eye.xz + ray.xz * (-eye.y / min(ray.y, -0.001));
+            ground = vec3(plane.x, 0.0, plane.y);
+            vec4 water = viewProjection * vec4(ground, 1.0);
+            float surface = water.z / water.w;
 #if !CLIP_ZERO_TO_ONE
-        surface = surface * 0.5 + 0.5;
+            surface = surface * 0.5 + 0.5;
 #endif
-        depth = min(depth, surface);
+            depth = min(depth, surface);
+        }
+        // Refractive water can write its own depth. Only models in front
+        // of the surface (including aircraft over unexplored ground) bypass fog.
+        float slope = fwidth(depth);
+        if (scene < depth - (underwater ? slope + 0.0000002 : 0.0)) discard;
     }
-    // Refractive water can write its own depth. Only models in front of
-    // the surface (including aircraft over unexplored ground) bypass fog.
-    float slope = fwidth(depth);
-    bool foreground = scene < depth - (underwater ? slope + 0.0000002 : 0.0);
     vec2 position = ground.xz;
 #else
     vec2 position = uv * mapSize;
@@ -74,7 +75,6 @@ void main() {
     bool inBox = all(greaterThanEqual(position, startBox.xy)) && all(lessThan(position, startBox.zw));
     bool known = texelFetch(history, cell, 0).r > 0.5;
 #ifdef WORLD
-    if (foreground) discard;
     // Match the sky to unexplored terrain so the map edge stays hidden.
     if (sky || (!known && !inBox)) {
         fogColor = vec4(0.0, 0.0, 0.0, 1.0);

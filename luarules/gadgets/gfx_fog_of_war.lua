@@ -21,8 +21,9 @@ local depthWidth, depthHeight
 local previous, count, fullView = nil, 0, false
 local xMin, zMin, xMax, zMax
 local coverage = {}
+local seenLeft, seenTop, seenRight, seenBottom
 local skipFog = false
-local drawMask = false
+local drawAfterWater = false
 local empty = {}
 local stateBits = GL.ENABLE_BIT + GL.COLOR_BUFFER_BIT + GL.DEPTH_BUFFER_BIT
     + GL.CURRENT_BIT + GL.TEXTURE_BIT + GL.POLYGON_BIT
@@ -52,7 +53,7 @@ local function makeShader(isWorld)
     })
     assert(shader, gl.GetShaderLog())
     local result = {id = shader}
-    for _, key in ipairs({"startBox", "overview", "inverseViewProjection", "viewProjection", "eye"}) do
+    for _, key in ipairs({"startBox", "overview", "inverseViewProjection", "viewProjection", "eye", "afterWater"}) do
         result[key] = gl.GetUniformLocation(shader, key)
     end
     return result
@@ -114,7 +115,10 @@ end
 local function addCells(cells, first)
     for i = first, #cells do
         local index = cells[i]
-        gl.Vertex(index % width + 0.5, math.floor(index / width) + 0.5)
+        local x, z = index % width, math.floor(index / width)
+        seenLeft, seenTop = math.min(seenLeft, x), math.min(seenTop, z)
+        seenRight, seenBottom = math.max(seenRight, x), math.max(seenBottom, z)
+        gl.Vertex(x + 0.5, z + 0.5)
     end
 end
 
@@ -123,7 +127,10 @@ local function upload(cells, reset)
     gl.Blending(false)
     gl.DepthTest(false)
     gl.Texture(false)
-    if reset then gl.Clear(GL.COLOR_BUFFER_BIT, fullView and 1 or 0, 0, 0, 1) end
+    if reset then
+        seenLeft, seenTop, seenRight, seenBottom = width, height, -1, -1
+        gl.Clear(GL.COLOR_BUFFER_BIT, fullView and 1 or 0, 0, 0, 1)
+    end
     if not fullView then
         gl.Translate(-1, -1, 0)
         gl.Scale(2 / width, 2 / height, 1)
@@ -199,10 +206,8 @@ end
 -- therefore between the near plane and sea level, even during terraforming.
 -- Extend to the lowest reported seabed to stay away from sky at map edges.
 local near = Platform.glSupportClipSpaceControl and 0 or -1
-local function cameraBounds(w, h)
+local function cameraBounds(w, h, bottom)
     if w <= 0 or h <= 0 or gl.GetMapRendering("voidGround") or gl.GetMapRendering("voidWater") then return end
-    local initial, _, current = Spring.GetGroundExtremes()
-    local bottom = math.min(0, initial, current)
     local m = {gl.GetMatrixData("viewprojectioninverse")}
     local left, top, right, back = mapX, mapZ, 0, 0
     -- Include an extra pixel for multisampling and numerical roundoff.
@@ -229,23 +234,28 @@ local function cameraBounds(w, h)
     return left, top, right, back
 end
 
-local function viewIsClear(w, h)
-    if not GG.Fog or (not xMin and count == 0) then return false end
-    local l, t, r, b = cameraBounds(w, h)
-    if not l then return false end
+local function viewCoverage(w, h, bottom)
+    if not GG.Fog then return end
+    if not xMin and count == 0 then return "hidden" end
+    local l, t, r, b = cameraBounds(w, h, bottom)
+    if not l then return end
     -- The start box and scouted cells fade separately. Require one source
     -- to cover the whole rectangle plus the shader's half-cell filter.
     local pad = cellSize * 0.5
     l, t, r, b = l - pad, t - pad, r + pad, b + pad
-    if xMin and l >= xMin and t >= zMin and r <= xMax and b <= zMax then return true end
+    if xMin and l >= xMin and t >= zMin and r <= xMax and b <= zMax then return "clear" end
+    local touchesBox = xMin and l < xMax and r > xMin and t < zMax and b > zMin
     l, t = math.floor(l / cellSize), math.floor(t / cellSize)
     r, b = math.floor(r / cellSize), math.floor(b / cellSize)
-    if l == coverage.left and t == coverage.top and r == coverage.right and b == coverage.bottom then
-        return coverage.known
+    -- Reject distant views in constant time, even while the camera moves.
+    if not touchesBox and (count == 0 or r < seenLeft or b < seenTop or l > seenRight or t > seenBottom) then
+        return "hidden"
     end
-    coverage.left, coverage.top, coverage.right, coverage.bottom = l, t, r, b
-    coverage.known = GG.Fog.AreCellsScouted(l, t, r, b)
-    return coverage.known
+    if l ~= coverage.left or t ~= coverage.top or r ~= coverage.right or b ~= coverage.bottom then
+        coverage.left, coverage.top, coverage.right, coverage.bottom = l, t, r, b
+        coverage.known = GG.Fog.AreCellsScouted(l, t, r, b)
+    end
+    if coverage.known then return "clear" end
 end
 
 local function depthTexture(w, h)
@@ -261,36 +271,56 @@ local function deleteDepthTextures()
     terrainDepth, sceneDepth = nil, nil
 end
 
--- Resolve depth the same way before and after the models are drawn. With
--- MSAA a single resolved depth cannot be tested against every terrain sample.
+local function drawWorldMask(afterWater)
+    beginMask(world, terrainDepth, true)
+    gl.UniformMatrix(world.inverseViewProjection, "viewprojectioninverse")
+    gl.UniformInt(world.afterWater, afterWater and 1 or 0)
+    if afterWater then
+        gl.Texture(2, sceneDepth)
+        gl.UniformMatrix(world.viewProjection, "viewprojection")
+        gl.Uniform(world.eye, Spring.GetCameraPosition())
+    end
+    gl.TexRect(-1, -1, 1, 1, 0, 0, 1, 1)
+    endMask()
+end
+
 function gadget:DrawWorldPreUnit()
-    drawMask = false
+    drawAfterWater = false
     if skipFog then return end
     local w, h, x, y = Spring.GetViewGeometry()
-    if viewIsClear(w, h) then return end
+    local initial, _, current = Spring.GetGroundExtremes()
+    local view = viewCoverage(w, h, math.min(0, initial, current))
+    if view == "clear" then return end
+    -- Match Recoil's HasVisibleWater each frame, including after terraforming.
+    -- On dry ground mask the terrain before models, avoiding a second depth copy.
+    drawAfterWater = current < 0 and not gl.GetMapRendering("voidWater")
+    if view == "hidden" and not drawAfterWater then
+        gl.PushAttrib(GL.COLOR_BUFFER_BIT + GL.SCISSOR_BIT)
+        gl.Scissor(0, 0, w, h)
+        gl.Clear(GL.COLOR_BUFFER_BIT, 0, 0, 0, 1)
+        gl.PopAttrib()
+        return
+    end
     if w ~= depthWidth or h ~= depthHeight then
         deleteDepthTextures()
-        terrainDepth, sceneDepth = depthTexture(w, h), depthTexture(w, h)
+        terrainDepth = depthTexture(w, h)
         depthWidth, depthHeight = w, h
     end
     gl.CopyToTexture(terrainDepth, 0, 0, x, y, w, h)
     gl.Texture(false)
-    drawMask = true
+    if not drawAfterWater then drawWorldMask(false) end
 end
 
+-- Water is drawn after models. Compare matching depth resolves to preserve
+-- foreground models without exposing terrain between MSAA samples.
 function gadget:DrawWorld()
-    if not drawMask then return end
-    drawMask = false
+    if not drawAfterWater then return end
+    drawAfterWater = false
     local w, h, x, y = Spring.GetViewGeometry()
+    sceneDepth = sceneDepth or depthTexture(w, h)
     gl.CopyToTexture(sceneDepth, 0, 0, x, y, w, h)
     gl.Texture(false)
-    beginMask(world, terrainDepth, true)
-    gl.Texture(2, sceneDepth)
-    gl.UniformMatrix(world.inverseViewProjection, "viewprojectioninverse")
-    gl.UniformMatrix(world.viewProjection, "viewprojection")
-    gl.Uniform(world.eye, Spring.GetCameraPosition())
-    gl.TexRect(-1, -1, 1, 1, 0, 0, 1, 1)
-    endMask()
+    drawWorldMask(true)
 end
 
 function gadget:DrawInMiniMapBackground(w, h)
