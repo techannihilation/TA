@@ -18,8 +18,7 @@ local cellSize, width, height = grid.size, grid.width, grid.height
 local world, minimap, history, overview
 local terrainDepth, sceneDepth
 local depthWidth, depthHeight
-local previous, count, fullView = nil, 0, false
-local xMin, zMin, xMax, zMax
+local previous, count, boxes = nil, 0, {}
 local coverage = {}
 local seenLeft, seenTop, seenRight, seenBottom
 local skipFog = false
@@ -51,13 +50,13 @@ local function makeShader(isWorld)
             #endif
             }
         ]],
-        fragment = prefix .. shaderSource,
+        fragment = prefix .. "#define MAX_BOXES " .. #Spring.GetAllyTeamList() .. "\n" .. shaderSource,
         uniformInt = {history = 0, source = 1, sceneDepth = 2},
         uniform = {mapSize = {mapX, mapZ}, cellSize = cellSize, borderHeight = borderHeight},
     })
     assert(shader, gl.GetShaderLog())
     local result = {id = shader}
-    for _, key in ipairs({"startBox", "overview", "inverseViewProjection", "viewProjection", "eye", "afterWater"}) do
+    for _, key in ipairs({"boxCount", "overview", "inverseViewProjection", "viewProjection", "eye", "afterWater"}) do
         result[key] = gl.GetUniformLocation(shader, key)
     end
     return result
@@ -83,7 +82,7 @@ local function restoreFeatures()
 end
 
 function gadget:FeatureCreated(id)
-    if previous and not fullView then hideFeature(id) end
+    if previous then hideFeature(id) end
 end
 
 function gadget:FeatureDestroyed(id)
@@ -97,9 +96,7 @@ end
 local function updateFeatures(cells, reset)
     if reset then
         restoreFeatures()
-        if not fullView then
-            for _, id in ipairs(Spring.GetAllFeatures()) do hideFeature(id) end
-        end
+        for _, id in ipairs(Spring.GetAllFeatures()) do hideFeature(id) end
     else
         for i = count + 1, #cells do
             local index = cells[i]
@@ -133,15 +130,13 @@ local function upload(cells, reset)
     gl.Texture(false)
     if reset then
         seenLeft, seenTop, seenRight, seenBottom = width, height, -1, -1
-        gl.Clear(GL.COLOR_BUFFER_BIT, fullView and 1 or 0, 0, 0, 1)
+        gl.Clear(GL.COLOR_BUFFER_BIT, 0, 0, 0, 1)
     end
-    if not fullView then
-        gl.Translate(-1, -1, 0)
-        gl.Scale(2 / width, 2 / height, 1)
-        gl.Color(1, 0, 0, 1)
-        gl.PointSize(1)
-        gl.BeginEnd(GL.POINTS, addCells, cells, reset and 1 or count + 1)
-    end
+    gl.Translate(-1, -1, 0)
+    gl.Scale(2 / width, 2 / height, 1)
+    gl.Color(1, 0, 0, 1)
+    gl.PointSize(1)
+    gl.BeginEnd(GL.POINTS, addCells, cells, reset and 1 or count + 1)
     gl.PopAttrib()
 end
 
@@ -154,7 +149,14 @@ local function beginMask(shader, source, blend)
     gl.Texture(0, history)
     gl.Texture(1, source)
     gl.UseShader(shader.id)
-    gl.Uniform(shader.startBox, xMin or 0, zMin or 0, xMax or 0, zMax or 0)
+    -- Deployment rectangles only change when switching perspectives.
+    if shader.boxes ~= boxes then
+        gl.UniformInt(shader.boxCount, #boxes)
+        for i, box in ipairs(boxes) do
+            gl.Uniform("startBoxes[" .. (i - 1) .. "]", unpack(box))
+        end
+        shader.boxes = boxes
+    end
 end
 
 local function endMask()
@@ -211,12 +213,10 @@ function gadget:Initialize()
 end
 
 function gadget:DrawGenesis()
-    local cells, all = empty, false
-    xMin, zMin, xMax, zMax = nil, nil, nil, nil
-    if GG.Fog then cells, xMin, zMin, xMax, zMax, all = GG.Fog.GetGrid() end
-    cells = cells or empty
-    local reset = previous ~= cells or fullView ~= all or #cells < count
-    fullView = all
+    local cells = empty
+    boxes = empty
+    if GG.Fog then cells, boxes = GG.Fog.GetGrid() end
+    local reset = previous ~= cells or #cells < count
     if reset or count ~= #cells then
         -- Discoveries can fill a hole, but only a reset can hide known cells.
         if reset or not coverage.known then coverage.left = nil end
@@ -264,13 +264,17 @@ end
 
 local function viewCoverage(l, t, r, b)
     if not l or not GG.Fog then return end
-    if not xMin and count == 0 then return "hidden" end
+    if #boxes == 0 and count == 0 then return "hidden" end
     -- The start box and scouted cells fade separately. Require one source
     -- to cover the whole rectangle plus the shader's half-cell filter.
     local pad = cellSize * 0.5
     l, t, r, b = l - pad, t - pad, r + pad, b + pad
-    if xMin and l >= xMin and t >= zMin and r <= xMax and b <= zMax then return "clear" end
-    local touchesBox = xMin and l < xMax and r > xMin and t < zMax and b > zMin
+    local touchesBox = false
+    for i = 1, #boxes do
+        local box = boxes[i]
+        if l >= box[1] and t >= box[2] and r <= box[3] and b <= box[4] then return "clear" end
+        if l < box[3] and r > box[1] and t < box[4] and b > box[2] then touchesBox = true end
+    end
     l, t = math.floor(l / cellSize), math.floor(t / cellSize)
     r, b = math.floor(r / cellSize), math.floor(b / cellSize)
     -- Reject distant views in constant time, even while the camera moves.
@@ -351,7 +355,7 @@ function gadget:DrawWorld()
         gl.Texture(false)
         drawWorldMask(true)
     elseif skipFog and borderVisible then
-        -- Full exploration and spectators have no mask to share state with.
+        -- Fully explored maps have no mask to share state with.
         borderVisible = false
         gl.PushAttrib(stateBits)
         gl.DepthMask(false)

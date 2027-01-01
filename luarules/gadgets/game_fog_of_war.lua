@@ -164,11 +164,17 @@ else
 	local view = Fog.New(getResources)
 	local ally, team, full
 	local startX, startZ
-	local sent = 0
+	local sent, received = 0, {}
 
 	local function reset()
-		local history = not full and SYNCED[historyKey(ally)] or {}
-		view.Reset(ally, team, full, history)
+		received = view.Reset(ally, team, full)
+		for source in pairs(received) do
+			local history = SYNCED[historyKey(source)]
+			if history then
+				view.Append(history)
+				received[source] = #history
+			end
+		end
 		sent = 0
 	end
 
@@ -194,12 +200,14 @@ else
 	end
 
 	local function receive(_, source, count, delta)
-		if full or source ~= ally then return end
-		if #view.GetGrid() + #delta ~= count then
+		local offset = received[source]
+		if not offset or count == offset then return end
+		if offset + #delta ~= count then
 			reset()
-		else
-			view.Append(delta)
+			return
 		end
+		received[source] = count
+		view.Append(delta)
 	end
 
 	-- LuaUI only has Script.LuaUI on this engine. Push the selected view

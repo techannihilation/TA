@@ -12,18 +12,18 @@ local function inMap(x, z)
 	return x and z and x >= 0 and z >= 0 and x < Game.mapSizeX and z < Game.mapSizeZ
 end
 
-local function startBox(ally)
+local function addStartBox(boxes, ally)
 	if not ally or ally < 0 then return end
 	local x1, z1, x2, z2 = Spring.GetAllyTeamStartBox(ally)
 	if not x1 or x2 <= x1 or z2 <= z1 then return end
 	if x1 <= 0 and z1 <= 0 and x2 >= Game.mapSizeX and z2 >= Game.mapSizeZ then return end
-	return x1, z1, x2, z2
+	boxes[#boxes + 1] = {x1, z1, x2, z2}
 end
 
 local function newView(getResources)
 	local view = {}
 	local ally, team, full
-	local left, top, right, bottom
+	local boxes
 	local seen, cells = {}, {}
 	local firstUnknown = 0
 	local revision = 0
@@ -31,27 +31,36 @@ local function newView(getResources)
 
 	function view.Reset(allyID, teamID, fullView, history)
 		ally, team, full = allyID, teamID, fullView
-		left, top, right, bottom = startBox(ally)
-		-- SYNCED snapshots are read-only. Keep an owned array for future
-		-- deltas and never pass the proxy to LuaUI.
+		-- Each source has its own discovery count, even when two alliances
+		-- have explored the same cells. Gaia has no exploration history.
+		local sources = {}
+		if full then
+			local gaia = Spring.GetGaiaTeamID()
+			for _, id in ipairs(Spring.GetTeamList()) do
+				if id ~= gaia then sources[Spring.GetTeamAllyTeamID(id)] = 0 end
+			end
+		else
+			sources[ally] = 0
+		end
+		boxes = {}
+		for source in pairs(sources) do addStartBox(boxes, source) end
 		seen, cells = {}, {}
 		firstUnknown = 0
-		if history then
-			for i = 1, #history do
-				cells[i] = history[i]
-				seen[history[i]] = true
-			end
-		end
 		revision = revision + 1
+		if history then view.Append(history) end
+		return sources
 	end
 
 	function view.Append(delta)
+		local before = #cells
 		for i = 1, #delta do
 			local index = delta[i]
-			cells[#cells + 1] = index
-			seen[index] = true
+			if not full or not seen[index] then
+				cells[#cells + 1] = index
+				seen[index] = true
+			end
 		end
-		revision = revision + 1
+		if #cells > before then revision = revision + 1 end
 	end
 
 	function view.Revision()
@@ -63,18 +72,22 @@ local function newView(getResources)
 	end
 
 	function view.GetGrid()
-		return cells, left, top, right, bottom, full
+		return cells, boxes
 	end
 
 	local function inBox(x1, z1, x2, z2)
-		return left and x1 >= left and z1 >= top and x2 <= right and z2 <= bottom
+		for i = 1, #boxes do
+			local box = boxes[i]
+			if x1 >= box[1] and z1 >= box[2] and x2 <= box[3] and z2 <= box[4] then return true end
+		end
+		return false
 	end
 
 	-- Exploration only grows between resets. Resume at the first gap and
 	-- count a start-box cell only when the entire cell is inside the box.
 	function view.IsMapExplored()
-		if full or #cells == width * height then return true end
-		if not left then return false end
+		if #cells == width * height then return true end
+		if #boxes == 0 then return false end
 		while firstUnknown < width * height do
 			if not seen[firstUnknown] then
 				local x = (firstUnknown % width) * cellSize
@@ -88,7 +101,7 @@ local function newView(getResources)
 
 	function view.IsScouted(x, z)
 		if not inMap(x, z) then return false end
-		return full or seen[floor(z / cellSize) * width + floor(x / cellSize)] == true
+		return seen[floor(z / cellSize) * width + floor(x / cellSize)] == true
 	end
 
 	-- Inclusive grid bounds for the renderer. The start box has its own fade.
@@ -209,7 +222,6 @@ local function newView(getResources)
 	function view.CanBuild(defID, x, z, facing, builderTeam)
 		local def = UnitDefs[defID]
 		if not def or not inMap(x, z) then return false end
-		if full then return true end
 		facing = floor(abs(facing or 0)) % 4
 		local bx, _, bz = Spring.Pos2BuildPos(defID, x, 0, z, facing)
 		if not bx then return false end
