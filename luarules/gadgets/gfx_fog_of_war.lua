@@ -44,12 +44,12 @@ local function makeShader(isWorld)
             }
         ]],
         fragment = prefix .. shaderSource,
-        uniformInt = {history = 0, groundLOS = 1, elevation = 2, source = 3, sceneDepth = 4},
+        uniformInt = {history = 0, groundLOS = 1, source = 2, sceneDepth = 3},
         uniform = {mapSize = {mapX, mapZ}, cellSize = cellSize},
     })
     assert(shader, gl.GetShaderLog())
     local result = {id = shader}
-    for _, key in ipairs({"startBox", "started", "overview", "inverseViewProjection", "viewProjection", "eye"}) do
+    for _, key in ipairs({"startBox", "overview", "inverseViewProjection", "viewProjection", "eye"}) do
         result[key] = gl.GetUniformLocation(shader, key)
     end
     return result
@@ -139,11 +139,9 @@ local function beginMask(shader, source, blend)
     gl.Blending(blend and GL.SRC_ALPHA or GL.ONE, blend and GL.ONE_MINUS_SRC_ALPHA or GL.ZERO)
     gl.Texture(0, history)
     gl.Texture(1, "$info:los")
-    gl.Texture(2, "$heightmap")
-    gl.Texture(3, source)
+    gl.Texture(2, source)
     gl.UseShader(shader.id)
     gl.Uniform(shader.startBox, xMin or 0, zMin or 0, xMax or 0, zMax or 0)
-    gl.UniformInt(shader.started, Spring.GetGameFrame() > 0 and 1 or 0)
 end
 
 local function endMask()
@@ -228,12 +226,11 @@ function gadget:DrawWorld()
     gl.CopyToTexture(sceneDepth, 0, 0, x, y, w, h)
     gl.Texture(false)
     beginMask(world, terrainDepth, true)
-    gl.Texture(4, sceneDepth)
+    gl.Texture(3, sceneDepth)
     gl.UniformMatrix(world.inverseViewProjection, "viewprojectioninverse")
     gl.UniformMatrix(world.viewProjection, "viewprojection")
     gl.Uniform(world.eye, Spring.GetCameraPosition())
     gl.TexRect(-1, -1, 1, 1, 0, 0, 1, 1)
-    gl.Texture(4, false)
     endMask()
 end
 

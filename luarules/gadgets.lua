@@ -410,13 +410,6 @@ function gadgetHandler:LoadGadget(filename, overridevfsmode)
     return nil -- gadget asked for a quiet death
   end
 
-  -- Techno Lands 1.01 draws all fixed spots from the map. Under fog the
-  -- game owns their presentation. Keep the map's vent shadow pass intact.
-  if not IsSyncedCode() and filename:lower() == "luarules/gadgets/map_setup.lua"
-      and Game.mapName == "Techno Lands 1.01" and Spring.GetModOptions().mo_fogofwar then
-    gadget.DrawGenesis, gadget.DrawPreDecals = nil, nil
-  end
-
   -- raw access to gadgetHandler
   if gadget.GetInfo and gadget:GetInfo().handler then
     gadget.gadgetHandler = self

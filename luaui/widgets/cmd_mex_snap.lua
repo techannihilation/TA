@@ -8,20 +8,10 @@ function widget:GetInfo()
 		date      = "November 2010",
 		license   = "GNU GPL, v2 or later",
 		layer     = 0,
-		enabled   = true,
+		enabled   = false,
 		handler   = true
 	}
 end
-
-------------------------------------------------------------
--- Blacklist
-------------------------------------------------------------
-local mapBlackList = {
-						"Brazillian_Battlefield_Remake_V2",
-						"Techno Lands Final v4.0",
-						"Techno Lands Final v4.5",
-						"Techno Lands Final v5.0",
-					 }
 
 ------------------------------------------------------------
 -- Speedups
@@ -54,7 +44,9 @@ local function GetClosestMetalSpot(x, z)
 			bestDist = dist
 		end
 	end
-	if WG.Fog and bestDist > Game.extractorRadius^2 then return end
+	-- Keep normal snap range on explored ground. On black terrain only a
+	-- nearby, explicitly granted start deposit can be a target.
+	if WG.Fog and not WG.Fog.IsExplored(x, z) and bestDist > Game.extractorRadius^2 then return end
 	return bestSpot
 end
 
@@ -133,7 +125,7 @@ local function UpdateYields(spot, positions, cells, depth)
 	table.sort(positions, function(a, b) return a.income > b.income end)
 end
 
--- The map can replace its known cells while the nearest spot stays the same.
+-- Exploration can change known cells while the nearest spot stays the same.
 local lastSpot, lastDefID, lastFacing, lastKnownCells, ranked, cells, lastFrame
 local lastX, lastZ, lastBest, lastIncome
 local function SnapMexPosition(uDefID, x, z, facing)
@@ -190,12 +182,6 @@ end
 ------------------------------------------------------------
 
 function widget:Initialize()
-	for _, name in ipairs(mapBlackList) do
-		if Game.mapName == name then
-			widgetHandler:RemoveWidget(self)
-			return
-		end
-	end
 	WG.SnapMexPosition = SnapMexPosition
 	self:PlayerChanged()
 end

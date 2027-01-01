@@ -100,7 +100,7 @@ local options = {
   {
     key = "mo_startspots",
     name = "Additional Start Resource Spots",
-    desc = "Add metal and geothermal spots around each starting position, independently of Fog of War. Maps with their own start generator keep their original layout.",
+    desc = "Add metal and geothermal spots around each starting position, independently of Fog of War.",
     type = "bool",
     def = false,
     section = "StartingResources",

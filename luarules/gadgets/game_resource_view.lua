@@ -1,7 +1,7 @@
 function gadget:GetInfo()
     return {
         name = "Resource visibility",
-        desc = "Share the discovered resource layout between the map, F4 and the build UI",
+        desc = "Share the discovered resource layout between F4 and the build UI",
         layer = 50,
         enabled = true,
     }
@@ -65,7 +65,7 @@ if gadgetHandler:IsSyncedCode() then
 end
 
 local width, height = Spring.GetMetalMapSize()
-local texture, layout, active
+local texture, layout
 local previous, previousTeam, previousAlly, previousFull, previousGrid
 local native, ventRevision = {}, nil
 local visibility, known, dirty = {}, nil, true
@@ -76,13 +76,12 @@ end
 
 function gadget:Initialize()
     gadgetHandler:AddSyncAction("TAResourceDiscovery", changed)
-    active = fog or dedicated or SYNCED.startResourcesRevision ~= nil
-    if active then Spring.SetConfigInt("TAResourceDisplay", fog and 2 or 1, true) end
+    Spring.SetConfigInt("TAResourceDisplay", fog and 2 or 1, true)
 end
 
 function gadget:Shutdown()
     gadgetHandler:RemoveSyncAction("TAResourceDiscovery")
-    if active then Spring.SetConfigInt("TAResourceDisplay", 0, true) end
+    Spring.SetConfigInt("TAResourceDisplay", 0, true)
     if texture then
         gl.PublishTexture("taDeposits", nil)
         gl.DeleteTexture(texture)
@@ -90,7 +89,8 @@ function gadget:Shutdown()
 end
 
 -- R stores the visible metal. G marks managed cells, including those whose
--- real engine amounts must be masked until discovered.
+-- real engine amounts must be masked until discovered. B grants native metal
+-- inside the exact start rectangle, which may cut across a ground LOS cell.
 local function drawCells()
     gl.PushAttrib(GL.ENABLE_BIT + GL.COLOR_BUFFER_BIT + GL.CURRENT_BIT + GL.TEXTURE_BIT)
     gl.Blending(false)
@@ -99,6 +99,14 @@ local function drawCells()
     gl.Clear(GL.COLOR_BUFFER_BIT, 0, 0, 0, 0)
     gl.Translate(-1, -1, 0)
     gl.Scale(2 / width, 2 / height, 1)
+    if fog and GG.Fog then
+        local _, x1, z1, x2, z2 = GG.Fog.GetGrid()
+        if x1 then
+            local size = Game.metalMapSquareSize
+            gl.Color(0, 0, 1, 1)
+            gl.Rect(x1 / size, z1 / size, x2 / size, z2 / size)
+        end
+    end
     if layout and layout.scale > 0 then
         for _, spot in ipairs(layout.metal) do
             for cell, amount in pairs(spot.cells) do
@@ -138,7 +146,9 @@ local function updateVisibility(team, ally, full)
             local visible = full or owner == team or
                 (owner and (layout.ready or not fog) and Spring.GetTeamAllyTeamID(owner) == ally)
             if not visible then
-                if fog then
+                if fog and spot.cells then
+                    visible = GG.Fog and GG.Fog.IsMetalKnown(spot.x, spot.z, owner)
+                elseif fog then
                     visible = GG.Fog and GG.Fog.IsScouted(spot.x, spot.z)
                 else
                     visible = not owner or (viewer and Spring.GetTeamRulesParam(viewer, "ta_seen_" .. spot.key))
@@ -172,11 +182,6 @@ end
 
 function gadget:DrawGenesis()
     local revision = SYNCED.startResourcesRevision
-    if not active then
-        if not revision then return end
-        active = true
-        Spring.SetConfigInt("TAResourceDisplay", 1, true)
-    end
     local team, ally = Spring.GetMyTeamID(), Spring.GetMyAllyTeamID()
     local _, full = Spring.GetSpectatingState()
     local grid = GG.Fog and GG.Fog.Revision()

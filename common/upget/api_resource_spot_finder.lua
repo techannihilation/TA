@@ -28,15 +28,6 @@ local metalMapSquareSize = Game.metalMapSquareSize -- Resolution of metal map
 local squareSize = Game.squareSize -- Resolution of build positions
 local precision = Game.footprintScale * Game.squareSize -- (footprint 1 = 16 map distance)
 
--- Some of these maps have more than 2 metal spots, disable mex denier
-local metalMaps = {
-	["Oort_Cloud_V2"] = true,
-	["Asteroid_Mines_V2.1"] = true,
-	["Cloud9_V2"] = true,
-	["Iron_Isle_V1"] = true,
-	["Nine_Metal_Islands_V1"] = true,
-	["SpeedMetal BAR V2"] = true,
-}
 local isMetalMap = false
 
 ------------------------------------------------------------
@@ -374,12 +365,7 @@ function upget:Initialize()
 		Spring.SetGameRulesParam("base_extraction", 1.0)
 	end
 
-	if metalMaps[Game.mapName] then
-		metalSpots, isMetalMap = false, true
-	else
-		metalSpots, isMetalMap = GetSpotsMetal()
-	end
-
+	metalSpots, isMetalMap = GetSpotsMetal()
 	geoSpots = GetSpotsGeo()
 	globalScope["resource_spot_finder"] = {}
 	globalScope["resource_spot_finder"].metalSpotsList = metalSpots

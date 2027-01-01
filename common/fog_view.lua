@@ -77,6 +77,13 @@ local function newView(getResources)
 		return view.IsScouted(x, z) or (inMap(x, z) and inBox(x, z, x, z)) or false
 	end
 
+	-- Start rectangles reveal fixed metal. An enemy starting deposit still
+	-- requires real ground LOS even when start rectangles overlap.
+	function view.IsMetalKnown(x, z, owner)
+		if owner then return view.IsScouted(x, z) end
+		return view.IsExplored(x, z)
+	end
+
 	-- Every portion of the snapped building must be either remembered LOS or
 	-- inside the actual start rectangle, which need not be LOS-grid aligned.
 	local function exploredFootprint(x1, z1, x2, z2)
@@ -115,7 +122,7 @@ local function newView(getResources)
 		if resources then
 			for _, spot in ipairs(resources.metal) do
 				local granted = assigned(resources, spot, builderTeam)
-				if (explored and (granted or view.IsScouted(spot.x, spot.z)))
+				if (explored and (granted or view.IsMetalKnown(spot.x, spot.z, spot.teamID)))
 					or (granted and abs(spot.x - x) <= dx and abs(spot.z - z) <= dz) then
 					for index, amount in pairs(spot.cells) do
 						local mx = (index % metalWidth + 0.5) * metalSize
@@ -136,7 +143,7 @@ local function newView(getResources)
 			for col = first, last do
 				local mx = (col + 0.5) * metalSize
 				local index = row * metalWidth + col
-				if (mx - x)^2 + (mz - z)^2 < radiusSq and view.IsScouted(mx, mz)
+				if (mx - x)^2 + (mz - z)^2 < radiusSq and view.IsExplored(mx, mz)
 					and not (managed and managed[index])
 					and not (resources and resources.blocked and resources.blocked[index])
 					and Spring.GetMetalAmount(col, row) > 0 then return true end

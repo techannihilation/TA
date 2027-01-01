@@ -31,21 +31,17 @@ local function write(cell, amount)
     return read(cell)
 end
 
--- Original Techno Lands pads use four cells and truncate each cell to a
--- multiple of maxMetal. Legacy layouts belong to the map and are read only.
-local function original(spot, m, place, preview)
+-- Fixed deposits occupy four cells, each quantized to a multiple of maxMetal.
+local function loadFixed(spot, restoring)
     local x = floor(spot.x / size - 0.5)
     local z = floor(spot.z / size - 0.5)
     spot.cells = {}
     if scale <= 0 or x < 0 or z < 0 or x + 1 >= width or z + 1 >= height then return end
-    local amount = min(255, floor(255 * m / scale)) * scale
+    local amount = min(255, floor(255 * spot.m / scale)) * scale
     local cell = z * width + x
     for _, index in ipairs({cell, cell + 1, cell + width, cell + width + 1}) do
         local value = read(index)
-        if value == 0 then
-            if place then value = write(index, amount)
-            elseif preview then value = amount end
-        end
+        if value == 0 and not restoring then value = write(index, amount) end
         if value > 0 then spot.cells[index] = value end
     end
 end
@@ -126,4 +122,4 @@ local function restore(spot)
     return true
 end
 
-return {scale = scale, original = original, makePatch = makePatch, plan = plan, commit = commit, restore = restore}
+return {scale = scale, loadFixed = loadFixed, makePatch = makePatch, plan = plan, commit = commit, restore = restore}

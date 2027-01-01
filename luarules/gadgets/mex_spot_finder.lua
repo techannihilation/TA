@@ -22,7 +22,6 @@ if (gadgetHandler:IsSyncedCode()) then
 -- Config
 ------------------------------------------------------------
 local MAPSIDE_METALMAP = "mapconfig/map_metal_layout.lua"
-local GAMESIDE_METALMAP = "LuaRules/Configs/MetalSpots/" .. (Game.mapName or "") .. ".lua"
 
 local DEFAULT_MEX_INCOME = 2
 local MINIMUN_MEX_INCOME = 0.2
@@ -30,7 +29,6 @@ local MINIMUN_MEX_INCOME = 0.2
 local gridSize = Game.metalMapSquareSize
 local buildGridSize = 8 -- Resolution of build positions
 
-local gameConfig = VFS.FileExists(GAMESIDE_METALMAP) and VFS.Include(GAMESIDE_METALMAP) or false
 local mapConfig = VFS.FileExists(MAPSIDE_METALMAP) and VFS.Include(MAPSIDE_METALMAP) or false
 
 ------------------------------------------------------------
@@ -86,17 +84,12 @@ function gadget:Initialize()
 		metalSpots = false
 	end
 	
-	local metalValueOverride = gameConfig and gameConfig.metalValueOverride
-	
 	if metalSpots then
 		local mult = (modOptions and modOptions.metalmult) or 1
 		local i = 1
 		while i <= #metalSpots do
 			local spot = metalSpots[i]
 			if spot.metal > MINIMUN_MEX_INCOME then
-				if metalValueOverride then
-					spot.metal = metalValueOverride
-				end
 				spot.metal = spot.metal*mult
 				i = i + 1
 			else
@@ -173,7 +166,7 @@ local function SanitiseSpots(spots)
 			local metal
 			metal, spot.x, spot.z = IntegrateMetal(spot.x, spot.z)
 			spot.y = spGetGroundHeight(spot.x, spot.z)
-			spot.metal = metalValueOverride or spot.metal or (metal > 0 and metal) or DEFAULT_MEX_INCOME
+			spot.metal = spot.metal or (metal > 0 and metal) or DEFAULT_MEX_INCOME
 			i = i + 1
 		else
 			spot[i] = spot[#spots]
@@ -205,18 +198,8 @@ function GetSpots()
 	
 	local spots = {}
 
-	-- Check configs
-	if gameConfig then
-		Spring.Log(gadget:GetInfo().name, LOG.INFO, "Loading gameside mex config")
-		if gameConfig.spots then
-			spots = SanitiseSpots(gameConfig.spots)
-			return spots
-		end
-	end
-	
 	if mapConfig then
 		Spring.Log(gadget:GetInfo().name, LOG.INFO, "Loading mapside mex config")
-		loadConfig = true
 		spots = SanitiseSpots(mapConfig.spots)
 		return spots
 	end
@@ -456,16 +439,6 @@ function gadget:Update()
 	end
 end 
 
--- Dynamic maps can move both metal deposits and geothermal vents.
-local function OnSpotsUpdate()
-	if Script.LuaUI("MetalSpotsChanged") then
-		Script.LuaUI.MetalSpotsChanged()
-	end
-	if Script.LuaUI("GeoSpotsChanged") then
-		Script.LuaUI.GeoSpotsChanged()
-	end
-end
-
 function gadget:Initialize()
 	
 	if type(SYNCED.metalSpots) == "table" then
@@ -490,7 +463,6 @@ function gadget:Initialize()
 		metalSpotsByPos = false
 	end
 	gadgetHandler:AddSyncAction('SendMetalSpots',WrapToLuaUI)
-	gadgetHandler:AddSyncAction('SpotsUpdate', OnSpotsUpdate)
 end
 
 end
