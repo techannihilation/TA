@@ -21,8 +21,15 @@ if Spring.GetModOptions then
 		end
 	end
 
-	if VFS.FileExists("mapconfig/ta_force_startspots", VFS.MAP) then
-		modOptions.mo_startspots = true
+	local path = "techaoptions.lua"
+	if VFS.FileExists(path, VFS.MAP) then
+		-- Read map settings without exposing game globals or merging arbitrary keys.
+		local ok, options = pcall(VFS.Include, path, {}, VFS.MAP)
+		if not ok or type(options) ~= "table" then
+			Spring.Echo("Ignoring invalid techaoptions.lua", options)
+		elseif type(options.mo_startspots) == "boolean" then
+			modOptions.mo_startspots = options.mo_startspots
+		end
 	end
 
 	Spring.GetModOptions = function ()

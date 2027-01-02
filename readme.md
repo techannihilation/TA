@@ -31,7 +31,17 @@ For startup comparisons, use the same map, engine, graphics settings and archive
 
 ## Fog of War and starting resources
 
-Hosts can enable either option independently. Both default to off. A map can require additional start spots by including the marker file `mapconfig/ta_force_startspots` in its archive. TA then enables `mo_startspots` even if the lobby shows it as disabled. The host still controls spot counts and metal output. Greenfields suppresses additional metal deposits while keeping the configured geothermal spots.
+Hosts can enable either option independently. Both default to off.
+
+A map can override the lobby setting for additional start spots by placing `techaoptions.lua` next to `mapinfo.lua` at the archive root. Techno Lands 1.04 uses this file to enable them even when the lobby shows them as disabled.
+
+```lua
+return {
+    mo_startspots = true,
+}
+```
+
+TA accepts only a boolean `mo_startspots`. Use `false` to disable additional spots or omit the key to keep the lobby setting. The host still controls spot counts and metal output. Greenfields suppresses additional metal deposits while keeping the configured geothermal spots.
 
 | Lobby section | Option | Start script key | Default | Range |
 | --- | --- | --- | --- | --- |
