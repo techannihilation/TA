@@ -31,7 +31,7 @@ For startup comparisons, use the same map, engine, graphics settings and archive
 
 ## Fog of War and starting resources
 
-Hosts can enable either option independently. Both default to off on every map.
+Hosts can enable either option independently. Both default to off. A map can require additional start spots by including the marker file `mapconfig/ta_force_startspots` in its archive. TA then enables `mo_startspots` even if the lobby shows it as disabled. The host still controls spot counts and metal output. Greenfields suppresses additional metal deposits while keeping the configured geothermal spots.
 
 | Lobby section | Option | Start script key | Default | Range |
 | --- | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ Hosts can enable either option independently. Both default to off on every map.
 | Starting Resources | Additional Start Resource Spots | `mo_startspots` | Off | 0 or 1 |
 | Starting Resources | Metal Spots | `mo_startmex` | 4 | 2–4 |
 | Starting Resources | Geothermal Spots | `mo_startgeo` | 2 | 0–2 |
-| Starting Resources | Metal per Spot | `mo_startmetal` | 4.7 | 0.1–20 in steps of 0.1 |
+| Starting Resources | Metal per Spot | `mo_startmexincome` | 4.7 | 0.1–20 in steps of 0.1 |
 
 With fog enabled, players see terrain at normal brightness and use **F4** and Mex Snap for metal throughout their alliance’s start rectangle during deployment. A missing or map-wide rectangle leaves the map black. Moving a start moves the planned extractors and geothermal plants attached to its deposits. Other planned buildings stay in place.
 

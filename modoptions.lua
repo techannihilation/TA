@@ -128,7 +128,7 @@ local options = {
     section = "StartingResources",
   },
   {
-    key = "mo_startmetal",
+    key = "mo_startmexincome",
     name = "Metal per Spot",
     desc = "Target metal per second for a basic extractor on one additional start deposit. The metal grid and extraction radius can limit the actual yield.",
     type = "number",
