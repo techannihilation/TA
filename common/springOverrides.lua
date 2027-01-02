@@ -21,6 +21,10 @@ if Spring.GetModOptions then
 		end
 	end
 
+	if VFS.FileExists("mapconfig/ta_force_startspots", VFS.MAP) then
+		modOptions.mo_startspots = true
+	end
+
 	Spring.GetModOptions = function ()
 		-- Returning the table itself would allow callers to mutate the table
 		-- Copying it ensures each caller gets its own copy
